@@ -19,14 +19,30 @@ servidor.listen(0, async () => {
     };
     try {
         // Cuentas
-        const a = await api('POST', '/api/registro', { usuario: 'ana', nombre: 'Ana', clave: 'secreta1' });
-        const b = await api('POST', '/api/registro', { usuario: 'beto', nombre: 'Beto', clave: 'secreta2' });
-        const c = await api('POST', '/api/registro', { usuario: 'caro', nombre: 'Caro', clave: 'secreta3' });
+        const a = await api('POST', '/api/registro', { usuario: 'ana', nombre: 'Ana', clave: 'secreta1', telefono: '+57 300 111 1111' });
+        const b = await api('POST', '/api/registro', { usuario: 'beto', nombre: 'Beto', clave: 'secreta2', telefono: '573002222222' });
+        const c = await api('POST', '/api/registro', { usuario: 'caro', nombre: 'Caro', clave: 'secreta3', telefono: '573003333333' });
         revisar(a.token && b.token && c.token, 'registro de 3 personas');
-        revisar((await api('POST', '/api/registro', { usuario: 'ANA', clave: 'otra123' })).codigo === 409, 'usuario repetido se rechaza');
+        revisar((await api('POST', '/api/registro', { usuario: 'ANA', clave: 'otra123', telefono: '573009999999' })).codigo === 409, 'usuario repetido se rechaza');
         revisar((await api('POST', '/api/registro', { usuario: 'x', clave: '1' })).codigo === 400, 'usuario/clave cortos se rechazan');
         revisar((await api('POST', '/api/entrar', { usuario: 'ana', clave: 'mala' })).codigo === 401, 'contraseña mala se rechaza');
         revisar((await api('POST', '/api/entrar', { usuario: 'Ana', clave: 'secreta1' })).token, 'entrar con mayúsculas');
+        // 📱 Teléfono como WhatsApp
+        revisar(a.yo && a.yo.telefono === '573001111111', 'el número se guarda limpio (con código de país)');
+        revisar((await api('POST', '/api/registro', { usuario: 'sinnum', clave: 'secreta9' })).codigo === 400, 'crear cuenta sin número se rechaza');
+        revisar((await api('POST', '/api/entrar', { usuario: '+57 300 111 1111', clave: 'secreta1' })).token, 'entrar con el número');
+        {
+            const bus = await api('GET', '/api/buscar?q=' + encodeURIComponent('+57 300 222 2222'), null, a.token);
+            revisar(bus.usuarios?.[0]?.usuario === 'beto' && !('telefono' in bus.usuarios[0]), 'buscar por número (sin mostrar el número)');
+            revisar((await api('POST', '/api/yo/telefono', { telefono: '+57 300-222-2222' }, a.token)).codigo === 409, 'no puedo tomar el número de otro');
+            revisar((await api('POST', '/api/yo/telefono', { telefono: '123' }, a.token)).codigo === 400, 'número inválido se rechaza');
+            const ct = await api('POST', '/api/contactos', { usuario: '+57 300 222 2222', nombre: 'Betico' }, a.token);
+            revisar(ct.contacto?.usuario === 'beto', 'agregar contacto por número');
+            if (ct.contacto) await api('POST', `/api/contactos/${ct.contacto.id}/borrar`, {}, a.token);   // se quita para no cambiar las otras pruebas
+            revisar((await api('POST', '/api/contactos', { usuario: '+57 311 000 0000' }, a.token)).codigo === 404, 'número sin cuenta: aviso amable');
+            const cambio = await api('POST', '/api/yo/telefono', { telefono: '+1 555 010 0001' }, c.token);
+            revisar(cambio.yo?.telefono === '15550100001' && (await api('GET', '/api/yo', null, c.token)).yo.telefono === '15550100001', 'cambiar mi número');
+        }
         // 🚩 Reportar y 1️⃣ foto de una vez
         {
             const g = await api('POST', '/api/grupos', { nombre: 'Rep' }, a.token);
@@ -163,7 +179,7 @@ servidor.listen(0, async () => {
         revisar(solo.instantanea?.audiencia === 'contactos', 'instantánea solo para contactos');
         revisar(!(await api('GET', '/api/instantaneas', null, b.token)).recibidas.some(x => x.id === solo.instantanea.id), 'quien no es contacto no ve la instantánea de "contactos"');
         await api('POST', `/api/instantaneas/${solo.instantanea.id}/borrar`, {}, a.token);
-        const d = await api('POST', '/api/registro', { usuario: 'dani', clave: 'secreta4' });
+        const d = await api('POST', '/api/registro', { usuario: 'dani', clave: 'secreta4', telefono: '573004444444' });
         revisar((await api('GET', '/api/estados', null, d.token)).estados.length === 0, 'un desconocido no ve los estados');
         revisar((await api('POST', `/api/estados/${eb[0].estados[0].id}/visto`, {}, d.token)).codigo === 404, 'un desconocido no puede abrir un estado');
         revisar((await api('POST', '/api/estados', { texto: '' }, a.token)).codigo === 400, 'estado vacío se rechaza');
@@ -235,7 +251,7 @@ servidor.listen(0, async () => {
             resp = (await api('GET', `/api/chats/${ia.chat.id}/mensajes`, null, c.token)).mensajes.find(m => m.de?.usuario === 'asunaia');
         }
         revisar(resp?.texto, 'Asuna IA responde');
-        revisar((await api('POST', '/api/registro', { usuario: 'asunaia', clave: 'secreta1' })).codigo === 409, 'nadie puede registrarse como asunaia');
+        revisar((await api('POST', '/api/registro', { usuario: 'asunaia', clave: 'secreta1', telefono: '573005555555' })).codigo === 409, 'nadie puede registrarse como asunaia');
         // 📞 Llamadas: crear, pasar señal, contestar, colgar e historial
         const ana = (await api('GET', '/api/yo', null, a.token)).yo;
         const bea = (await api('GET', '/api/yo', null, b.token)).yo;

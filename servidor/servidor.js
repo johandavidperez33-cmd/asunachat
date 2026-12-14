@@ -82,10 +82,12 @@ CREATE TABLE IF NOT EXISTS vistas (
 // Columnas nuevas (si la base ya existía, se agregan sin borrar nada)
 for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez INTEGER'], ['usuarios', 'info TEXT'], ['usuarios', 'nota TEXT'], ['usuarios', 'nota_creado INTEGER'], ['usuarios', 'instantanea TEXT'], ['usuarios', 'priv_estados TEXT'], ['vistas', 'reaccion TEXT'], ['usuarios', 'instantanea_creado INTEGER'],
     ['chats', 'foto TEXT'], ['mensajes', 'responde_a INTEGER'], ['mensajes', 'una_vez INTEGER NOT NULL DEFAULT 0'], ['mensajes', 'borrado INTEGER NOT NULL DEFAULT 0'],
-    ['mensajes', 'archivo TEXT'], ['mensajes', 'archivo_nombre TEXT'], ['mensajes', 'archivo_mime TEXT'], ['mensajes', 'archivo_tipo TEXT'], ['mensajes', 'archivo_tam INTEGER'], ['mensajes', 'sticker INTEGER'], ['instantaneas', "audiencia TEXT NOT NULL DEFAULT 'amigos'"]]) {
+    ['mensajes', 'archivo TEXT'], ['mensajes', 'archivo_nombre TEXT'], ['mensajes', 'archivo_mime TEXT'], ['mensajes', 'archivo_tipo TEXT'], ['mensajes', 'archivo_tam INTEGER'], ['mensajes', 'sticker INTEGER'], ['instantaneas', "audiencia TEXT NOT NULL DEFAULT 'amigos'"], ['usuarios', 'telefono TEXT']]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
 }
 const q = (sql) => db.prepare(sql);
+// 📱 Un número de teléfono = una sola cuenta (como WhatsApp)
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS usuarios_telefono ON usuarios(telefono) WHERE telefono IS NOT NULL');
 const ahora = () => Date.now();
 const aleatorio = (n = 24) => crypto.randomBytes(n).toString('base64url');
 // Código corto para invitar (sin letras que se confunden: 0/o, 1/l/i)
@@ -129,6 +131,15 @@ const publico = (u) => u && { id: u.id, usuario: u.usuario, nombre: u.nombre, fo
     nota: u.nota && u.nota_creado > Date.now() - DIA ? u.nota : null,
     instantanea: null };   // (el sistema viejo de instantáneas se reemplazó por /api/instantaneas)
 const DIA = 24 * 60 * 60 * 1000;
+// 📱 Mis datos (incluye MI teléfono; a los demás nunca se les muestra el número de nadie)
+const mio = (u) => u && { ...publico(u), telefono: u.telefono || null };
+/** Deja el número solo con dígitos y con código de país: "+57 300 123 4567" → "573001234567". */
+function telefonoValido(v) {
+    const t = String(v ?? '').replace(/[\s\-().]/g, '').replace(/^\+/, '').replace(/^00/, '');
+    if (!/^[1-9]\d{7,14}$/.test(t)) falla(400, 'Teléfono: escríbelo con el código de país, ej. +57 300 123 4567');
+    return t;
+}
+const pareceTelefono = (v) => /^\+?[\d\s\-().]{8,20}$/.test(String(v ?? '').trim());
 
 // 🖼️ Guarda una foto que llega en base64 (JPG o PNG, máx. 3 MB) y devuelve su nombre
 function guardarFoto(b64) {
@@ -239,24 +250,38 @@ ruta('POST', '/api/registro', ({ cuerpo, ip }) => {
     const nombre = texto(cuerpo.nombre || usuario, 1, 40, 'Nombre');
     const clave = String(cuerpo.clave ?? '');
     if (clave.length < 6) falla(400, 'Contraseña: mínimo 6 caracteres');
+    const telefono = telefonoValido(cuerpo.telefono);
     if (q('SELECT 1 FROM usuarios WHERE usuario = ?').get(usuario)) falla(409, 'Ese usuario ya existe');
-    const r = q('INSERT INTO usuarios (usuario, nombre, clave, creado) VALUES (?,?,?,?)').run(usuario, nombre, cifrarClave(clave), ahora());
+    if (q('SELECT 1 FROM usuarios WHERE telefono = ?').get(telefono)) falla(409, 'Ese número ya tiene una cuenta. Entra con tu número y contraseña');
+    const r = q('INSERT INTO usuarios (usuario, nombre, clave, creado, telefono) VALUES (?,?,?,?,?)').run(usuario, nombre, cifrarClave(clave), ahora(), telefono);
     const token = aleatorio();
     q('INSERT INTO sesiones (token, usuario_id, creado) VALUES (?,?,?)').run(token, r.lastInsertRowid, ahora());
-    return { token, yo: publico(q('SELECT * FROM usuarios WHERE id = ?').get(r.lastInsertRowid)) };
+    return { token, yo: mio(q('SELECT * FROM usuarios WHERE id = ?').get(r.lastInsertRowid)) };
 }, true);
 
 ruta('POST', '/api/entrar', ({ cuerpo, ip }) => {
     if (frenado(ip)) falla(429, 'Demasiados intentos. Espera unos minutos.');
-    const u = q('SELECT * FROM usuarios WHERE usuario = ?').get(String(cuerpo.usuario ?? '').trim().toLowerCase());
-    if (!u || !claveCorrecta(String(cuerpo.clave ?? ''), u.clave)) { anotarIntento(ip); falla(401, 'Usuario o contraseña incorrectos'); }
+    // Se entra con el usuario o con el número de teléfono
+    const dato = String(cuerpo.usuario ?? '').trim();
+    const u = pareceTelefono(dato)
+        ? q('SELECT * FROM usuarios WHERE telefono = ?').get(dato.replace(/\D/g, '').replace(/^00/, ''))
+        : q('SELECT * FROM usuarios WHERE usuario = ?').get(dato.toLowerCase());
+    if (!u || !claveCorrecta(String(cuerpo.clave ?? ''), u.clave)) { anotarIntento(ip); falla(401, 'Usuario, número o contraseña incorrectos'); }
     const token = aleatorio();
     q('INSERT INTO sesiones (token, usuario_id, creado) VALUES (?,?,?)').run(token, u.id, ahora());
-    return { token, yo: publico(u) };
+    return { token, yo: mio(u) };
 }, true);
 
 ruta('POST', '/api/salir', ({ token }) => { q('DELETE FROM sesiones WHERE token = ?').run(token); return { ok: true }; });
-ruta('GET', '/api/yo', ({ yo }) => ({ yo: publico(yo) }));
+ruta('GET', '/api/yo', ({ yo }) => ({ yo: mio(yo) }));
+// 📱 Poner o cambiar mi número (las cuentas viejas lo ponen al abrir la app)
+ruta('POST', '/api/yo/telefono', ({ yo, cuerpo }) => {
+    const telefono = telefonoValido(cuerpo.telefono);
+    const otro = q('SELECT id FROM usuarios WHERE telefono = ?').get(telefono);
+    if (otro && otro.id !== yo.id) falla(409, 'Ese número ya lo usa otra cuenta');
+    q('UPDATE usuarios SET telefono = ? WHERE id = ?').run(telefono, yo.id);
+    return { yo: mio({ ...yo, telefono }) };
+});
 ruta('POST', '/api/yo', ({ yo, cuerpo }) => {
     const nombre = texto(cuerpo.nombre, 1, 40, 'Nombre');
     q('UPDATE usuarios SET nombre = ? WHERE id = ?').run(nombre, yo.id);
@@ -267,7 +292,10 @@ ruta('GET', '/api/buscar', ({ yo, url }) => {
     const t = String(url.searchParams.get('q') || '').trim().toLowerCase().replace(/[%_]/g, '');
     // 🔒 Privacidad: a una persona solo se la encuentra escribiendo su usuario COMPLETO (sin listas ni pistas)
     if (t.length < 2) return { usuarios: [], mensajes: [] };
-    const exacto = q('SELECT * FROM usuarios WHERE usuario = ? AND id != ?').get(t.replace(/^@/, ''), yo.id);
+    // 📱 …o su número de teléfono completo (con código de país)
+    const exacto = pareceTelefono(t)
+        ? q('SELECT * FROM usuarios WHERE telefono = ? AND id != ?').get(t.replace(/\D/g, '').replace(/^00/, ''), yo.id)
+        : q('SELECT * FROM usuarios WHERE usuario = ? AND id != ?').get(t.replace(/^@/, ''), yo.id);
     // 🔎 También busca en los mensajes de mis chats (para el buscador de la app)
     const mensajes = q(`SELECT m.* FROM mensajes m JOIN miembros mi ON mi.chat_id = m.chat_id AND mi.usuario_id = ?
         WHERE m.borrado = 0 AND m.texto LIKE ? ORDER BY m.id DESC LIMIT 30`).all(yo.id, `%${t}%`).map(mensajeParaApp);
@@ -809,8 +837,11 @@ ruta('POST', '/api/yo/privacidad', ({ yo, cuerpo }) => {
 ruta('GET', '/api/contactos', ({ yo }) => ({ contactos: q('SELECT c.nombre alias, u.* FROM contactos c JOIN usuarios u ON u.id = c.contacto_id WHERE c.usuario_id = ? ORDER BY COALESCE(c.nombre, u.nombre) COLLATE NOCASE').all(yo.id)
     .map(u => ({ ...publico(u), alias: u.alias || null })) }));
 ruta('POST', '/api/contactos', ({ yo, cuerpo }) => {
-    const otro = q('SELECT * FROM usuarios WHERE usuario = ?').get(String(cuerpo.usuario ?? '').trim().toLowerCase().replace(/^@/, ''));
-    if (!otro) falla(404, 'No existe ese usuario');
+    const dato = String(cuerpo.usuario ?? '').trim();
+    const otro = pareceTelefono(dato)   // 📱 se agrega por @usuario o por número (como WhatsApp)
+        ? q('SELECT * FROM usuarios WHERE telefono = ?').get(dato.replace(/\D/g, '').replace(/^00/, ''))
+        : q('SELECT * FROM usuarios WHERE usuario = ?').get(dato.toLowerCase().replace(/^@/, ''));
+    if (!otro) falla(404, pareceTelefono(dato) ? 'Ese número no tiene AsunaChat todavía' : 'No existe ese usuario');
     if (otro.id === yo.id) falla(400, 'No puedes agregarte a ti mismo');
     const alias = String(cuerpo.nombre ?? '').trim().slice(0, 50) || null;
     q('INSERT INTO contactos (usuario_id, contacto_id, nombre, creado) VALUES (?,?,?,?) ON CONFLICT(usuario_id, contacto_id) DO UPDATE SET nombre = excluded.nombre').run(yo.id, otro.id, alias, ahora());

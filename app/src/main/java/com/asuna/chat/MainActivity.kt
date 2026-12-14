@@ -185,7 +185,37 @@ class MainActivity : Activity() {
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
             pintarLista(); pintarHistorias(ultimasHistorias)
         } catch (_: Exception) {}
-        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar() } }
+        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar(); revisarTelefono() } }
+
+    // 📱 Las cuentas viejas (sin número) deben poner su teléfono, como en WhatsApp
+    private var pidiendoTelefono = false
+    private fun revisarTelefono() {
+        if (Api.esLocal || pidiendoTelefono || Api.yo.optString("telefono").isNotEmpty()) return
+        pidiendoTelefono = true
+        Thread {
+            val yo = try { Api.get("/api/yo").getJSONObject("yo") } catch (_: Exception) { null }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (yo == null) { pidiendoTelefono = false; return@runOnUiThread }   // sin conexión: se pregunta la próxima vez
+                Api.yo = yo
+                if (yo.optString("telefono").isNotEmpty()) pidiendoTelefono = false else pedirTelefono(null)
+            }
+        }.start()
+    }
+    private fun pedirTelefono(error: String?) {
+        val campo = Ui.campo(this, "Ej. +57 300 123 4567").apply { inputType = android.text.InputType.TYPE_CLASS_PHONE; setText("+57 ") ; setSelection(text.length) }
+        Ui.dialogo(this, "📱 Tu número de teléfono", campo, "Guardar", null, subtitulo = error ?: "Ahora AsunaChat usa tu número, como WhatsApp: tus amigos te encuentran con él y puedes entrar con él.", alPrimario = {
+            val t = campo.text.toString().trim()
+            Thread {
+                val r = try { Result.success(Api.post("/api/yo/telefono", "telefono" to t).getJSONObject("yo")) } catch (e: Exception) { Result.failure(e) }
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    r.onSuccess { Api.yo = it; pidiendoTelefono = false; Ui.aviso(this, "✅ Número guardado") }
+                     .onFailure { pedirTelefono("⚠️ " + (it.message ?: "No se pudo guardar")) }
+                }
+            }.start()
+        }).setCancelable(false)
+    }
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente) }
 
     private fun cargar() { cargarHistorias(); cargarChats(); cargarInstantaneas() }
@@ -681,11 +711,11 @@ class MainActivity : Activity() {
 
     private fun nuevoChat() {
         val col = Ui.columna(this)
-        val buscar = Ui.campo(this, "@usuario")
+        val buscar = Ui.campo(this, "@usuario o número")
         val res = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(buscar); col.addView(res)
         val d = Ui.dialogo(this, "💬 Nuevo chat", android.widget.ScrollView(this).apply { addView(col) }, "Invitar amigos", "Cerrar",
-            alPrimario = { invitar() }, subtitulo = "Escribe su usuario completo", alto = 380)
+            alPrimario = { invitar() }, subtitulo = "Escribe su usuario o su número completo (+57…)", alto = 380)
         val vigia = object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) {
                 val t = s.toString().trim()
@@ -695,7 +725,7 @@ class MainActivity : Activity() {
                     if (buscar.text.toString().trim() != t) return@enFondo
                     res.removeAllViews()
                     if (t.isEmpty()) res.addView(Ui.texto(this@MainActivity, "🔒 Escribe el usuario COMPLETO de la persona (ej: @maria).\nPor privacidad no se muestran listas.", 13f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
-                    else if (us.length() == 0) res.addView(Ui.texto(this@MainActivity, "Nadie con ese usuario exacto", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
+                    else if (us.length() == 0) res.addView(Ui.texto(this@MainActivity, "Nadie con ese usuario o número", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
                     for (i in 0 until us.length()) {
                         val u = us.getJSONObject(i)
                         val f = Ui.fila(this@MainActivity).apply { setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 4)) }
