@@ -14,6 +14,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
@@ -321,10 +322,18 @@ class ChatActivity : Activity() {
                     gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 10), Ui.dp(context, 4))
                     addView(Ui.icono(context, R.drawable.ic_unavez, tinta, 24).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24)) })
                     addView(Ui.texto(context, when { mio -> if (veces == 2) "Foto · 2 veces" else "Foto de una vez"; abierta -> "Abierta"; veces - vistas == 2 -> "Foto · ver 2 veces"; veces - vistas == 1 && veces == 2 -> "Foto · te queda 1 vez"; else -> "Foto · ver una vez" }, 15f, tinta, !mio && !abierta).apply { setPadding(Ui.dp(context, 8), 0, 0, 0) })
-                    if (!mio && !abierta) setOnClickListener {
-                        prefs.edit().putInt("abierto_" + m.optInt("id"), vistas + 1).apply()
-                        startActivity(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto).putExtra("unaVez", true))
-                        rehacer(m.optInt("id"))
+                    if (!mio && !abierta) {
+                        // ⬇️ Como WhatsApp: se baja primero; solo se abre (y cuenta como vista) cuando ya está en el celular
+                        val listo = Imagenes.descargada(foto)
+                        if (!listo) { addView(ProgressBar(context).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(tinta) },
+                            LinearLayout.LayoutParams(Ui.dp(context, 18), Ui.dp(context, 18)).apply { leftMargin = Ui.dp(context, 8) })
+                            Imagenes.cargar(foto, 1600) { b -> if (b != null) rehacer(m.optInt("id")) } }
+                        setOnClickListener {
+                            if (!Imagenes.descargada(foto)) { Ui.aviso(this@ChatActivity, "⬇️ Descargando la foto…"); return@setOnClickListener }
+                            prefs.edit().putInt("abierto_" + m.optInt("id"), vistas + 1).apply()
+                            startActivity(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto).putExtra("unaVez", true))
+                            rehacer(m.optInt("id"))
+                        }
                     }
                 })
             } else if (foto != null && m.optJSONObject("archivo")?.optString("tipo") == "video") {

@@ -17,6 +17,7 @@ object Api {
 
     fun iniciar(c: Context) {
         if (!::prefs.isInitialized) prefs = c.applicationContext.getSharedPreferences("asunachat", Context.MODE_PRIVATE)
+        Imagenes.iniciar(c.applicationContext)
         ServidorLocal.iniciar(c.applicationContext)
         // La versión 1 traía una dirección de ejemplo que no existe: pasa al modo prueba
         if (prefs.getString("servidor", "") == "http://192.168.1.10:8200") prefs.edit().putString("servidor", "local").apply()

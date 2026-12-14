@@ -29,6 +29,7 @@ class EstadoActivity : Activity() {
     private lateinit var pie: android.widget.TextView
     private lateinit var fondo: FrameLayout
     private lateinit var abajo: LinearLayout
+    private lateinit var cargando: ProgressBar
     private val g by lazy { grupo!! }
     private val estados by lazy { g.getJSONArray("estados") }
     private val mio by lazy { g.optBoolean("mio") }
@@ -49,6 +50,8 @@ class EstadoActivity : Activity() {
         fondo.addView(foto, FrameLayout.LayoutParams(-1, -1))
         texto = Ui.texto(this, "", 28f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 28), 0, Ui.dp(context, 28), 0) }
         fondo.addView(texto, FrameLayout.LayoutParams(-1, -1))
+        cargando = ProgressBar(this).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE); visibility = View.GONE }
+        fondo.addView(cargando, FrameLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48), Gravity.CENTER))
 
         val arriba = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 8), Ui.dp(context, 10), Ui.dp(context, 8), 0) }
         val filaBarras = LinearLayout(this)
@@ -110,7 +113,9 @@ class EstadoActivity : Activity() {
         progreso = 0
         val e = estados.getJSONObject(indice)
         val f = e.optString("foto").takeIf { !e.isNull("foto") && it.isNotEmpty() }
-        if (f != null) { foto.visibility = View.VISIBLE; Imagenes.poner(foto, f, 1600); fondo.setBackgroundColor(Color.BLACK)
+        // ⬇️ Los que siguen se van bajando mientras ves este
+        for (k in indice + 1..minOf(indice + 2, estados.length() - 1)) estados.getJSONObject(k).let { n -> if (!n.isNull("foto")) Imagenes.precargar(n.optString("foto"), 1600) }
+        if (f != null) { foto.visibility = View.VISIBLE; foto.setImageDrawable(null); fondo.setBackgroundColor(Color.BLACK)
             texto.textSize = 18f; texto.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; texto.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 20), Ui.dp(this, 110))
             texto.setShadowLayer(8f, 0f, 0f, Color.BLACK)
         } else { foto.visibility = View.GONE; foto.setImageDrawable(null)
@@ -120,8 +125,22 @@ class EstadoActivity : Activity() {
         texto.text = e.optString("texto")
         val vistas = e.optJSONArray("vistas")
         pie.text = Ui.haceCuanto(e.optLong("creado")) + if (mio) "  ·  👁 ${vistas?.length() ?: 0}" + (if ((vistas?.length() ?: 0) > 0) ": " + (0 until vistas!!.length()).joinToString(", ") { vistas.getString(it) } else "") else ""
+        if (f == null) { empezar(e); return }
+        // Como WhatsApp: primero se descarga, y la barra solo avanza cuando la foto ya se ve
+        cargando.visibility = View.VISIBLE
+        val este = indice
+        Imagenes.cargar(f, 1600) { bmp ->
+            if (isFinishing || este != indice) return@cargar
+            cargando.visibility = View.GONE
+            if (bmp == null) { pie.text = "No se pudo descargar este estado"; return@cargar }
+            foto.setImageBitmap(bmp); foto.alpha = 0f; foto.animate().alpha(1f).setDuration(180).start()
+            empezar(e)
+        }
+    }
+
+    private fun empezar(e: JSONObject) {
         if (!mio && !e.optBoolean("visto")) { e.put("visto", true); Thread { try { Api.post("/api/estados/${e.optInt("id")}/visto") } catch (_: Exception) {} }.start() }
-        reloj.postDelayed(paso, 100)
+        reloj.removeCallbacks(paso); reloj.postDelayed(paso, 100)
     }
 
     private fun siguiente() { if (indice < estados.length() - 1) { indice++; mostrar() } else finish() }
@@ -132,7 +151,7 @@ class EstadoActivity : Activity() {
         (foto.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap?.let { if (foto.visibility == View.VISIBLE) return it }
         if (fondo.width == 0) return null
         val bm = android.graphics.Bitmap.createBitmap(fondo.width, fondo.height, android.graphics.Bitmap.Config.ARGB_8888)
-        val ocultos = listOf(abajo, fondo.getChildAt(2))   // sin barras ni botones
+        val ocultos = listOf(abajo, fondo.getChildAt(3))   // sin barras ni botones
         ocultos.forEach { it.visibility = View.INVISIBLE }
         fondo.draw(android.graphics.Canvas(bm))
         ocultos.forEach { it.visibility = View.VISIBLE }

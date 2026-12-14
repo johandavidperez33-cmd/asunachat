@@ -171,7 +171,12 @@ class MainActivity : Activity() {
 
     private fun cargar() { cargarHistorias(); cargarChats() }
     private fun cargarChats(): Unit = enFondo({ Api.get("/api/chats").getJSONArray("chats") }) { ultimosChats = it; pintarLista(); pintarHistorias() }
-    private fun cargarHistorias(): Unit = enFondo({ Api.get("/api/estados").getJSONArray("estados") }) { ultimasHistorias = it; pintarHistorias(it); if (pestana == 1) pintarLista() }
+    private fun cargarHistorias(): Unit = enFondo({ Api.get("/api/estados").getJSONArray("estados") }) {
+        ultimasHistorias = it; pintarHistorias(it); if (pestana == 1) pintarLista()
+        // ⬇️ Los estados que todavía no has visto se van bajando solos (para que abran al instante)
+        for (i in 0 until it.length()) it.getJSONObject(i).optJSONArray("estados")?.let { e -> for (k in 0 until e.length()) e.getJSONObject(k).let { x ->
+            if (!x.optBoolean("visto") && !x.isNull("foto") && x.optString("foto").isNotEmpty()) Imagenes.precargar(x.optString("foto"), 1600) } }
+    }
 
     /** Vidrio: blanco muy transparente con borde claro. */
     private fun vidrio(radio: Float, relleno: Int = 0x1AFFFFFF) = android.graphics.drawable.GradientDrawable().apply {

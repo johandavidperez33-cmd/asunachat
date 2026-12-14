@@ -198,8 +198,42 @@ object Ui {
 
 /** Descarga y guarda en memoria las fotos (perfil, chats, estados). */
 object Imagenes {
-    private val cache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
+    private val cache = object : LruCache<String, Bitmap>(32 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
     private val hilos = Executors.newFixedThreadPool(3)
+    private val principal = android.os.Handler(android.os.Looper.getMainLooper())
+    private val esperando = mutableMapOf<String, MutableList<(Bitmap?) -> Unit>>()
+    private var carpeta: java.io.File? = null
+
+    /** Carpeta donde quedan las fotos ya bajadas (no se vuelven a descargar). */
+    fun iniciar(c: android.content.Context) { if (carpeta == null) carpeta = java.io.File(c.cacheDir, "fotos").apply { mkdirs() } }
+    private fun archivo(foto: String) = carpeta?.let { java.io.File(it, foto.replace(Regex("[^A-Za-z0-9._-]"), "_")) }
+    fun descargada(foto: String) = archivo(foto)?.exists() == true
+
+    /** Baja (o lee de la memoria / del celular) la foto y avisa cuando está lista. Nunca bloquea la pantalla. */
+    fun cargar(foto: String, ladoMax: Int = 1080, listo: (Bitmap?) -> Unit) {
+        if (foto.isEmpty() || foto == "null") { listo(null); return }
+        val clave = "$foto@$ladoMax"
+        cache.get(clave)?.let { listo(it); return }
+        synchronized(esperando) {
+            esperando[clave]?.let { it.add(listo); return }
+            esperando[clave] = mutableListOf(listo)
+        }
+        hilos.execute {
+            val bmp = try {
+                val f = archivo(foto)
+                val bytes = if (f != null && f.exists()) f.readBytes() else Api.bytes("/fotos/$foto").also { b -> try { f?.writeBytes(b) } catch (_: Exception) { } }
+                val op = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, op)
+                var m = 1; while (op.outWidth / m > ladoMax * 2 || op.outHeight / m > ladoMax * 2) m *= 2
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = m })?.also { cache.put(clave, it) }
+            } catch (_: Exception) { null }
+            val l = synchronized(esperando) { esperando.remove(clave) } ?: emptyList()
+            principal.post { l.forEach { it(bmp) } }
+        }
+    }
+
+    /** Descarga por adelantado (estados que van a salir, fotos de una vez). */
+    fun precargar(foto: String, ladoMax: Int = 1080) = cargar(foto, ladoMax) { }
 
     fun poner(iv: ImageView, foto: String, ladoMax: Int = 1080) {
         if (foto.isEmpty() || foto == "null") { iv.setImageDrawable(null); return }
@@ -207,16 +241,6 @@ object Imagenes {
         iv.tag = clave
         cache.get(clave)?.let { iv.setImageBitmap(it); return }
         iv.setImageDrawable(null)
-        hilos.execute {
-            try {
-                val bytes = Api.bytes("/fotos/$foto")
-                val op = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, op)
-                var m = 1; while (op.outWidth / m > ladoMax * 2 || op.outHeight / m > ladoMax * 2) m *= 2
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = m }) ?: return@execute
-                cache.put(clave, bmp)
-                iv.post { if (iv.tag == clave) iv.setImageBitmap(bmp) }
-            } catch (_: Exception) { }
-        }
+        cargar(foto, ladoMax) { bmp -> if (bmp != null && iv.tag == clave) iv.setImageBitmap(bmp) }
     }
 }
