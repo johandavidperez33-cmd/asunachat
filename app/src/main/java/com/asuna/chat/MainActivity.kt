@@ -154,8 +154,7 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(this@MainActivity, InstantaneasActivity::class.java).putExtra("camara", pilaVacia)) }
             setOnLongClickListener { startActivity(Intent(this@MainActivity, InstantaneasActivity::class.java).putExtra("camara", true)); true }
         }
-        raiz.addView(pila, FrameLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 72), Gravity.BOTTOM or Gravity.END).apply {
-            rightMargin = Ui.dp(this@MainActivity, 18); bottomMargin = Ui.dp(this@MainActivity, 140) })
+
         // ✎ y 📷 flotantes de la pestaña Estados (como WhatsApp)
         botonesEstado = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; visibility = View.GONE
@@ -235,7 +234,6 @@ class MainActivity : Activity() {
         }
         filaHistorias.visibility = if (i == 0) View.VISIBLE else View.GONE
         botonesEstado.visibility = if (i == 1) View.VISIBLE else View.GONE
-        pila?.visibility = if (i == 0) View.VISIBLE else View.GONE
         if (cargarAhora) pintarLista()
     }
 
@@ -427,7 +425,6 @@ class MainActivity : Activity() {
     private fun desenfocar(si: Boolean) {
         botonIA?.animate()?.alpha(if (si) 0f else 1f)?.setDuration(150)?.withEndAction { botonIA?.visibility = if (si) View.INVISIBLE else View.VISIBLE }?.start()
         if (!si) botonIA?.visibility = View.VISIBLE
-        pila?.animate()?.alpha(if (si) 0f else 1f)?.setDuration(150)?.start()
         for (i in 0 until raiz.childCount) {
             val v = raiz.getChildAt(i)
             if (v === botonMas || v === abanico) continue
@@ -545,6 +542,18 @@ class MainActivity : Activity() {
         val yo = Api.yo
         val mia = yo.takeIf { !it.isNull("nota") }?.optString("nota")
         historias.addView(notaCirculo(yo.optString("nombre"), yo.optString("foto").ifEmpty { null }, mia, "Tu nota", true) { editarNota() })
+        // 📸 Instantáneas al lado de "Tu nota" (misma altura que las notas)
+        pila?.let { p ->
+            (p.parent as? android.view.ViewGroup)?.removeView(p)
+            historias.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; clipChildren = false; clipToPadding = false
+                addView(FrameLayout(context).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 32), 0, 0)
+                    addView(p, FrameLayout.LayoutParams(Ui.dp(context, 56), Ui.dp(context, 76), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)) },
+                    LinearLayout.LayoutParams(-1, Ui.dp(context, 108)))
+                addView(Ui.texto(context, "Instantáneas", 12f, 0xFFCCCCCC.toInt()).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 4), 0, 0) }, LinearLayout.LayoutParams(-1, -2))
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 84), -2).apply { rightMargin = Ui.dp(context, 4) }
+            })
+        }
         val vistos = mutableSetOf<Int>()
         for (i in 0 until ultimosChats.length()) {
             val c = ultimosChats.getJSONObject(i)

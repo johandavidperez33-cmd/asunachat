@@ -30,7 +30,7 @@ class PilaInstantaneas(c: Context) : FrameLayout(c) {
     init {
         clipChildren = false; clipToPadding = false
         addView(tarjetas, LayoutParams(-1, -1))
-        addView(contador, LayoutParams(-2, Ui.dp(c, 20), Gravity.TOP or Gravity.END).apply { topMargin = -Ui.dp(c, 6); rightMargin = -Ui.dp(c, 6) })
+        addView(contador, LayoutParams(-2, Ui.dp(c, 20), Gravity.TOP or Gravity.END))
         pintar(JSONArray())
     }
 
@@ -43,7 +43,7 @@ class PilaInstantaneas(c: Context) : FrameLayout(c) {
                 background = Ui.fondo(0x33FFFFFF, Ui.dp(context, 14).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x55FFFFFF) }
                 rotation = -6f; elevation = 6f
                 addView(Ui.icono(context, R.drawable.ic_cam, Color.WHITE, 22), LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22), Gravity.CENTER))
-            }, LayoutParams(Ui.dp(context, 46), Ui.dp(context, 58), Gravity.CENTER))
+            }, LayoutParams(Ui.dp(context, 42), Ui.dp(context, 54), Gravity.CENTER))
             contador.visibility = View.GONE; return
         }
         val giros = listOf(-10f, 7f, -2f)
@@ -59,10 +59,10 @@ class PilaInstantaneas(c: Context) : FrameLayout(c) {
                     outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, ol: android.graphics.Outline) { ol.setRoundRect(0, 0, v.width, v.height, Ui.dp(context, 6).toFloat()) } }
                     clipToOutline = true; Imagenes.poner(this, o.optString("foto"), 240) }, LayoutParams(-1, -1))
                 outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, ol: android.graphics.Outline) { ol.setRoundRect(0, 0, v.width, v.height, Ui.dp(context, 10).toFloat()) } }
-            }, LayoutParams(Ui.dp(context, 46), Ui.dp(context, 58), Gravity.CENTER))
+            }, LayoutParams(Ui.dp(context, 42), Ui.dp(context, 54), Gravity.CENTER))
         }
         contador.text = n.toString(); contador.visibility = View.VISIBLE
-        scaleX = 0.8f; scaleY = 0.8f; animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(OvershootInterpolator()).start()
+
     }
 }
 
