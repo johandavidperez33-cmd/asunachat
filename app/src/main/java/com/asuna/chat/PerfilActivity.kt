@@ -61,6 +61,10 @@ class PerfilActivity : Activity() {
         }
         val contactos = tarjeta(R.drawable.ic_grupo, "Contactos", "Tus contactos guardados en AsunaChat") { verContactos() }
         col.addView(contactos, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(contactos, this, arriba = 28)
+        val navegador = tarjeta(R.drawable.ic_link, "Asuna Browser", "Buscar y abrir páginas web") {
+            startActivity(Intent(this, AsunaBrowserActivity::class.java))
+        }
+        col.addView(navegador, LinearLayout.LayoutParams(-1, -2)); Ui.margen(navegador, this, arriba = 10)
         val priv = tarjeta(R.drawable.ic_bloquear, "Privacidad de estados", "Quién puede ver tus estados") { privacidad() }
         col.addView(priv, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(priv, this, arriba = 10)
         // 🔄 Tarjeta moderna de actualización
