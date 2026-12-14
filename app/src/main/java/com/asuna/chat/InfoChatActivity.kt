@@ -144,7 +144,8 @@ class InfoChatActivity : Activity() {
             f.addView(Ui.avatar(this, 42, m.optString("nombre"), m.optString("foto").ifEmpty { null }))
             val yo = m.optInt("id") == Api.miId
             f.addView(Ui.texto(this, "", 15f).apply { text = android.text.SpannableStringBuilder("  ").append(Ui.conInsignia(context, if (yo) "Tú" else m.optString("nombre"), m)).append("  ·  @" + m.optString("usuario") + if (m.optBoolean("creador")) "  👑" else "") }, LinearLayout.LayoutParams(0, -2, 1f))
-            if (m.optString("rol") == "admin") f.addView(Ui.texto(this, "Admin", 12f, Ui.VERDE, true))
+            if (m.optString("rol") == "owner") f.addView(Ui.texto(this, "👑 Owner", 12f, 0xFFF5C542.toInt(), true))
+            else if (m.optString("rol") == "admin") f.addView(Ui.texto(this, "Admin", 12f, Ui.VERDE, true))
             if (admin && !yo) f.setOnClickListener { opcionesMiembro(m) }
             col.addView(f, LinearLayout.LayoutParams(-1, -2))
         }

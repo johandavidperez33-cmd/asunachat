@@ -459,6 +459,7 @@ class ChatActivity : Activity() {
             val relleno = estrella(m) + Ui.hora12(m.optLong("creado")) + (if (mio) "\u2009" + (if (ch.leido.length > ch.enviado.length) ch.leido else ch.enviado) else "")
             textoV.text = android.text.SpannableStringBuilder(textoV.text.toString()).append("\u2004\u2004").append(relleno,
                 android.text.style.ForegroundColorSpan(Color.TRANSPARENT), android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE).also {
+                if (mio && ch.leido.none { c -> c.isLetter() }) { val nCh = maxOf(ch.leido.length, ch.enviado.length); it.setSpan(Ui.Pegado(), it.length - nCh, it.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
                 it.setSpan(android.text.style.RelativeSizeSpan(11f / tamLetra), it.length - relleno.length, it.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
             textoV.maxWidth = (resources.displayMetrics.widthPixels * 0.72f).toInt()
             caja.addView(FrameLayout(this).apply {
@@ -520,7 +521,8 @@ class ChatActivity : Activity() {
             pie.text = android.text.SpannableStringBuilder(estrella(m) + Ui.hora12(m.optLong("creado")) + "\u2009").also { sb ->
                 val i = sb.length; sb.append(marca)
                 sb.setSpan(android.text.style.ForegroundColorSpan(if (leido) ch.color else gris), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                sb.setSpan(android.text.style.RelativeSizeSpan(1.12f), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
+                sb.setSpan(android.text.style.RelativeSizeSpan(1.12f), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (marca.none { c -> c.isLetter() }) sb.setSpan(Ui.Pegado(), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }   // ✓✓ montados, como WhatsApp
             pie.setTextColor(gris)
         }
     }
@@ -596,6 +598,7 @@ class ChatActivity : Activity() {
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("mensaje", m.optString("texto"))); Ui.aviso(this, "Copiado")
         }
         accion(R.drawable.ic_reenviar, "Reenviar") { reenviar(m) }
+        if (!mio && !m.optBoolean("sistema")) accion(R.drawable.ic_reportar, "Reportar") { AccionesChat.reportar(this, "mensaje", m.optInt("id"), "este mensaje") }
         if (m.optString("texto").isNotEmpty()) accion(R.drawable.ic_traducir, if (Traductor.hechas.containsKey(m.optInt("id"))) "Original" else "Traducir") { traducir(m) }
         val ya = m.optInt("id").toString() in destacados()
         accion(R.drawable.ic_estrella, if (ya) "Quitar" else "Destacar") {

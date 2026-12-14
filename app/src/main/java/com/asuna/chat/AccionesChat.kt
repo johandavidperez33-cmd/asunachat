@@ -46,10 +46,11 @@ object AccionesChat {
 
     /** 🚩 Reportar persona o grupo con un motivo. */
     fun reportar(a: Activity, tipo: String, id: Int, nombre: String) {
-        val motivos = arrayOf("Spam o publicidad", "Acoso o amenazas", "Contenido inapropiado", "Se hace pasar por otra persona", "Estafa o fraude", "Otro")
-        AlertDialog.Builder(a).setTitle("Reportar " + (if (tipo == "grupo") "el grupo " else "a ") + nombre).setItems(motivos) { _, i ->
+        val motivos = listOf("Spam o publicidad", "Acoso o amenazas", "Contenido inapropiado", "Se hace pasar por otra persona", "Estafa o fraude", "Otro")
+        val titulo = "🚩 Reportar " + when (tipo) { "grupo" -> "el grupo $nombre"; "mensaje" -> nombre; else -> "a $nombre" }
+        Ui.elegir(a, titulo, motivos.map { it to null }, -1, subtitulo = "Tu reporte es privado: solo lo ve el equipo de AsunaChat") { i ->
             a.enFondo({ Api.post("/api/reportar", "tipo" to tipo, "id" to id, "motivo" to motivos[i]) }) { Ui.aviso(a, "🚩 Reporte enviado. Gracias") }
-        }.setNegativeButton("Cancelar", null).show()
+        }
     }
 
     fun eliminar(a: Activity, id: Int) {

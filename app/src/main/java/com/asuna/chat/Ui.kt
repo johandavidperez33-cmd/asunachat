@@ -47,6 +47,12 @@ object Ui {
         setColor(color); cornerRadius = radio; if (borde != 0) setStroke(2, borde)
     }
 
+    /** ✓✓ Junta las letras (los chulitos quedan montados uno sobre otro, como en WhatsApp). */
+    class Pegado(private val espacio: Float = -0.38f) : android.text.style.MetricAffectingSpan() {
+        override fun updateDrawState(tp: android.text.TextPaint) { tp.letterSpacing = espacio }
+        override fun updateMeasureState(tp: android.text.TextPaint) { tp.letterSpacing = espacio }
+    }
+
     /** ✔️ Nombre con el chulito azul de verificado (solo si la cuenta lo tiene, como Instagram o TikTok). */
     fun conInsignia(c: Context, nombre: CharSequence, u: org.json.JSONObject?, tamSp: Float = 15f): CharSequence {
         if (u?.optBoolean("verificado") != true) return nombre

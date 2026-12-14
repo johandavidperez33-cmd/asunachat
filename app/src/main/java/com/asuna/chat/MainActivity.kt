@@ -70,6 +70,13 @@ class MainActivity : Activity() {
             addView(Ui.icono(context, R.drawable.ic_refrescar, Color.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             setOnClickListener { Actualizador.revisar(this@MainActivity, true) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
+        // 👑 Panel del owner: solo se ve en la cuenta del creador
+        botonOwner = FrameLayout(this).apply {
+            background = vidrio(Ui.dp(context, 20).toFloat()); visibility = if (Api.yo.optBoolean("creador")) View.VISIBLE else View.GONE
+            addView(Ui.texto(context, "👑", 18f).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            setOnClickListener { startActivity(Intent(this@MainActivity, PanelOwnerActivity::class.java)) }
+        }
+        barra.addView(botonOwner, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
         barra.addView(FrameLayout(this).apply {
             background = vidrio(Ui.dp(context, 20).toFloat())
             addView(Ui.icono(context, R.drawable.ic_buscar, Color.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
@@ -211,12 +218,14 @@ class MainActivity : Activity() {
     // 📱 Las cuentas viejas (sin número) deben poner su teléfono, como en WhatsApp
     private var pidiendoTelefono = false
     private var insigniaYo: android.widget.ImageView? = null
+    private var botonOwner: View? = null
     /** Trae mis datos del servidor (por si me verificaron) y muestra u oculta el chulito de arriba. */
     private fun actualizarYo() = Thread {
         val yo = try { Api.get("/api/yo").getJSONObject("yo") } catch (_: Exception) { return@Thread }
         runOnUiThread { if (isFinishing) return@runOnUiThread
             if (yo.optString("telefono").isEmpty()) Api.prefs.getString("miTelefono", null)?.let { yo.put("telefono", it) }
-            Api.yo = yo; insigniaYo?.visibility = if (yo.optBoolean("verificado")) View.VISIBLE else View.GONE }
+            Api.yo = yo; insigniaYo?.visibility = if (yo.optBoolean("verificado")) View.VISIBLE else View.GONE
+            botonOwner?.visibility = if (yo.optBoolean("creador")) View.VISIBLE else View.GONE }
     }.start()
     private fun revisarTelefono() {
         if (Api.esLocal || pidiendoTelefono || Api.yo.optString("telefono").isNotEmpty()) return

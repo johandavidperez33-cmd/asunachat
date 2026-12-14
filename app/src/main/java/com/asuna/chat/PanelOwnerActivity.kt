@@ -1,0 +1,159 @@
+package com.asuna.chat
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.view.Gravity
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONObject
+
+/**
+ * 👑 Panel del owner (solo la cuenta del creador de AsunaChat):
+ * resumen de la app, reportes con sus pruebas y acciones (borrar mensaje, suspender cuenta, cerrar grupo),
+ * buscar cuentas para suspender o reactivar, y mandar un anuncio a todos.
+ */
+class PanelOwnerActivity : Activity() {
+    private lateinit var col: LinearLayout
+    private var verResueltos = false
+
+    override fun onCreate(s: Bundle?) {
+        super.onCreate(s)
+        Api.iniciar(this)
+        if (Api.yo.optBoolean("creador") != true) { finish(); return }
+        val raiz = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF0B0B0E.toInt()) }
+        raiz.addView(Ui.barra(this, "👑 Panel del owner").first)
+        col = Ui.columna(this, 16)
+        raiz.addView(ScrollView(this).apply { addView(col) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(raiz)
+        cargar()
+    }
+
+    private fun cargar() {
+        enFondo({ Pair(Api.get("/api/owner/resumen"), Api.get("/api/owner/reportes" + if (verResueltos) "?estado=resueltos" else "").getJSONArray("reportes")) }) { (res, reps) ->
+            col.removeAllViews()
+            // 📊 Resumen
+            val cuadros = Ui.fila(this)
+            fun cuadro(num: Any, que: String, color: Int = Color.WHITE) = cuadros.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                background = Ui.fondo(0xFF161618.toInt(), Ui.dp(context, 16).toFloat()); setPadding(0, Ui.dp(context, 12), 0, Ui.dp(context, 12))
+                addView(Ui.texto(context, num.toString(), 22f, color, true).apply { gravity = Gravity.CENTER })
+                addView(Ui.texto(context, que, 11f, Ui.GRIS).apply { gravity = Gravity.CENTER })
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this@PanelOwnerActivity, 3), 0, Ui.dp(this@PanelOwnerActivity, 3), 0) })
+            cuadro(res.optInt("usuarios"), "Cuentas"); cuadro(res.optInt("enLinea"), "En línea", Ui.VERDE)
+            cuadro(res.optInt("mensajesHoy"), "Mensajes hoy"); cuadro(res.optInt("reportesPendientes"), "Reportes", if (res.optInt("reportesPendientes") > 0) Ui.ROJO else Color.WHITE)
+            col.addView(cuadros, LinearLayout.LayoutParams(-1, -2))
+            col.addView(Ui.texto(this, "${res.optInt("grupos")} grupos · ${res.optInt("nuevosHoy")} cuentas nuevas hoy · ${res.optInt("suspendidos")} suspendidas", 13f, Ui.GRIS).apply {
+                gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 4)) }, LinearLayout.LayoutParams(-1, -2))
+
+            // 🛠️ Herramientas
+            val herr = Ui.fila(this)
+            fun boton(t: String, hacer: () -> Unit) = herr.addView(Ui.boton(this, t, false) { hacer() }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this@PanelOwnerActivity, 3), Ui.dp(this@PanelOwnerActivity, 10), Ui.dp(this@PanelOwnerActivity, 3), 0) })
+            boton("👥 Cuentas") { buscarCuentas("") }
+            boton("📢 Anuncio") { anuncio() }
+            col.addView(herr, LinearLayout.LayoutParams(-1, -2))
+
+            // 🚩 Reportes
+            val cab = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 22), 0, Ui.dp(context, 8)) }
+            cab.addView(Ui.texto(this, if (verResueltos) "✅ Reportes atendidos" else "🚩 Reportes pendientes", 17f, Color.WHITE, true), LinearLayout.LayoutParams(0, -2, 1f))
+            cab.addView(Ui.texto(this, if (verResueltos) "Ver pendientes" else "Ver atendidos", 13f, Ui.ROSA).apply { setOnClickListener { verResueltos = !verResueltos; cargar() } })
+            col.addView(cab, LinearLayout.LayoutParams(-1, -2))
+            if (reps.length() == 0) col.addView(Ui.texto(this, if (verResueltos) "Todavía no hay reportes atendidos." else "🎉 No hay reportes pendientes.", 14f, Ui.GRIS).apply {
+                gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 20), 0, 0) }, LinearLayout.LayoutParams(-1, -2))
+            for (i in 0 until reps.length()) col.addView(tarjetaReporte(reps.getJSONObject(i)), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@PanelOwnerActivity, 12) })
+        }
+    }
+
+    private fun tarjetaReporte(r: JSONObject): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = Ui.fondo(0xFF161618.toInt(), Ui.dp(context, 18).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x22FFFFFF) }
+        setPadding(Ui.dp(context, 14), Ui.dp(context, 12), Ui.dp(context, 14), Ui.dp(context, 12))
+        val tipo = r.optString("tipo")
+        val u = r.optJSONObject("usuario"); val g = r.optJSONObject("grupo"); val de = r.optJSONObject("de")
+        val que = when (tipo) { "mensaje" -> "💬 Mensaje de ${u?.optString("nombre") ?: "?"}"; "grupo" -> "👥 Grupo «${g?.optString("nombre") ?: "borrado"}»"; else -> "👤 ${u?.optString("nombre") ?: "?"} (@${u?.optString("usuario")})" }
+        addView(Ui.texto(context, que, 16f, Color.WHITE, true))
+        addView(Ui.texto(context, "Motivo: ${r.optString("motivo").ifEmpty { "sin motivo" }}", 14f, 0xFFFFB4B4.toInt()).apply { setPadding(0, Ui.dp(context, 3), 0, 0) })
+        addView(Ui.texto(context, "Reportó: ${de?.optString("nombre") ?: "?"} · ${Ui.horaCorta(r.optLong("creado"))}" + (if (u?.optBoolean("suspendido") == true) " · 🚫 cuenta suspendida" else ""), 12f, Ui.GRIS))
+        // 🔎 Pruebas (lo que la persona que reportó podía ver)
+        val ps = r.optJSONArray("pruebas")
+        if (ps != null && ps.length() > 0) addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL; background = Ui.fondo(0xFF0E0E10.toInt(), Ui.dp(context, 12).toFloat())
+            setPadding(Ui.dp(context, 10), Ui.dp(context, 8), Ui.dp(context, 10), Ui.dp(context, 8))
+            for (k in 0 until ps.length()) {
+                val m = ps.getJSONObject(k)
+                val linea = Ui.fila(context).apply { setPadding(0, Ui.dp(context, 3), 0, Ui.dp(context, 3)) }
+                val txt = when { m.optBoolean("borrado") -> "🚫 (borrado)"; m.optString("texto").isNotEmpty() -> m.optString("texto"); else -> MainActivity.resumen(m) }
+                linea.addView(Ui.texto(context, "${m.optJSONObject("de")?.optString("nombre") ?: "Sistema"}: $txt", 13f, 0xFFDADADF.toInt()).apply { maxLines = 4 }, LinearLayout.LayoutParams(0, -2, 1f))
+                val foto = m.optString("foto").takeIf { !m.isNull("foto") && it.isNotEmpty() }
+                if (foto != null) linea.addView(ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this, foto, 200)
+                    setOnClickListener { startActivity(Intent(this@PanelOwnerActivity, FotoActivity::class.java).putExtra("foto", foto)) }
+                }, LinearLayout.LayoutParams(Ui.dp(context, 46), Ui.dp(context, 46)).apply { leftMargin = Ui.dp(context, 8) })
+                addView(linea)
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, 8) })
+        // ⚡ Acciones
+        val acciones = mutableListOf<Triple<Int, String, Int>>()
+        val hacer = mutableListOf<() -> Unit>()
+        fun accion(ic: Int, t: String, color: Int = Color.WHITE, f: () -> Unit) { acciones.add(Triple(ic, t, color)); hacer.add(f) }
+        if (tipo == "mensaje") accion(R.drawable.ic_borrar, "Borrar el mensaje", Ui.ROJO) {
+            Ui.confirmar(this@PanelOwnerActivity, "🗑️ Borrar mensaje", "Se borrará para todos en ese chat.", "Borrar") {
+                enFondo({ Api.post("/api/owner/borrar-mensaje", "id" to r.optInt("objetivo")) }) { resolver(r, "resuelto") } } }
+        if (u != null) {
+            val susp = u.optBoolean("suspendido")
+            accion(R.drawable.ic_bloquear, if (susp) "Reactivar la cuenta" else "Suspender la cuenta", if (susp) Ui.VERDE else Ui.ROJO) { suspender(u, !susp) { resolver(r, "resuelto") } }
+        }
+        if (g != null) accion(R.drawable.ic_vaciar, "Cerrar el grupo", Ui.ROJO) {
+            Ui.confirmar(this@PanelOwnerActivity, "⛔ Cerrar grupo", "El grupo «${g.optString("nombre")}» se borrará para sus ${g.optInt("miembros")} miembros.", "Cerrar") {
+                enFondo({ Api.post("/api/owner/cerrar-grupo", "chat_id" to g.optInt("id")) }) { resolver(r, "resuelto") } } }
+        if (r.optString("estado") == "pendiente") {
+            accion(R.drawable.ic_leido, "Marcar como atendido") { resolver(r, "resuelto") }
+            accion(R.drawable.ic_cerrar, "Descartar (no pasa nada)") { resolver(r, "descartado") }
+        } else accion(R.drawable.ic_refrescar, "Volver a pendientes") { resolver(r, "pendiente") }
+        addView(Ui.boton(context, "⚡ Acciones", false) { Ui.acciones(this@PanelOwnerActivity, que, acciones) { i -> hacer[i]() } },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, 10) })
+    }
+
+    private fun resolver(r: JSONObject, estado: String) = enFondo({ Api.post("/api/owner/reportes/${r.optInt("id")}", "estado" to estado) }) {
+        Ui.aviso(this, when (estado) { "resuelto" -> "✅ Reporte atendido"; "descartado" -> "Reporte descartado"; else -> "Reporte pendiente otra vez" }); cargar() }
+
+    private fun suspender(u: JSONObject, si: Boolean, luego: () -> Unit = { cargar() }) {
+        val titulo = if (si) "🚫 Suspender a ${u.optString("nombre")}" else "✅ Reactivar a ${u.optString("nombre")}"
+        val texto = if (si) "No podrá entrar a AsunaChat hasta que lo reactives. Se cierran sus sesiones abiertas." else "Podrá volver a entrar a AsunaChat."
+        Ui.confirmar(this, titulo, texto, if (si) "Suspender" else "Reactivar") {
+            enFondo({ Api.post("/api/owner/suspender", "usuario_id" to u.optInt("id"), "suspender" to si) }) {
+                Ui.aviso(this, if (si) "🚫 Cuenta suspendida" else "✅ Cuenta reactivada"); luego() } }
+    }
+
+    /** 👥 Buscar cuentas para suspender o reactivar. */
+    private fun buscarCuentas(t: String) {
+        enFondo({ Api.get("/api/owner/usuarios?q=" + java.net.URLEncoder.encode(t, "UTF-8")).getJSONArray("usuarios") }) { us ->
+            val c = Ui.columna(this)
+            val campo = Ui.campo(this, "Buscar por nombre o @usuario").apply { setText(t) }
+            c.addView(campo)
+            var d: android.app.Dialog? = null
+            c.addView(Ui.boton(this, "🔎 Buscar", false) { d?.dismiss(); buscarCuentas(campo.text.toString().trim()) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 8); bottomMargin = Ui.dp(this@PanelOwnerActivity, 6) })
+            for (i in 0 until us.length()) {
+                val u = us.getJSONObject(i)
+                val f = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 7), 0, Ui.dp(context, 7)) }
+                f.addView(Ui.avatar(this, 38, u.optString("nombre"), u.optString("foto").ifEmpty { null }))
+                f.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 10), 0, 0, 0)
+                    addView(Ui.texto(context, "", 15f, Color.WHITE, true).apply { text = Ui.conInsignia(context, u.optString("nombre"), u) })
+                    addView(Ui.texto(context, "@${u.optString("usuario")}" + (if (u.optInt("reportes") > 0) " · 🚩 ${u.optInt("reportes")}" else "") + (if (u.optBoolean("suspendido")) " · 🚫 suspendida" else ""), 12f, Ui.GRIS))
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                if (!u.optBoolean("creador")) f.setOnClickListener { d?.dismiss(); suspender(u, !u.optBoolean("suspendido")) }
+                c.addView(f)
+            }
+            d = Ui.dialogo(this, "👥 Cuentas", ScrollView(this).apply { addView(c) }, null, "Cerrar", subtitulo = "Toca una cuenta para suspenderla o reactivarla", alto = 460)
+        }
+    }
+
+    /** 📢 Anuncio a todas las personas conectadas (les llega como notificación). */
+    private fun anuncio() = Ui.pedirTexto(this, "📢 Anuncio para todos", "Escribe el anuncio…", boton = "Enviar", subtitulo = "Le llega como notificación a todas las personas conectadas") { t ->
+        if (t.isBlank()) return@pedirTexto
+        enFondo({ Api.post("/api/owner/anuncio", "texto" to t) }) { r -> Ui.aviso(this, "📢 Enviado a ${r.optInt("enviados")} personas") }
+    }
+}
