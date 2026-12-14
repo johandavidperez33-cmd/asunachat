@@ -181,6 +181,10 @@ class PanelOwnerActivity : Activity() {
         c.addView(Ui.texto(this, "Con el bot vinculado, la gente le escribe al bot (o lo agregas a un grupo) y usa todos los comandos igual que en WhatsApp: #menu, #s, stickers con sonido, juegos y dinero (con su mismo número).", 13f, Ui.GRIS))
         var d: android.app.Dialog? = null
         c.addView(botonPanel("🔗 Vincular con código") { d?.dismiss(); pedirCodigoBot() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 14) })
+        c.addView(botonPanel("✏️ Cambiar nombre (${st.optString("nombre", "Asuna Bot")})") { d?.dismiss()
+            Ui.pedirTexto(this, "✏️ Nombre del bot", "Ej: Asuna Bot 🤖", st.optString("nombre"), boton = "Guardar") { t ->
+                enFondo({ Api.post("/api/owner/bot/nombre", "nombre" to t) }) { Ui.aviso(this, "✅ Ahora se llama $t") } } },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 10) })
         if (st.optBoolean("vinculado")) c.addView(botonPanel("⛔ Desvincular") { d?.dismiss()
             Ui.confirmar(this, "⛔ Desvincular el bot", "El bot dejará de responder en AsunaChat (en WhatsApp sigue igual).", "Desvincular") {
                 enFondo({ Api.post("/api/owner/bot/desvincular") }) { Ui.aviso(this, "Bot desvinculado") } } },
