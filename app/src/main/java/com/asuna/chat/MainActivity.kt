@@ -27,6 +27,11 @@ class MainActivity : Activity() {
     private lateinit var iconoMas: android.widget.ImageView
     private var abanico: FrameLayout? = null
     private val pestanas = mutableListOf<LinearLayout>()
+    private lateinit var barraNormal: View
+    private lateinit var barraSel: LinearLayout
+    private lateinit var cuentaSel: TextView
+    private val seleccion = mutableSetOf<Int>()
+    private val prefs by lazy { getSharedPreferences("asunachat", MODE_PRIVATE) }
     private var pestana = 0
     private var ultimosChats = JSONArray()
     private var ultimasHistorias = JSONArray()
@@ -48,14 +53,6 @@ class MainActivity : Activity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val barra = Ui.fila(this).apply { setPadding(Ui.dp(context, 18), Ui.dp(context, 18), Ui.dp(context, 14), Ui.dp(context, 8)) }
         barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { letterSpacing = -0.02f; maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
-        barra.addView(Ui.fila(this).apply {
-            background = vidrio(Ui.dp(context, 20).toFloat(), 0x26FFFFFF); setPadding(Ui.dp(context, 10), 0, Ui.dp(context, 12), 0)
-            addView(Ui.icono(context, R.drawable.ic_ia, Color.WHITE, 18).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 18), Ui.dp(context, 18)) })
-            addView(Ui.texto(context, "Asuna IA", 13f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 5), 0, 0, 0) })
-            setOnClickListener {
-                AlertDialog.Builder(this@MainActivity).setTitle("✨ Asuna IA").setMessage("Muy pronto podrás hablar con Asuna IA aquí.").setPositiveButton("Ok", null).show()
-            }
-        }, LinearLayout.LayoutParams(-2, Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 8) })
         barra.addView(FrameLayout(this).apply {
             background = vidrio(Ui.dp(context, 20).toFloat())
             addView(Ui.icono(context, R.drawable.ic_buscar, Color.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
@@ -66,6 +63,20 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(this@MainActivity, PerfilActivity::class.java)) }
         })
         col.addView(barra)
+        barraNormal = barra
+        barraSel = Ui.fila(this).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 8), Ui.dp(context, 8)); visibility = View.GONE }
+        barraSel.addView(Ui.icono(this, R.drawable.ic_cerrar, Color.WHITE, 24).apply { setPadding(Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6)); setOnClickListener { salirSeleccion() } })
+        cuentaSel = Ui.texto(this, "", 20f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 10), 0, 0, 0) }
+        barraSel.addView(cuentaSel, LinearLayout.LayoutParams(0, -2, 1f))
+        fun accionSel(ic: Int, que: String, hacer: () -> Unit) = barraSel.addView(Ui.icono(this, ic, Color.WHITE, 22).apply {
+            setPadding(Ui.dp(context, 10), Ui.dp(context, 8), Ui.dp(context, 10), Ui.dp(context, 8)); contentDescription = que
+            setOnClickListener { hacer() }; setOnLongClickListener { Ui.aviso(this@MainActivity, que); true }
+        })
+        accionSel(R.drawable.ic_pin, "Fijar arriba") { alternar("fijados") }
+        accionSel(R.drawable.ic_silenciar, "Silenciar notificaciones") { alternar("silenciadosChats") }
+        accionSel(R.drawable.ic_leido, "Marcar como leído") { marcarLeidos() }
+        accionSel(R.drawable.ic_borrar, "Borrar / salir") { borrarSeleccion() }
+        col.addView(barraSel, 0)
         // 📸 Historias arriba, en fila
         historias = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(Ui.dp(context, 10), Ui.dp(context, 4), Ui.dp(context, 10), Ui.dp(context, 8)) }
         val contenido = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -113,6 +124,17 @@ class MainActivity : Activity() {
         }
         raiz.addView(botonMas, FrameLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = Ui.dp(this@MainActivity, 38) })
+        // ✨ Asuna IA: píldora con borde RGB que gira, encima de "Grupos"
+        val ia = BotonRGB(this).apply {
+            addView(Ui.fila(context).apply {
+                gravity = Gravity.CENTER; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 14), 0)
+                addView(Ui.icono(context, R.drawable.ic_ia, Color.WHITE, 16).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 16), Ui.dp(context, 16)) })
+                addView(Ui.texto(context, "Asuna IA", 13f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 6), 0, 0, 0) })
+            }, FrameLayout.LayoutParams(-2, -1))
+            setOnClickListener { AlertDialog.Builder(this@MainActivity).setTitle("✨ Asuna IA").setMessage("Muy pronto podrás hablar con Asuna IA aquí.").setPositiveButton("Ok", null).show() }
+        }
+        raiz.addView(ia, FrameLayout.LayoutParams(-2, Ui.dp(this, 52), Gravity.BOTTOM or Gravity.END).apply {
+            rightMargin = Ui.dp(this@MainActivity, 10); bottomMargin = Ui.dp(this@MainActivity, 76) })
         elegirPestana(0, cargarAhora = false)
         setContentView(raiz)
         Eventos.iniciar(this)
@@ -232,13 +254,63 @@ class MainActivity : Activity() {
         capa.animate().alpha(0f).setDuration(140).withEndAction { raiz.removeView(capa) }.start()
     }
 
-    override fun onBackPressed() { if (abanico != null) cerrarAbanico() else super.onBackPressed() }
 
-    private fun pintarChats(chats: JSONArray, siVacio: String = "Todavía no tienes chats.\nToca + para escribirle a alguien o crear un grupo.") {
+
+    // ---------- ✅ Seleccionar chats (mantener presionado) ----------
+    private fun ids(clave: String): MutableSet<String> = (prefs.getStringSet(clave, emptySet()) ?: emptySet()).toMutableSet()
+
+    private fun alternarSeleccion(id: Int) {
+        if (!seleccion.add(id)) seleccion.remove(id)
+        if (seleccion.isEmpty()) { salirSeleccion(); return }
+        barraNormal.visibility = View.GONE; barraSel.visibility = View.VISIBLE
+        cuentaSel.text = "${seleccion.size}"
+        pintarLista()
+    }
+
+    private fun salirSeleccion() { seleccion.clear(); barraSel.visibility = View.GONE; barraNormal.visibility = View.VISIBLE; pintarLista() }
+
+    private fun alternar(clave: String) {
+        val s = ids(clave); val todos = seleccion.all { it.toString() in s }
+        seleccion.forEach { if (todos) s.remove(it.toString()) else s.add(it.toString()) }
+        prefs.edit().putStringSet(clave, s).apply()
+        Ui.aviso(this, when (clave) { "fijados" -> if (todos) "Desfijado" else "📌 Fijado arriba"; else -> if (todos) "🔔 Notificaciones activadas" else "🔕 Silenciado" })
+        salirSeleccion()
+    }
+
+    private fun marcarLeidos() {
+        val lista = seleccion.toList(); salirSeleccion()
+        enFondo({ lista.forEach { Api.post("/api/chats/$it/leido") } }) { cargarChats() }
+    }
+
+    private fun borrarSeleccion() {
+        val elegidos = (0 until ultimosChats.length()).map { ultimosChats.getJSONObject(it) }.filter { it.optInt("id") in seleccion }
+        val grupos = elegidos.count { it.optString("tipo") == "grupo" }
+        AlertDialog.Builder(this).setMessage(if (grupos > 0) "¿Borrar ${elegidos.size} chat(s)? De los grupos vas a salir." else "¿Borrar ${elegidos.size} chat(s) de tu lista?")
+            .setPositiveButton("Borrar") { _, _ ->
+                val ocultos = ids("ocultos")
+                elegidos.filter { it.optString("tipo") != "grupo" }.forEach { ocultos.add(it.optInt("id").toString() + ":" + System.currentTimeMillis()) }
+                prefs.edit().putStringSet("ocultos", ocultos).apply()
+                val salir = elegidos.filter { it.optString("tipo") == "grupo" }.map { it.optInt("id") }
+                salirSeleccion()
+                enFondo({ salir.forEach { Api.post("/api/chats/$it/salir") } }) { cargarChats() }
+            }.setNegativeButton("Cancelar", null).show()
+    }
+
+    /** Un chat borrado vuelve a salir si llega un mensaje nuevo. */
+    private fun oculto(c: JSONObject): Boolean {
+        val desde = ids("ocultos").firstOrNull { it.substringBefore(':') == c.optInt("id").toString() }?.substringAfter(':')?.toLongOrNull() ?: return false
+        return (c.optJSONObject("ultimo")?.optLong("creado") ?: 0) <= desde
+    }
+
+    override fun onBackPressed() { if (seleccion.isNotEmpty()) salirSeleccion() else if (abanico != null) cerrarAbanico() else super.onBackPressed() }
+
+    private fun pintarChats(chats0: JSONArray, siVacio: String = "Todavía no tienes chats.\nToca + para escribirle a alguien o crear un grupo.") {
         lista.removeAllViews()
-        if (chats.length() == 0) lista.addView(vacio(siVacio))
-        for (i in 0 until chats.length()) {
-            val c = chats.getJSONObject(i)
+        val fijados = ids("fijados"); val callados = ids("silenciadosChats")
+        val chats = (0 until chats0.length()).map { chats0.getJSONObject(it) }.filter { !oculto(it) }
+            .sortedByDescending { it.optInt("id").toString() in fijados }
+        if (chats.isEmpty()) lista.addView(vacio(siVacio))
+        for (c in chats) {
             val u = c.optJSONObject("ultimo")
             val vista = if (u == null) "" else {
                 val mio = u.optJSONObject("de")?.optInt("id") == Api.miId
@@ -246,9 +318,15 @@ class MainActivity : Activity() {
                 val quien = if (c.optString("tipo") == "grupo" && !mio && u.optJSONObject("de") != null) u.getJSONObject("de").optString("nombre") + ": " else ""
                 marca + quien + resumen(u)
             }
-            lista.addView(tarjeta(c.optString("nombre"), c.optString("foto").ifEmpty { null }, c.optString("nombre"), vista,
-                u?.let { Ui.horaCorta(it.optLong("creado")) } ?: "", c.optInt("sinLeer")) {
-                startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", c.optInt("id"))) })
+            val id = c.optInt("id")
+            val marcas = (if (id.toString() in fijados) "📌 " else "") + (if (id.toString() in callados) "🔕 " else "")
+            val t = tarjeta(c.optString("nombre"), c.optString("foto").ifEmpty { null }, c.optString("nombre"), vista,
+                marcas + (u?.let { Ui.horaCorta(it.optLong("creado")) } ?: ""), c.optInt("sinLeer")) {
+                if (seleccion.isNotEmpty()) alternarSeleccion(id)
+                else startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id)) }
+            t.setOnLongClickListener { alternarSeleccion(id); true }
+            if (id in seleccion) t.background = vidrio(Ui.dp(this, 22).toFloat(), 0x40FFFFFF).apply { setStroke(Ui.dp(this@MainActivity, 2), Color.WHITE) }
+            lista.addView(t)
         }
     }
 

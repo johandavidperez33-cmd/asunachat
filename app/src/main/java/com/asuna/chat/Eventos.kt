@@ -68,6 +68,8 @@ object Eventos {
     }
 
     private fun notificar(m: JSONObject, de: JSONObject) {
+        // Chats silenciados desde la lista: sin notificación
+        if (m.optInt("chat").toString() in (app.getSharedPreferences("asunachat", android.content.Context.MODE_PRIVATE).getStringSet("silenciadosChats", emptySet()) ?: emptySet())) return
         val nm = app.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("mensajes", "Mensajes", NotificationManager.IMPORTANCE_HIGH))
         val chat = m.optInt("chat")
