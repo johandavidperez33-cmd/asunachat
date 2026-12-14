@@ -206,7 +206,18 @@ class ChatActivity : Activity() {
 
     private var barraEscribir: View? = null
     private var avisoSoloAdmins: View? = null
-    private fun cargarInfo(): Unit = enFondo({ Api.get("/api/chats/$chatId") }) { r ->
+    // 📦 Sin internet el chat abre igual: se muestra lo último que se vio (guardado en el celular)
+    private fun guardado(nombre: String) = java.io.File(filesDir, "chat_${chatId}_$nombre.json")
+    private fun <T> conGuardado(nombre: String, pedir: () -> T, leer: (String) -> T): T = try {
+        pedir().also { r -> try { guardado(nombre).writeText(r.toString()) } catch (_: Exception) { } }
+    } catch (e: Api.Error) {
+        val f = guardado(nombre)
+        if (Api.esCaida(e) && f.exists()) { runOnUiThread { avisoSinInternet() }; leer(f.readText()) } else throw e
+    }
+    private var avisado = false
+    private fun avisoSinInternet() { if (!avisado) { avisado = true; Ui.aviso(this, "📴 Sin internet: ves lo último guardado. Los mensajes no se envían hasta que vuelva la conexión") } }
+
+    private fun cargarInfo(): Unit = enFondo({ conGuardado("info", { Api.get("/api/chats/$chatId") }) { JSONObject(it) } }) { r ->
         chat = r.getJSONObject("chat")
         val bloqueado = chat.optJSONObject("ajustes")?.optString("enviar") == "admins" && chat.optString("rol") != "admin"
         barraEscribir?.visibility = if (bloqueado) View.GONE else View.VISIBLE
@@ -233,7 +244,9 @@ class ChatActivity : Activity() {
         else -> "@" + o.optString("usuario")
     }
 
-    private fun cargarMensajes(antes: Int = 0): Unit = enFondo({ Api.get("/api/chats/$chatId/mensajes" + if (antes > 0) "?antes=$antes" else "").getJSONArray("mensajes") }) { ms ->
+    private fun cargarMensajes(antes: Int = 0): Unit = enFondo({
+        if (antes > 0) Api.get("/api/chats/$chatId/mensajes?antes=$antes").getJSONArray("mensajes")
+        else conGuardado("mensajes", { Api.get("/api/chats/$chatId/mensajes").getJSONArray("mensajes") }) { org.json.JSONArray(it) } }) { ms ->
         val alto = lista.height
         val nuevos = (0 until ms.length()).map { ms.getJSONObject(it) }
         if (antes == 0) { lista.removeAllViews(); vistas.clear(); mensajes.clear() }
