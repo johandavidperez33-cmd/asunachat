@@ -136,7 +136,7 @@ object Notificaciones {
     private fun burbuja(c: Context, b: Notification.Builder, chat: Int, nombre: String) {
         if (Build.VERSION.SDK_INT < 30) return
         try {
-            val icono = Icon.createWithAdaptiveBitmap(circulo(c, nombre))
+            val icono = circulo(c, nombre)
             val atajo = android.content.pm.ShortcutInfo.Builder(c, "chat_$chat").setLongLived(true).setShortLabel(nombre.ifBlank { "Chat" })
                 .setIcon(icono).setPerson(Person.Builder().setName(nombre).setIcon(icono).build())
                 .setIntent(Intent(c, ChatActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra("chat", chat))
