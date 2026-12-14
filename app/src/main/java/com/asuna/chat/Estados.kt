@@ -28,6 +28,7 @@ class EstadoActivity : Activity() {
     private lateinit var texto: android.widget.TextView
     private lateinit var pie: android.widget.TextView
     private lateinit var fondo: FrameLayout
+    private lateinit var abajo: LinearLayout
     private val g by lazy { grupo!! }
     private val estados by lazy { g.getJSONArray("estados") }
     private val mio by lazy { g.optBoolean("mio") }
@@ -70,6 +71,23 @@ class EstadoActivity : Activity() {
         arriba.addView(quien)
         fondo.addView(arriba, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
+        // Barra de abajo: descargar, reenviar y silenciar (silenciar solo en historias de otros)
+        abajo = LinearLayout(this).apply {
+            gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 18))
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0x99000000.toInt(), 0))
+        }
+        fun accion(icono: Int, nombre: String, hacer: () -> Unit) = abajo.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(Ui.dp(context, 18), Ui.dp(context, 4), Ui.dp(context, 18), Ui.dp(context, 4))
+            addView(Ui.icono(context, icono, Color.WHITE, 26))
+            addView(Ui.texto(context, nombre, 11f, Color.WHITE).apply { setPadding(0, Ui.dp(context, 3), 0, 0) })
+            setOnClickListener { hacer() }
+        })
+        accion(R.drawable.ic_descargar, "Descargar") { descargar() }
+        accion(R.drawable.ic_reenviar, "Reenviar") { reenviar() }
+        if (!mio) accion(R.drawable.ic_silenciar, if (Silenciados.esta(this, u.optInt("id"))) "Mostrar" else "Silenciar") { silenciar(u) }
+        fondo.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+
         // Tocar a la izquierda = anterior, a la derecha = siguiente, mantener = pausa
         fondo.setOnTouchListener { v, e ->
             when (e.action) {
@@ -93,7 +111,7 @@ class EstadoActivity : Activity() {
         val e = estados.getJSONObject(indice)
         val f = e.optString("foto").takeIf { !e.isNull("foto") && it.isNotEmpty() }
         if (f != null) { foto.visibility = View.VISIBLE; Imagenes.poner(foto, f, 1600); fondo.setBackgroundColor(Color.BLACK)
-            texto.textSize = 18f; texto.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; texto.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 20), Ui.dp(this, 60))
+            texto.textSize = 18f; texto.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; texto.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 20), Ui.dp(this, 110))
             texto.setShadowLayer(8f, 0f, 0f, Color.BLACK)
         } else { foto.visibility = View.GONE; foto.setImageDrawable(null)
             fondo.setBackgroundColor(try { Color.parseColor(e.optString("color", "#1A1A1A")) } catch (_: Exception) { Ui.PANEL })
@@ -108,6 +126,67 @@ class EstadoActivity : Activity() {
 
     private fun siguiente() { if (indice < estados.length() - 1) { indice++; mostrar() } else finish() }
     private fun anterior() { if (indice > 0) indice--; mostrar() }
+
+    /** Imagen del estado actual: la foto tal cual, o el texto dibujado sobre su color. */
+    private fun imagenActual(): android.graphics.Bitmap? {
+        (foto.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap?.let { if (foto.visibility == View.VISIBLE) return it }
+        if (fondo.width == 0) return null
+        val bm = android.graphics.Bitmap.createBitmap(fondo.width, fondo.height, android.graphics.Bitmap.Config.ARGB_8888)
+        val ocultos = listOf(abajo, fondo.getChildAt(2))   // sin barras ni botones
+        ocultos.forEach { it.visibility = View.INVISIBLE }
+        fondo.draw(android.graphics.Canvas(bm))
+        ocultos.forEach { it.visibility = View.VISIBLE }
+        return bm
+    }
+
+    private fun descargar() {
+        val bm = imagenActual() ?: run { Ui.aviso(this, "Espera a que cargue"); return }
+        val nombre = "AsunaChat_${System.currentTimeMillis()}.jpg"
+        enFondo({
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                val v = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, nombre)
+                    put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/AsunaChat")
+                }
+                val uri = contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: throw Api.Error(0, "No pude guardar")
+                contentResolver.openOutputStream(uri)!!.use { bm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+                "Guardada en Galería › AsunaChat"
+            } else {
+                val dir = java.io.File(getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES), "AsunaChat").apply { mkdirs() }
+                java.io.FileOutputStream(java.io.File(dir, nombre)).use { bm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+                "Guardada en ${dir.path}"
+            }
+        }) { Ui.aviso(this, "⬇️ $it") }
+    }
+
+    private fun reenviar() {
+        pausa = true
+        val e = estados.getJSONObject(indice)
+        val bm = if (foto.visibility == View.VISIBLE) imagenActual() else null
+        val autor = if (mio) "mi historia" else "la historia de " + g.getJSONObject("usuario").optString("nombre")
+        enFondo({ Api.get("/api/chats").getJSONArray("chats") }) { chats ->
+            if (chats.length() == 0) { Ui.aviso(this, "No tienes chats todavía"); pausa = false; return@enFondo }
+            val lista = (0 until chats.length()).map { chats.getJSONObject(it) }
+            AlertDialog.Builder(this).setTitle("Reenviar a…")
+                .setItems(lista.map { it.optString("nombre") }.toTypedArray()) { _, i ->
+                    val chat = lista[i]
+                    val t = e.optString("texto").let { if (it.isEmpty()) "📸 De $autor" else "📸 De $autor: $it" }
+                    enFondo({
+                        val b64 = bm?.let { val o = java.io.ByteArrayOutputStream(); it.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, o); android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP) }
+                        Api.post("/api/chats/${chat.optInt("id")}/mensajes", "texto" to t, "foto" to b64)
+                    }) { Ui.aviso(this, "Enviado a ${chat.optString("nombre")}"); pausa = false }
+                }
+                .setOnCancelListener { pausa = false }.show()
+        }
+    }
+
+    private fun silenciar(u: JSONObject) {
+        val id = u.optInt("id"); val ya = Silenciados.esta(this, id)
+        Silenciados.poner(this, id, !ya)
+        Ui.aviso(this, if (ya) "Verás otra vez las historias de ${u.optString("nombre")}" else "🔕 Historias de ${u.optString("nombre")} silenciadas")
+        finish()
+    }
 
     private fun borrar() {
         pausa = true
@@ -162,5 +241,16 @@ class NuevoEstadoActivity : Activity() {
         enFondo({ Ui.fotoEnBase64(this, uri) ?: throw Api.Error(0, "No pude leer esa foto") }) {
             fotoB64 = it; vistaFoto.setImageURI(uri); vistaFoto.visibility = View.VISIBLE; lienzo.setBackgroundColor(Color.BLACK)
         }
+    }
+}
+
+/** Personas cuyas historias el usuario ocultó (se guarda solo en este celular). */
+object Silenciados {
+    private fun prefs(c: android.content.Context) = c.getSharedPreferences("asunachat", android.content.Context.MODE_PRIVATE)
+    fun todos(c: android.content.Context): Set<String> = prefs(c).getStringSet("silenciados", emptySet()) ?: emptySet()
+    fun esta(c: android.content.Context, id: Int) = id.toString() in todos(c)
+    fun poner(c: android.content.Context, id: Int, si: Boolean) {
+        val n = todos(c).toMutableSet(); if (si) n.add(id.toString()) else n.remove(id.toString())
+        prefs(c).edit().putStringSet("silenciados", n).apply()
     }
 }

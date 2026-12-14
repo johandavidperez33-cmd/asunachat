@@ -115,11 +115,21 @@ class MainActivity : Activity() {
             if (mio != null) Ui.ROSA else 0, conMas = true, alMas = { startActivity(Intent(this, NuevoEstadoActivity::class.java)) }) {
             if (mio != null) abrirHistoria(mio) else startActivity(Intent(this, NuevoEstadoActivity::class.java))
         })
-        for (g in todos.filter { !it.optBoolean("mio") }) {
+        // Las silenciadas van al final, apagadas. Mantener presionado = silenciar / mostrar.
+        val otros = todos.filter { !it.optBoolean("mio") }.sortedBy { Silenciados.esta(this, it.getJSONObject("usuario").optInt("id")) }
+        for (g in otros) {
             val u = g.getJSONObject("usuario"); val est = g.getJSONArray("estados")
+            val callado = Silenciados.esta(this, u.optInt("id"))
             val sinVer = (0 until est.length()).any { !est.getJSONObject(it).optBoolean("visto") }
             historias.addView(circulo(u.optString("nombre"), u.optString("foto").ifEmpty { null }, u.optString("nombre").substringBefore(' '),
-                if (sinVer) Ui.ROSA else 0xFF4A4A4A.toInt()) { abrirHistoria(g) })
+                if (sinVer && !callado) Ui.ROSA else 0xFF4A4A4A.toInt()) { abrirHistoria(g) }.apply {
+                if (callado) alpha = 0.4f
+                setOnLongClickListener {
+                    Silenciados.poner(this@MainActivity, u.optInt("id"), !callado)
+                    Ui.aviso(this@MainActivity, if (callado) "Historias de ${u.optString("nombre")} visibles" else "🔕 Historias de ${u.optString("nombre")} silenciadas")
+                    pintarHistorias(grupos); true
+                }
+            })
         }
     }
 

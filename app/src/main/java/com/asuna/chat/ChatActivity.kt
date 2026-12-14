@@ -273,11 +273,11 @@ class ChatActivity : Activity() {
         val raizPos = IntArray(2); raiz.getLocationInWindow(raizPos)
         val cx = pos[0] - raizPos[0] + botonMas.width / 2f
         val cy = pos[1] - raizPos[1] + botonMas.height / 2f
-        val radio = Ui.dp(this, 150).toFloat(); val tam = Ui.dp(this, 52)
+        val radio = Ui.dp(this, 195).toFloat(); val tam = Ui.dp(this, 52)
         val ops = mutableListOf<Pair<View, Int>>()
         tiposAdjunto.forEachIndexed { i, (res, nombre, codigo) ->
-            // De arriba (−90°) hacia la derecha (−10°)
-            val ang = Math.toRadians(-90.0 + i * (80.0 / (tiposAdjunto.size - 1)))
+            // De arriba (−90°) hasta la derecha (0°), bien separados
+            val ang = Math.toRadians(-90.0 + i * (90.0 / (tiposAdjunto.size - 1)))
             val x = cx + radio * Math.cos(ang).toFloat(); val y = cy + radio * Math.sin(ang).toFloat()
             val item = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
             val circ = FrameLayout(this).apply { background = Ui.fondo(0xFFF2F2F2.toInt(), tam / 2f); elevation = 10f }
@@ -306,10 +306,15 @@ class ChatActivity : Activity() {
     }
 
     /** Qué opción hay bajo el dedo (en coordenadas de la pantalla). */
-    private fun opcionEn(xr: Float, yr: Float): Pair<View, Int>? = opcionesAbanico.firstOrNull { (v, _) ->
-        val p = IntArray(2); v.getLocationOnScreen(p)
-        val margen = Ui.dp(this, 10)
-        xr >= p[0] - margen && xr <= p[0] + v.width + margen && yr >= p[1] - margen && yr <= p[1] + v.height + margen
+    private fun opcionEn(xr: Float, yr: Float): Pair<View, Int>? {
+        val capa = abanico ?: return null
+        val c = IntArray(2); capa.getLocationOnScreen(c)
+        val margen = Ui.dp(this, 6)
+        // Se usa el lugar FINAL de cada botón (no el de la animación, que empieza encima del +)
+        return opcionesAbanico.firstOrNull { (v, _) ->
+            val x0 = c[0] + v.left; val y0 = c[1] + v.top
+            xr >= x0 - margen && xr <= x0 + v.width + margen && yr >= y0 - margen && yr <= y0 + v.height + margen
+        }
     }
 
     private fun marcar(v: View?) {
@@ -320,16 +325,22 @@ class ChatActivity : Activity() {
     }
 
     private var abiertoEnEsteToque = false
+    private var inicioX = 0f; private var inicioY = 0f; private var deslizo = false
     private fun tocarAbanico(e: android.view.MotionEvent, desdeBoton: Boolean) {
         when (e.actionMasked) {
             android.view.MotionEvent.ACTION_DOWN -> {
                 if (desdeBoton && abanico != null) { cerrarAbanico(); abiertoEnEsteToque = false; return }
                 if (desdeBoton) { abrirAbanico(); abiertoEnEsteToque = true }
-                marcar(opcionEn(e.rawX, e.rawY)?.first)
+                inicioX = e.rawX; inicioY = e.rawY; deslizo = false
+                if (!desdeBoton) marcar(opcionEn(e.rawX, e.rawY)?.first)
             }
-            android.view.MotionEvent.ACTION_MOVE -> marcar(opcionEn(e.rawX, e.rawY)?.first)
+            android.view.MotionEvent.ACTION_MOVE -> {
+                if (Math.hypot((e.rawX - inicioX).toDouble(), (e.rawY - inicioY).toDouble()) > Ui.dp(this, 24)) deslizo = true
+                if (!desdeBoton || deslizo) marcar(opcionEn(e.rawX, e.rawY)?.first)
+            }
             android.view.MotionEvent.ACTION_UP -> {
-                val op = opcionEn(e.rawX, e.rawY)
+                // Un toque al + solo ABRE el abanico; se elige con otro toque (o deslizando sin soltar)
+                val op = if (desdeBoton && !deslizo) null else opcionEn(e.rawX, e.rawY)
                 if (op != null) { cerrarAbanico(); adjuntar(op.second) }
                 else if (!(desdeBoton && abiertoEnEsteToque)) cerrarAbanico()   // tocó fuera: se cierra
                 else marcar(null)                                                // fue un toque al +: queda abierto
