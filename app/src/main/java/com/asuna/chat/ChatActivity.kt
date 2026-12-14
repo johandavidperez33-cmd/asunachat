@@ -548,7 +548,7 @@ open class ChatActivity : Activity() {
             // Menú del bot: solo el catálogo HTTPS conocido, nunca HTML arbitrario del chat.
             val catalogo = "https://johandavidperez33-cmd.github.io/asuna-menu/"
             if (!mio && de?.optBoolean("bot") == true &&
-                (textoVisible.contains(catalogo) || Regex("(?i)(click|clic|toca|pulsa)\\\\s+(aqu[ií]|ak[ií])").containsMatchIn(textoVisible))) {
+                (textoVisible.contains(catalogo) || Regex("(?i)(click|clic|toca|pulsa)\\s+(aqu[ií]|ak[ií])").containsMatchIn(textoVisible))) {
                 caja.addView(Ui.texto(this, "Abrir menú de Asuna", 16f, 0xFFB388FF.toInt(), true).apply {
                     setPadding(Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12))
                     setOnClickListener { abrirMenuAsuna(catalogo) }
