@@ -494,7 +494,7 @@ class MainActivity : Activity() {
             maxLines = 2; ellipsize = TextUtils.TruncateAt.END; maxWidth = ancho - Ui.dp(context, 4); gravity = Gravity.CENTER
             background = Ui.fondo(0xFF2C2C2E.toInt(), Ui.dp(context, 14).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x22FFFFFF) }
             setPadding(Ui.dp(context, 9), Ui.dp(context, 5), Ui.dp(context, 9), Ui.dp(context, 5)); elevation = 3f
-        })
+        }, LinearLayout.LayoutParams(-2, -2))   // ancho según el texto (antes quedaba del ancho de los puntitos)
         globo.addView(View(this).apply { background = Ui.fondo(0xFF2C2C2E.toInt(), Ui.dp(context, 4).toFloat()) },
             LinearLayout.LayoutParams(Ui.dp(this, 8), Ui.dp(this, 8)).apply { leftMargin = Ui.dp(this@MainActivity, 16); topMargin = -Ui.dp(this@MainActivity, 2) })
         globo.addView(View(this).apply { background = Ui.fondo(0xFF2C2C2E.toInt(), Ui.dp(context, 2).toFloat()) },
