@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS vistas (
 // Columnas nuevas (si la base ya existía, se agregan sin borrar nada)
 for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez INTEGER'], ['usuarios', 'info TEXT'],
     ['chats', 'foto TEXT'], ['mensajes', 'responde_a INTEGER'], ['mensajes', 'borrado INTEGER NOT NULL DEFAULT 0'],
-    ['mensajes', 'archivo TEXT'], ['mensajes', 'archivo_nombre TEXT'], ['mensajes', 'archivo_mime TEXT'], ['mensajes', 'archivo_tipo TEXT'], ['mensajes', 'archivo_tam INTEGER']]) {
+    ['mensajes', 'archivo TEXT'], ['mensajes', 'archivo_nombre TEXT'], ['mensajes', 'archivo_mime TEXT'], ['mensajes', 'archivo_tipo TEXT'], ['mensajes', 'archivo_tam INTEGER'], ['mensajes', 'sticker INTEGER']]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
 }
 const q = (sql) => db.prepare(sql);
@@ -129,12 +129,12 @@ function mensajeParaApp(m) {
     return { id: m.id, chat: m.chat_id, de: u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null },
         texto: m.borrado ? '' : (m.texto || ''), foto: m.borrado ? null : (m.foto || null), borrado: !!m.borrado,
         archivo: (m.archivo && !m.borrado) ? { url: m.archivo, nombre: m.archivo_nombre || 'archivo', mime: m.archivo_mime || '', tipo: m.archivo_tipo || 'documento', tam: m.archivo_tam || 0 } : null,
-        responde: resp, sistema: !!m.sistema, creado: m.creado, reacciones: reaccionesDe(m.id) };
+        responde: resp, sistema: !!m.sistema, sticker: !!m.sticker && !m.borrado, creado: m.creado, reacciones: reaccionesDe(m.id) };
 }
 const reaccionesDe = (id) => q('SELECT usuario_id AS usuario, emoji FROM reacciones WHERE mensaje_id = ? ORDER BY rowid').all(id);
-function guardarMensaje(chatId, usuarioId, texto, foto, sistema = 0, respondeA = null, arch = null) {
-    const r = q('INSERT INTO mensajes (chat_id, usuario_id, texto, foto, sistema, responde_a, archivo, archivo_nombre, archivo_mime, archivo_tipo, archivo_tam, creado) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
-        .run(chatId, usuarioId, texto, foto, sistema, respondeA, arch?.url ?? null, arch?.nombre ?? null, arch?.mime ?? null, arch?.tipo ?? null, arch?.tam ?? null, ahora());
+function guardarMensaje(chatId, usuarioId, texto, foto, sistema = 0, respondeA = null, arch = null, sticker = 0) {
+    const r = q('INSERT INTO mensajes (chat_id, usuario_id, texto, foto, sistema, responde_a, archivo, archivo_nombre, archivo_mime, archivo_tipo, archivo_tam, sticker, creado) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(chatId, usuarioId, texto, foto, sistema, respondeA, arch?.url ?? null, arch?.nombre ?? null, arch?.mime ?? null, arch?.tipo ?? null, arch?.tam ?? null, sticker, ahora());
     const m = mensajeParaApp(q('SELECT * FROM mensajes WHERE id = ?').get(r.lastInsertRowid));
     avisarChat(chatId, { tipo: 'mensaje', mensaje: m });
     return m;
@@ -307,7 +307,7 @@ ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
     }
     const resp = parseInt(cuerpo.responde_a, 10) || 0;
     const respondeA = resp && q('SELECT id FROM mensajes WHERE id = ? AND chat_id = ?').get(resp, chat.id) ? resp : null;
-    const m0 = guardarMensaje(chat.id, yo.id, t, foto, 0, respondeA, arch);
+    const m0 = guardarMensaje(chat.id, yo.id, t, foto, 0, respondeA, arch, cuerpo.sticker && foto ? 1 : 0);
     const m = m0;
     q('UPDATE miembros SET leido = ? WHERE chat_id = ? AND usuario_id = ?').run(m.id, chat.id, yo.id);
     return { mensaje: m };

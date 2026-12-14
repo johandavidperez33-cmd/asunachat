@@ -136,6 +136,11 @@ servidor.listen(0, async () => {
         const audio = await api('POST', `/api/chats/${p.chat.id}/mensajes`, { archivo: Buffer.from('ID3audio').toString('base64'), nombre: '../../nota.mp3', mime: 'audio/mpeg', tipo: 'audio' }, a.token);
         revisar(audio.mensaje?.archivo?.tipo === 'audio' && !audio.mensaje.archivo.url.includes('/'), 'audio con nombre raro se guarda seguro');
 
+        // 🖼️ Sticker con audio
+        const st = await api('POST', `/api/chats/${p.chat.id}/mensajes`, { foto: png.toString('base64'), sticker: true, archivo: Buffer.from('ID3x').toString('base64'), nombre: 'risa.mp3', mime: 'audio/mpeg', tipo: 'audio' }, a.token);
+        revisar(st.mensaje?.sticker === true && st.mensaje.foto && st.mensaje.archivo?.tipo === 'audio', 'sticker con audio');
+        revisar((await api('POST', `/api/chats/${p.chat.id}/mensajes`, { texto: 'hola', sticker: true }, a.token)).mensaje?.sticker === false, 'sin imagen no es sticker');
+
         // 👤 Perfil
         revisar((await api('POST', '/api/yo/foto', { foto: png.toString('base64') }, a.token)).yo?.foto, 'foto de perfil');
         revisar((await api('POST', '/api/yo/info', { info: 'Disponible' }, a.token)).yo?.info === 'Disponible', 'info del perfil');

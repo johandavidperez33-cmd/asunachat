@@ -39,6 +39,11 @@ class ChatActivity : Activity() {
     private var abanico: FrameLayout? = null
     private var opcionesAbanico = listOf<Pair<View, Int>>()
     private var marcada: View? = null
+    private lateinit var panel: FrameLayout
+    private lateinit var botonEmoji: ImageView
+    private lateinit var botonSticker: ImageView
+    private var panelStickers = false
+    private var stickerNuevo = ""
     private var ultimoEscribiendo = 0L
     private var subtituloBase = ""
     private val oyente: (JSONObject) -> Unit = { e -> alEvento(e) }
@@ -92,7 +97,9 @@ class ChatActivity : Activity() {
             setOnTouchListener { _, e -> tocarAbanico(e, desdeBoton = true); true }
         }
         abajo.addView(botonMas, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply { rightMargin = Ui.dp(this@ChatActivity, 6) })
-        campo = Ui.campo(this, "Mensaje").apply { maxLines = 5; background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 22).toFloat()) }
+        campo = Ui.campo(this, "Mensaje").apply { maxLines = 5; background = null; setPadding(Ui.dp(context, 4), Ui.dp(context, 10), Ui.dp(context, 4), Ui.dp(context, 10)) }
+        campo.setOnClickListener { cerrarPanel() }
+        campo.setOnFocusChangeListener { _, f -> if (f) cerrarPanel() }
         campo.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) {
                 val t2 = System.currentTimeMillis()
@@ -101,13 +108,21 @@ class ChatActivity : Activity() {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
-        abajo.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
+        val cajaCampo = Ui.fila(this).apply { background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 22).toFloat()); setPadding(Ui.dp(context, 6), 0, Ui.dp(context, 6), 0) }
+        botonEmoji = Ui.icono(this, R.drawable.ic_emoji, Ui.GRIS, 24).apply { setPadding(Ui.dp(context, 4), 0, Ui.dp(context, 2), 0); setOnClickListener { abrirPanel(false) } }
+        botonSticker = Ui.icono(this, R.drawable.ic_sticker, Ui.GRIS, 24).apply { setPadding(Ui.dp(context, 2), 0, Ui.dp(context, 4), 0); setOnClickListener { abrirPanel(true) } }
+        cajaCampo.addView(botonEmoji)
+        cajaCampo.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
+        cajaCampo.addView(botonSticker)
+        abajo.addView(cajaCampo, LinearLayout.LayoutParams(0, -2, 1f))
         abajo.addView(Ui.texto(this, "➤", 20f, Ui.NEGRO).apply {
             gravity = Gravity.CENTER; background = Ui.fondo(Ui.ROSA, Ui.dp(context, 24).toFloat())
             layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 48), Ui.dp(context, 48)).apply { leftMargin = Ui.dp(context, 6) }
             setOnClickListener { enviar(campo.text.toString().trim(), null) }
         })
         col.addView(abajo)
+        panel = FrameLayout(this).apply { setBackgroundColor(Ui.PANEL); visibility = View.GONE }
+        col.addView(panel, LinearLayout.LayoutParams(-1, Ui.dp(this, 290)))
         raiz = FrameLayout(this)
         raiz.addView(col, FrameLayout.LayoutParams(-1, -1))
         setContentView(raiz)
@@ -186,6 +201,7 @@ class ChatActivity : Activity() {
             setPadding(Ui.dp(context, 10), Ui.dp(context, 6), Ui.dp(context, 10), Ui.dp(context, 5))
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { if (mio) leftMargin = Ui.dp(context, 50) else rightMargin = Ui.dp(context, 50) }
         }
+        if (m.optBoolean("sticker")) caja.apply { background = null; setPadding(0, 0, 0, 0) }
         val tinta = if (mio) Ui.NEGRO else Ui.TEXTO
         if (!mio && chat.optString("tipo") == "grupo" && de != null) caja.addView(Ui.texto(this, de.optString("nombre"), 13f, Ui.colorNombre(de.optString("nombre")), true))
         m.optJSONObject("responde")?.let { r ->
@@ -198,17 +214,27 @@ class ChatActivity : Activity() {
         if (m.optBoolean("borrado")) caja.addView(Ui.texto(this, "🚫 Mensaje eliminado", 15f, if (mio) 0xFF6E6E6E.toInt() else Ui.GRIS))
         else {
             val foto = m.optString("foto").takeIf { !m.isNull("foto") && it.isNotEmpty() }
-            if (foto != null) caja.addView(ImageView(this).apply {
+            if (foto != null && m.optBoolean("sticker")) {
+                val a = m.optJSONObject("archivo")
+                val marco = FrameLayout(this)
+                marco.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; Imagenes.poner(this, foto, 512) }, FrameLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150)))
+                if (a != null) {
+                    val parlante = Ui.texto(this, "🔊", 14f).apply { background = Ui.fondo(0xAA000000.toInt(), Ui.dp(context, 12).toFloat()); setPadding(Ui.dp(context, 5), Ui.dp(context, 2), Ui.dp(context, 5), Ui.dp(context, 2)) }
+                    marco.addView(parlante, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END))
+                    marco.setOnClickListener { sonarSticker(a) }
+                }
+                caja.addView(marco)
+            } else if (foto != null) caja.addView(ImageView(this).apply {
                 adjustViewBounds = true; maxHeight = Ui.dp(context, 320); scaleType = ImageView.ScaleType.CENTER_CROP
                 layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 240), -2)
                 minimumHeight = Ui.dp(context, 140)
                 Imagenes.poner(this, foto, 720)
                 setOnClickListener { startActivity(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto)) }
             })
-            m.optJSONObject("archivo")?.let { caja.addView(vistaArchivo(it, tinta)) }
+            if (!m.optBoolean("sticker")) m.optJSONObject("archivo")?.let { caja.addView(vistaArchivo(it, tinta)) }
             if (m.optString("texto").isNotEmpty()) caja.addView(Ui.texto(this, m.optString("texto"), 16f, tinta))
         }
-        val pie = Ui.texto(this, estrella(m) + Ui.horaCorta(m.optLong("creado")), 11f, if (mio) 0xFF6E6E6E.toInt() else 0xFF9A9A9A.toInt()).apply { gravity = Gravity.END; tag = "pie" }
+        val pie = Ui.texto(this, estrella(m) + Ui.horaCorta(m.optLong("creado")), 11f, if (m.optBoolean("sticker")) 0xFF9A9A9A.toInt() else if (mio) 0xFF6E6E6E.toInt() else 0xFF9A9A9A.toInt()).apply { gravity = Gravity.END; tag = "pie" }
         caja.addView(pie, LinearLayout.LayoutParams(-1, -2))
         envoltura.addView(caja)
         caja.setOnLongClickListener { menuMensaje(m); true }
@@ -417,7 +443,7 @@ class ChatActivity : Activity() {
         val raizPos = IntArray(2); raiz.getLocationInWindow(raizPos)
         val cx = pos[0] - raizPos[0] + botonMas.width / 2f
         val cy = pos[1] - raizPos[1] + botonMas.height / 2f
-        val radio = Ui.dp(this, 200).toFloat(); val tam = Ui.dp(this, 66)
+        val radio = Ui.dp(this, 190).toFloat(); val tam = Ui.dp(this, 58)
         val ops = mutableListOf<Pair<View, Int>>()
         tiposAdjunto.forEachIndexed { i, (res, nombre, codigo) ->
             // De arriba (−90°) hasta la derecha (0°), bien separados
@@ -428,8 +454,13 @@ class ChatActivity : Activity() {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                 background = Ui.fondo(0xFFF2F2F2.toInt(), tam / 2f); elevation = 10f
             }
-            item.addView(Ui.icono(this, res, Ui.NEGRO, 22))
-            item.addView(Ui.texto(this, nombre, 9.5f, Ui.NEGRO, true).apply { setPadding(0, Ui.dp(context, 2), 0, 0); maxLines = 1 })
+            item.addView(Ui.icono(this, res, Ui.NEGRO, 20).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20)) })
+            item.addView(TextView(this).apply {
+                text = nombre; setTextColor(Ui.NEGRO); setTypeface(typeface, android.graphics.Typeface.BOLD)
+                gravity = Gravity.CENTER; maxLines = 1; includeFontPadding = false
+                setAutoSizeTextTypeUniformWithConfiguration(6, 9, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                setPadding(Ui.dp(context, 3), Ui.dp(context, 2), Ui.dp(context, 3), 0)
+            }, LinearLayout.LayoutParams(-1, Ui.dp(this, 13)))
             val borde = Ui.dp(this, 6)
             capa.addView(item, FrameLayout.LayoutParams(tam, tam).apply {
                 leftMargin = (x - tam / 2f).toInt().coerceAtLeast(borde); topMargin = (y - tam / 2f).toInt().coerceAtLeast(borde)
@@ -514,13 +545,23 @@ class ChatActivity : Activity() {
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { when { menuMsg != null -> cerrarMenu(); abanico != null -> cerrarAbanico(); else -> super.onBackPressed() } }
+    override fun onBackPressed() { when { menuMsg != null -> cerrarMenu(); abanico != null -> cerrarAbanico(); panel.visibility == View.VISIBLE -> cerrarPanel(); else -> super.onBackPressed() } }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
         if (res != RESULT_OK) return
         val uri = (if (req == 14) fotoCamara else data?.data) ?: return
+        if (req == 20) {
+            enFondo({ Stickers.crear(this, uri) }) { id ->
+                stickerNuevo = id
+                AlertDialog.Builder(this).setTitle("Sticker creado ✨").setMessage("¿Le pones un audio? Sonará cuando lo toquen.")
+                    .setPositiveButton("Ponerle audio") { _, _ -> startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("audio/*"), 21) }
+                    .setNegativeButton("Así está bien") { _, _ -> refrescarStickers() }.show()
+            }
+            return
+        }
+        if (req == 21) { enFondo({ Stickers.ponerAudio(this, stickerNuevo, uri) }) { Ui.aviso(this, "🔊 Sticker con audio listo"); refrescarStickers() }; return }
         if (req !in 10..14) return
         val texto = campo.text.toString().trim().also { campo.setText("") }
         if (req == 10 || req == 14) {
@@ -586,6 +627,92 @@ class ChatActivity : Activity() {
 
     private var reproductor: android.media.MediaPlayer? = null
     private var iconoSonando: TextView? = null
+    // ---------- 😀 Emojis y 🖼️ stickers ----------
+    private val listaEmojis = ("😀 😃 😄 😁 😆 🥹 😅 😂 🤣 🥲 😊 😇 🙂 😉 😌 😍 🥰 😘 😗 😙 😚 😋 😛 😝 😜 🤪 🤨 🧐 🤓 😎 🥸 🤩 🥳 😏 😒 😞 😔 😟 😕 🙁 ☹️ " +
+        "😣 😖 😫 😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 😓 🤗 🤔 🫣 🤭 🫢 🤫 🤥 😶 😐 😑 😬 🙄 😯 😦 😧 😮 😲 🥱 😴 🤤 😪 😵 🤐 🥴 🤢 🤮 🤧 😷 🤒 🤕 " +
+        "🤑 🤠 😈 👿 👻 💀 👽 🤖 🎃 😺 😸 😹 😻 😼 😽 🙀 😿 😾 👋 🤚 🖐️ ✋ 👌 🤌 🤏 ✌️ 🤞 🫰 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 🫶 👐 🤲 🤝 🙏 💪 " +
+        "❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 🔥 ✨ ⭐ 🌟 💫 💯 💢 💥 💦 💨 🎉 🎊 🎁 🌸 🌹 🌺 🌻 🌷 🍀 🌙 ☀️ 🌈 ⚡ ❄️ 🍕 🍔 🍟 🌮 🍩 🍰 ☕ 🍺 ⚽ 🏀 🎮 🎧 🎵 📱 💻 📷 ✅ ❌ ❓ ❗").split(" ")
+
+    private fun abrirPanel(stickers: Boolean) {
+        if (panel.visibility == View.VISIBLE && panelStickers == stickers) { cerrarPanel(); campo.requestFocus()
+            getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(campo, 0); return }
+        getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(campo.windowToken, 0)
+        panelStickers = stickers
+        panel.removeAllViews()
+        panel.addView(if (stickers) vistaStickers() else vistaEmojis())
+        panel.postDelayed({ panel.visibility = View.VISIBLE; bajar() }, 80)
+        botonEmoji.setImageResource(if (!stickers) R.drawable.ic_teclado else R.drawable.ic_emoji)
+        botonEmoji.setColorFilter(if (!stickers) Ui.TEXTO else Ui.GRIS); botonSticker.setColorFilter(if (stickers) Ui.TEXTO else Ui.GRIS)
+    }
+
+    private fun refrescarStickers() { panel.visibility = View.GONE; abrirPanel(true) }
+
+    private fun cerrarPanel() {
+        if (panel.visibility != View.VISIBLE) return
+        panel.visibility = View.GONE
+        botonEmoji.setImageResource(R.drawable.ic_emoji); botonEmoji.setColorFilter(Ui.GRIS); botonSticker.setColorFilter(Ui.GRIS)
+    }
+
+    private fun vistaEmojis(): View {
+        val grilla = android.widget.GridLayout(this).apply { columnCount = 8; setPadding(Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6)) }
+        val celda = (resources.displayMetrics.widthPixels - Ui.dp(this, 12)) / 8
+        for (e in listaEmojis) grilla.addView(Ui.texto(this, e, 25f).apply {
+            gravity = Gravity.CENTER
+            layoutParams = android.widget.GridLayout.LayoutParams().apply { width = celda; height = Ui.dp(context, 46) }
+            setOnClickListener {
+                val i = campo.selectionStart.coerceAtLeast(0)
+                campo.text.insert(i, e)
+            }
+        })
+        return ScrollView(this).apply { addView(grilla) }
+    }
+
+    private fun vistaStickers(): View {
+        val grilla = android.widget.GridLayout(this).apply { columnCount = 4; setPadding(Ui.dp(context, 8), Ui.dp(context, 8), Ui.dp(context, 8), Ui.dp(context, 8)) }
+        val celda = (resources.displayMetrics.widthPixels - Ui.dp(this, 16)) / 4
+        fun lp() = android.widget.GridLayout.LayoutParams().apply { width = celda; height = celda }
+        // ➕ Crear sticker con una imagen (y si quiero, un audio)
+        grilla.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; layoutParams = lp()
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 14).toFloat()).apply { setStroke(Ui.dp(context, 1), 0xFF3A3A3A.toInt()) }
+            addView(Ui.icono(context, R.drawable.ic_mas, Ui.TEXTO, 26))
+            addView(Ui.texto(context, "Crear", 11f, Ui.GRIS))
+            setOnClickListener { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 20) }
+        })
+        for (st in Stickers.todos(this)) grilla.addView(FrameLayout(this).apply {
+            layoutParams = lp(); setPadding(Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6))
+            addView(ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setImageBitmap(android.graphics.BitmapFactory.decodeFile(st.imagen.path)) }, FrameLayout.LayoutParams(-1, -1))
+            if (st.audio != null) addView(Ui.texto(context, "🔊", 12f), FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END))
+            setOnClickListener { enviarSticker(st) }
+            setOnLongClickListener {
+                AlertDialog.Builder(this@ChatActivity).setMessage("¿Borrar este sticker?").setPositiveButton("Borrar") { _, _ -> Stickers.borrar(this@ChatActivity, st.id); refrescarStickers() }
+                    .setNegativeButton("Cancelar", null).show(); true
+            }
+        })
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(Ui.texto(this, "Toca para enviar · mantén para borrar · 🔊 = con audio", 12f, Ui.GRIS).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 8), 0, 0) })
+        col.addView(grilla)
+        return ScrollView(this).apply { addView(col) }
+    }
+
+    private fun enviarSticker(st: Stickers.Sticker) {
+        val resp = respondeA; responder(null)
+        enFondo({
+            val img = android.util.Base64.encodeToString(st.imagen.readBytes(), android.util.Base64.NO_WRAP)
+            val aud = st.audio?.let { android.util.Base64.encodeToString(it.readBytes(), android.util.Base64.NO_WRAP) }
+            Api.post("/api/chats/$chatId/mensajes", "foto" to img, "sticker" to true, "responde_a" to (if (resp > 0) resp else null),
+                "archivo" to aud, "nombre" to (if (aud != null) st.audioNombre else null), "mime" to (if (aud != null) st.audioMime else null), "tipo" to (if (aud != null) "audio" else null))
+        }) { r -> agregar(r.getJSONObject("mensaje")); pintarChecks(); bajar() }
+    }
+
+    private fun sonarSticker(a: JSONObject) {
+        reproductor?.release(); reproductor = null; iconoSonando?.text = "▶️"; iconoSonando = null
+        enFondo({ bajar(a) }) { f ->
+            try { reproductor = android.media.MediaPlayer().apply { setDataSource(f.absolutePath); prepare(); start(); setOnCompletionListener { release(); reproductor = null } } }
+            catch (e: Exception) { Ui.aviso(this, "No pude reproducir el audio") }
+        }
+    }
+
     private fun reproducir(a: JSONObject, icono: TextView) {
         val mismo = iconoSonando == icono
         reproductor?.release(); reproductor = null; iconoSonando?.text = "▶️"; iconoSonando = null
