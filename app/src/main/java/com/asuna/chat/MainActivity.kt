@@ -47,7 +47,15 @@ class MainActivity : Activity() {
         raiz = FrameLayout(this).apply { background = resources.getDrawable(R.drawable.fondo_inicio, theme) }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val barra = Ui.fila(this).apply { setPadding(Ui.dp(context, 18), Ui.dp(context, 18), Ui.dp(context, 14), Ui.dp(context, 8)) }
-        barra.addView(Ui.texto(this, "AsunaChat", 28f, Color.WHITE, true).apply { letterSpacing = -0.02f }, LinearLayout.LayoutParams(0, -2, 1f))
+        barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { letterSpacing = -0.02f; maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
+        barra.addView(Ui.fila(this).apply {
+            background = vidrio(Ui.dp(context, 20).toFloat(), 0x26FFFFFF); setPadding(Ui.dp(context, 10), 0, Ui.dp(context, 12), 0)
+            addView(Ui.icono(context, R.drawable.ic_ia, Color.WHITE, 18).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 18), Ui.dp(context, 18)) })
+            addView(Ui.texto(context, "Asuna IA", 13f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 5), 0, 0, 0) })
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity).setTitle("✨ Asuna IA").setMessage("Muy pronto podrás hablar con Asuna IA aquí.").setPositiveButton("Ok", null).show()
+            }
+        }, LinearLayout.LayoutParams(-2, Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 8) })
         barra.addView(FrameLayout(this).apply {
             background = vidrio(Ui.dp(context, 20).toFloat())
             addView(Ui.icono(context, R.drawable.ic_buscar, Color.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
@@ -80,8 +88,15 @@ class MainActivity : Activity() {
             val (ic, t, idx) = n
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                addView(Ui.icono(context, ic, Ui.GRIS, 20).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20)) })
-                addView(Ui.texto(context, t, 10f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 2), 0, 0) })
+                // Ícono y nombre centrados, uno encima del otro
+                addView(Ui.icono(context, ic, Ui.GRIS, 20).apply {
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE; minimumWidth = 0
+                    layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(context, 22))
+                })
+                addView(Ui.texto(context, t, 10f, Ui.GRIS).apply {
+                    gravity = Gravity.CENTER; maxLines = 1; includeFontPadding = false
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, 3) }
+                })
                 setOnClickListener { elegirPestana(idx) }
             }
             pestanas.add(item)
