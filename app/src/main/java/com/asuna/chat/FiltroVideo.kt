@@ -4,10 +4,18 @@ import org.webrtc.JavaI420Buffer
 import org.webrtc.VideoFrame
 import org.webrtc.VideoProcessor
 import org.webrtc.VideoSink
+import java.nio.ByteBuffer
 
-/** 🎨 Filtros de color para la cámara en videollamada (los ve también la otra persona). */
+/**
+ * 🎨 Filtros para la cámara en videollamada (como los de WhatsApp). La otra persona también los ve.
+ * Trabaja sobre la imagen en formato YUV: Y = brillo, U = azul/amarillo, V = rojo/verde (128 = gris).
+ */
 class FiltroVideo : VideoProcessor {
-    companion object { val NOMBRES = arrayOf("Normal", "Blanco y negro", "Sepia", "Cálido", "Frío", "Brillo", "Rosa", "Noche") }
+    companion object {
+        val NOMBRES = arrayOf("Normal", "Cálido", "Frío", "Blanco y negro", "Destello de luz", "Soñador", "Prisma", "Ojo de pez",
+            "TV antigua", "Vidrio esmerilado", "Duotono", "Retocar", "Poca luz", "Sepia", "Rosa", "Noche")
+        val EMOJIS = arrayOf("⭕", "🌅", "🧊", "⚫", "✨", "☁️", "🌈", "🐟", "📺", "❄️", "🎭", "💄", "🌙", "📜", "🌸", "🌌")
+    }
     @Volatile var modo = 0
     /** 🔍 Zoom digital (1x a 4x): recorta el centro de la imagen. */
     @Volatile var zoom = 1f
@@ -28,39 +36,90 @@ class FiltroVideo : VideoProcessor {
         f.release()
     }
 
+    private fun enviar(buf: VideoFrame.Buffer, f: VideoFrame) { val n = VideoFrame(buf, f.rotation, f.timestampNs); salida?.onFrame(n); n.release() }
+
     private fun procesar(f: VideoFrame) {
         val m = modo
         if (m == 0) { salida?.onFrame(f); return }
-        val ent = f.buffer.toI420() ?: run { salida?.onFrame(f); return }
-        val w = ent.width; val h = ent.height
-        val out = JavaI420Buffer.allocate(w, h)
-        copiar(ent.dataY, ent.strideY, out.dataY, out.strideY, w, h) { y -> when (m) { 5 -> minOf(255, y + 35); 7 -> (y * 0.6).toInt(); else -> y } }
-        val cw = (w + 1) / 2; val ch = (h + 1) / 2
-        // U (azul-amarillo) y V (rojo-verde): 128 = gris
-        val (fu, fv) = when (m) {
-            1 -> Pair({ _: Int -> 128 }, { _: Int -> 128 })
-            2 -> Pair({ _: Int -> 114 }, { _: Int -> 142 })
-            3 -> Pair({ u: Int -> u - 10 }, { v: Int -> v + 12 })
-            4 -> Pair({ u: Int -> u + 14 }, { v: Int -> v - 8 })
-            6 -> Pair({ u: Int -> u + 8 }, { v: Int -> v + 18 })
-            7 -> Pair({ u: Int -> u + 10 }, { v: Int -> v - 4 })
-            else -> Pair({ u: Int -> u }, { v: Int -> v })
+        val src = f.buffer
+        // ❄️ Vidrio esmerilado: se achica mucho y se vuelve a agrandar (queda borroso)
+        if (m == 9) {
+            val chico = src.cropAndScale(0, 0, src.width, src.height, maxOf(16, src.width / 12) and 1.inv(), maxOf(16, src.height / 12) and 1.inv())
+            val grande = chico.cropAndScale(0, 0, chico.width, chico.height, src.width, src.height); chico.release()
+            enviar(grande, f); return
         }
-        copiar(ent.dataU, ent.strideU, out.dataU, out.strideU, cw, ch) { fu(it).coerceIn(0, 255) }
-        copiar(ent.dataV, ent.strideV, out.dataV, out.strideV, cw, ch) { fv(it).coerceIn(0, 255) }
+        val ent = src.toI420() ?: run { salida?.onFrame(f); return }
+        val w = ent.width; val h = ent.height; val cw = (w + 1) / 2; val ch = (h + 1) / 2
+        val y = leer(ent.dataY, ent.strideY, w, h); val u = leer(ent.dataU, ent.strideU, cw, ch); val v = leer(ent.dataV, ent.strideV, cw, ch)
         ent.release()
-        val nuevo = VideoFrame(out, f.rotation, f.timestampNs)
-        salida?.onFrame(nuevo)
-        nuevo.release()
+        val oy = ByteArray(w * h); val ou = ByteArray(cw * ch); val ov = ByteArray(cw * ch)
+        val cx = w / 2f; val cy = h / 2f; val r2 = cx * cx + cy * cy
+        // Brillo
+        for (j in 0 until h) for (i in 0 until w) {
+            val k = j * w + i
+            var p = if (m == 7) y[ojo(i, j, w, h) ] .toInt() and 255 else y[k].toInt() and 255
+            p = when (m) {
+                4 -> p + (60 * (1f - i.toFloat() / w)).toInt()                         // luz que entra por un lado
+                5 -> (p * 0.78f + 48).toInt()                                           // suave, sin sombras duras
+                8 -> { val d = ((i - cx) * (i - cx) + (j - cy) * (j - cy)) / r2; ((if (j % 2 == 1) p * 0.72f else p.toFloat()) * (1f - 0.7f * d)).toInt() }
+                11 -> (p + (255 - p) * 0.12f + 6).toInt()                               // piel más clara y pareja
+                12 -> (255 * Math.pow(p / 255.0, 0.55)).toInt()                         // aclara lo oscuro
+                15 -> (p * 0.6f).toInt()
+                else -> p
+            }
+            oy[k] = p.coerceIn(0, 255).toByte()
+        }
+        // Color
+        for (j in 0 until ch) for (i in 0 until cw) {
+            val k = j * cw + i
+            val kk = if (m == 7) ojo(i, j, cw, ch) else k
+            var pu = u[kk].toInt() and 255; var pv = v[kk].toInt() and 255
+            when (m) {
+                1 -> { pu -= 12; pv += 14 }
+                2 -> { pu += 16; pv -= 10 }
+                3 -> { pu = 128; pv = 128 }
+                4 -> { pv += (40 * (1f - i.toFloat() / cw)).toInt(); pu -= (20 * (1f - i.toFloat() / cw)).toInt() }
+                5 -> { pu += 6; pv += 10 }
+                6 -> { pu = u[j * cw + (i - 5).coerceIn(0, cw - 1)].toInt() and 255; pv = v[j * cw + (i + 5).coerceIn(0, cw - 1)].toInt() and 255
+                       pu += 10; pv += 6 }
+                8 -> { pu = 112; pv = 140 }
+                10 -> { val l = (oy[(j * 2).coerceAtMost(h - 1) * w + (i * 2).coerceAtMost(w - 1)].toInt() and 255) / 255f
+                        pu = (170 - 90 * l).toInt(); pv = (120 + 60 * l).toInt() }        // morado en sombras, naranja en luces
+                11 -> { pv += 4 }
+                13 -> { pu = 114; pv = 142 }
+                14 -> { pu += 8; pv += 18 }
+                15 -> { pu += 10; pv -= 4 }
+            }
+            ou[k] = pu.coerceIn(0, 255).toByte(); ov[k] = pv.coerceIn(0, 255).toByte()
+        }
+        val out = JavaI420Buffer.allocate(w, h)
+        escribir(oy, out.dataY, out.strideY, w, h); escribir(ou, out.dataU, out.strideU, cw, ch); escribir(ov, out.dataV, out.strideV, cw, ch)
+        enviar(out, f)
     }
 
-    private inline fun copiar(a: java.nio.ByteBuffer, sa: Int, b: java.nio.ByteBuffer, sb: Int, w: Int, h: Int, fn: (Int) -> Int) {
-        val fila = ByteArray(w)
-        for (y in 0 until h) {
-            a.position(y * sa); a.get(fila, 0, w)
-            for (x in 0 until w) fila[x] = fn(fila[x].toInt() and 255).toByte()
-            b.position(y * sb); b.put(fila, 0, w)
+    // 🐟 Ojo de pez: el centro se agranda y los bordes se curvan (mapa calculado una vez por tamaño)
+    private val mapas = HashMap<Long, IntArray>()
+    private fun ojo(i: Int, j: Int, w: Int, h: Int): Int {
+        val mapa = mapas.getOrPut((w.toLong() shl 32) or h.toLong()) {
+            val cx = w / 2f; val cy = h / 2f; val rmax = Math.hypot(cx.toDouble(), cy.toDouble())
+            IntArray(w * h) { k ->
+                val dx = (k % w) - cx; val dy = (k / w) - cy
+                val r = Math.hypot(dx.toDouble(), dy.toDouble()) / rmax
+                val f = if (r < 1e-6) 0.6 else Math.pow(r, 1.6) / r * 0.95
+                val sx = (cx + dx * f).toInt().coerceIn(0, w - 1); val sy = (cy + dy * f).toInt().coerceIn(0, h - 1)
+                sy * w + sx
+            }
         }
-        a.rewind(); b.rewind()
+        return mapa[j * w + i]
+    }
+
+    private fun leer(b: ByteBuffer, stride: Int, w: Int, h: Int): ByteArray {
+        val a = ByteArray(w * h)
+        for (j in 0 until h) { b.position(j * stride); b.get(a, j * w, w) }
+        b.rewind(); return a
+    }
+    private fun escribir(a: ByteArray, b: ByteBuffer, stride: Int, w: Int, h: Int) {
+        for (j in 0 until h) { b.position(j * stride); b.put(a, j * w, w) }
+        b.rewind()
     }
 }

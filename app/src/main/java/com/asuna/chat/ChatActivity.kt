@@ -601,10 +601,23 @@ class ChatActivity : Activity() {
         if (foto == null && archivo == null) campo.setText("")
         val resp = respondeA
         responder(null)
-        enFondo({ Api.post("/api/chats/$chatId/mensajes", "texto" to texto, "foto" to foto, "responde_a" to (if (resp > 0) resp else null),
-            "archivo" to archivo?.base64, "nombre" to archivo?.nombre, "mime" to archivo?.mime, "tipo" to archivo?.tipo, "una_vez" to (if (veces > 0) veces else null)) }) { r ->
-            agregar(r.getJSONObject("mensaje")); pintarChecks(); bajar()
-        }
+        // ⚡ El texto sale al instante con 🕓 mientras el servidor lo recibe
+        val temporal = if (foto == null && archivo == null) burbuja(JSONObject().put("id", -1).put("texto", texto).put("de", Api.yo)
+            .put("creado", System.currentTimeMillis()).put("foto", JSONObject.NULL)).also { v ->
+            v.findViewWithTag<TextView>("pie")?.append(" 🕓"); lista.addView(v); bajar() } else null
+        Thread {
+            try {
+                val r = Api.post("/api/chats/$chatId/mensajes", "texto" to texto, "foto" to foto, "responde_a" to (if (resp > 0) resp else null),
+                    "archivo" to archivo?.base64, "nombre" to archivo?.nombre, "mime" to archivo?.mime, "tipo" to archivo?.tipo, "una_vez" to (if (veces > 0) veces else null))
+                runOnUiThread { temporal?.let { lista.removeView(it) }; agregar(r.getJSONObject("mensaje")); pintarChecks(); bajar() }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    temporal?.findViewWithTag<TextView>("pie")?.let { it.text = "⚠️ No enviado · toca para reintentar"; it.setTextColor(0xFFFF6B6B.toInt()) }
+                    temporal?.setOnClickListener { lista.removeView(temporal); enviar(texto, null) }
+                    if (temporal == null) Ui.aviso(this, (e as? Api.Error)?.message ?: "Sin conexión")
+                }
+            }
+        }.start()
     }
 
     // ---------- 📎 Adjuntar: imagen, video, audio o documento ----------
@@ -1122,6 +1135,7 @@ class ChatActivity : Activity() {
 
     private fun alEvento(e: JSONObject) {
         when (e.optString("tipo")) {
+            "hola" -> { cargarMensajes(); return }   // se reconectó: trae lo que llegó mientras tanto
             "mensaje" -> {
                 val m = e.getJSONObject("mensaje")
                 if (m.optInt("chat") != chatId) return

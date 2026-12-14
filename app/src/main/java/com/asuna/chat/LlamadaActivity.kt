@@ -170,6 +170,10 @@ class LlamadaActivity : Activity() {
         raiz.addView(info, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = Ui.dp(this@LlamadaActivity, 360) })
         botones = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 16), 0, Ui.dp(context, 16), Ui.dp(context, 50)) }
         raiz.addView(botones, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        // 🎨 Tira de filtros (como WhatsApp): aparece encima de los botones
+        tiraFiltros = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; visibility = View.GONE; clipToPadding = false
+            setPadding(Ui.dp(context, 10), 0, Ui.dp(context, 10), 0) }
+        raiz.addView(tiraFiltros, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@LlamadaActivity, 150) })
         setContentView(raiz)
     }
 
@@ -213,10 +217,26 @@ class LlamadaActivity : Activity() {
     }
 
     // ---------- 🎨 Filtros de cámara ----------
+    private lateinit var tiraFiltros: android.widget.HorizontalScrollView
     private fun elegirFiltro() {
-        val nombres = FiltroVideo.NOMBRES
-        android.app.AlertDialog.Builder(this).setTitle("Filtro de cámara")
-            .setSingleChoiceItems(nombres, filtro.modo) { d, i -> filtro.modo = i; d.dismiss(); Ui.aviso(this, "🎨 ${nombres[i]}") }.show()
+        if (tiraFiltros.visibility == View.VISIBLE) { tiraFiltros.animate().alpha(0f).translationY(30f).setDuration(160).withEndAction { tiraFiltros.visibility = View.GONE }.start(); return }
+        val fila = LinearLayout(this)
+        FiltroVideo.NOMBRES.forEachIndexed { i, nombre ->
+            val elegido = filtro.modo == i
+            fila.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(Ui.dp(context, 6), 0, Ui.dp(context, 6), 0)
+                addView(Ui.texto(context, FiltroVideo.EMOJIS[i], 24f, Color.WHITE).apply {
+                    gravity = Gravity.CENTER
+                    background = Ui.fondo(0x66000000, Ui.dp(context, 28).toFloat()).apply { setStroke(Ui.dp(context, if (elegido) 3 else 1), if (elegido) Color.WHITE else 0x55FFFFFF) }
+                }, LinearLayout.LayoutParams(Ui.dp(this@LlamadaActivity, 56), Ui.dp(this@LlamadaActivity, 56)))
+                addView(Ui.texto(context, nombre, 11f, Color.WHITE, elegido).apply { gravity = Gravity.CENTER; maxLines = 1; setPadding(0, Ui.dp(context, 4), 0, 0) },
+                    LinearLayout.LayoutParams(Ui.dp(this@LlamadaActivity, 72), -2))
+                setOnClickListener { filtro.modo = i; tiraFiltros.visibility = View.GONE; elegirFiltro() }
+            })
+        }
+        tiraFiltros.removeAllViews(); tiraFiltros.addView(fila)
+        tiraFiltros.alpha = 0f; tiraFiltros.translationY = 30f; tiraFiltros.visibility = View.VISIBLE
+        tiraFiltros.animate().alpha(1f).translationY(0f).setDuration(200).start()
     }
 
     // ---------- 🔔 Timbre ----------

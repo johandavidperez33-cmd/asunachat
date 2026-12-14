@@ -86,7 +86,13 @@ class EstadoActivity : Activity() {
             addView(Ui.texto(context, nombre, 11f, Color.WHITE).apply { setPadding(0, Ui.dp(context, 3), 0, 0) })
             setOnClickListener { hacer() }
         })
-        accion(R.drawable.ic_descargar, "Descargar") { descargar() }
+        accion(R.drawable.ic_descargar, "Guardar") {
+            // Solo se guarda en la galería si la persona lo confirma
+            pausa = true
+            android.app.AlertDialog.Builder(this).setTitle("¿Guardar en la galería?")
+                .setPositiveButton("Guardar") { _, _ -> descargar() }.setNegativeButton("Cancelar", null)
+                .setOnDismissListener { pausa = false }.show()
+        }
         accion(R.drawable.ic_reenviar, "Reenviar") { reenviar() }
         if (!mio) accion(R.drawable.ic_silenciar, if (Silenciados.esta(this, u.optInt("id"))) "Mostrar" else "Silenciar") { silenciar(u) }
         fondo.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))

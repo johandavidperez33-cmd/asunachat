@@ -67,6 +67,8 @@ if command -v caddy >/dev/null || ! ss -ltn | grep -qE ':(80|443) '; then
     # Solo se limpia el ejemplo que trae Caddy recién instalado; una configuración que ya existía no se toca
     [ "$NUEVO" = 1 ] && : > /etc/caddy/Caddyfile
     printf '\n%s {\n    reverse_proxy 127.0.0.1:8200\n}\n' "$DOMINIO" >> /etc/caddy/Caddyfile; }
+  # ⚡ Que Caddy entregue los mensajes al instante (sin guardarlos en búfer)
+  grep -q "flush_interval" /etc/caddy/Caddyfile || sed -i 's|^\(\s*\)reverse_proxy 127.0.0.1:8200$|\1reverse_proxy 127.0.0.1:8200 {\n\1    flush_interval -1\n\1}|' /etc/caddy/Caddyfile
   caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 || { echo "❌ El Caddyfile quedó mal; vuelvo al de antes"; cp /etc/caddy/Caddyfile.antes-asunachat /etc/caddy/Caddyfile; exit 1; }
   systemctl reload caddy 2>/dev/null || systemctl restart caddy
   DIRECCION="https://$DOMINIO"

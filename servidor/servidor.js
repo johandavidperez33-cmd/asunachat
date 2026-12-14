@@ -102,7 +102,7 @@ function avisar(usuarioId, evento) {
 function avisarChat(chatId, evento) {
     for (const { usuario_id } of q('SELECT usuario_id FROM miembros WHERE chat_id = ?').all(chatId)) avisar(usuario_id, evento);
 }
-setInterval(() => { for (const s of conexiones.values()) for (const res of s) res.write(': latido\n\n'); }, 25000).unref();
+setInterval(() => { for (const s of conexiones.values()) for (const res of s) res.write(': latido\n\n'); }, 10000).unref();
 
 // ---------- 🧩 Ayudantes ----------
 const enLinea = (uid) => conexiones.has(uid) || uid === IA_ID;
@@ -740,7 +740,10 @@ const servidor = http.createServer(async (req, res) => {
         if (req.method === 'GET' && url.pathname === '/eventos') {
             const yo = usuarioDelToken(token);
             if (!yo) return responder(res, 401, { error: 'Sesión vencida, vuelve a entrar' });
-            res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+            // ⚡ Sin esperas: sin retraso de Nagle y sin que el proxy guarde los eventos
+            req.socket.setNoDelay(true); req.socket.setKeepAlive(true, 10000);
+            res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+            res.flushHeaders();
             res.write(`data: ${JSON.stringify({ tipo: 'hola' })}\n\n`);
             const llega = !conexiones.has(yo.id);
             if (llega) conexiones.set(yo.id, new Set());

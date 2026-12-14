@@ -88,7 +88,7 @@ object Api {
 
     /** Lector de eventos en tiempo real (devuelve líneas "data: …"). */
     fun eventos(): Pair<HttpURLConnection, BufferedReader> {
-        val con = abrir("/eventos", "GET").apply { readTimeout = 60000 }
+        val con = abrir("/eventos", "GET").apply { readTimeout = 25000 }   // el servidor manda latido cada 10 s; si calla, se reconecta
         if (con.responseCode == 401) { con.disconnect(); throw Error(401, "Sesión vencida") }
         return con to BufferedReader(InputStreamReader(con.inputStream))
     }

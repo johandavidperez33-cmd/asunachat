@@ -39,7 +39,7 @@ class MainActivity : Activity() {
     private var ultimasHistorias = JSONArray()
     private val oyente: (JSONObject) -> Unit = { e ->
         when (e.optString("tipo")) {
-            "mensaje", "leido", "fuera", "borrado", "presencia" -> cargarChats()
+            "mensaje", "leido", "fuera", "borrado", "presencia", "hola" -> cargarChats()
             "estado" -> cargarHistorias()
         }
     }

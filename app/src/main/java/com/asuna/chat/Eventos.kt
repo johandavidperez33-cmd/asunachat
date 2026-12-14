@@ -33,11 +33,11 @@ object Eventos {
         if (activo || !Api.hayCuenta() || Api.esLocal) return  // en modo prueba los eventos llegan directo (repartirLocal)
         activo = true
         hilo = Thread {
-            var espera = 1000L
+            var espera = 300L
             while (activo) {
                 try {
                     val (c2, lector) = Api.eventos()
-                    con = c2; espera = 1000L
+                    con = c2; espera = 300L
                     while (activo) {
                         val linea = lector.readLine() ?: break
                         if (!linea.startsWith("data: ")) continue
@@ -48,7 +48,7 @@ object Eventos {
                     if (e.codigo == 401) { activo = false; break }
                 } catch (_: Exception) { }
                 try { Thread.sleep(espera) } catch (_: InterruptedException) { }
-                espera = minOf(espera * 2, 5000L)   // se reconecta rápido (máx. 5 s)
+                espera = minOf(espera * 2, 3000L)   // se reconecta rápido (máx. 3 s)
             }
         }.apply { isDaemon = true; start() }
     }
