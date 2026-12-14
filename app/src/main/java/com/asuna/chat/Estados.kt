@@ -39,7 +39,7 @@ class EstadoActivity : Activity() {
 
     private val paso = object : Runnable {
         override fun run() {
-            if (!pausa && campoResp?.hasFocus() != true && campoResp?.text.isNullOrEmpty()) { progreso += 2; barras[indice].progress = progreso; if (progreso >= 100) { siguiente(); return } }
+            if (!pausa && campoResp?.hasFocus() != true && campoResp?.text.isNullOrEmpty()) { progreso += if (musicaVista != null) 1 else 2; barras[indice].progress = progreso; if (progreso >= 100) { siguiente(); return } }
             reloj.postDelayed(this, 100)   // 5 segundos por estado
         }
     }
@@ -152,7 +152,10 @@ class EstadoActivity : Activity() {
         mostrar()
     }
 
-    override fun onDestroy() { super.onDestroy(); reloj.removeCallbacksAndMessages(null) }
+    override fun onDestroy() { super.onDestroy(); reloj.removeCallbacksAndMessages(null); musicaVista?.parar() }
+    override fun onPause() { super.onPause(); musicaVista?.pausar(true) }
+    override fun onResume() { super.onResume(); musicaVista?.pausar(false) }
+    private var musicaVista: TarjetaMusica? = null
 
     private fun mostrar() {
         reloj.removeCallbacks(paso)
@@ -170,6 +173,12 @@ class EstadoActivity : Activity() {
             texto.textSize = 28f; texto.gravity = Gravity.CENTER; texto.setPadding(Ui.dp(this, 28), 0, Ui.dp(this, 28), 0)
         }
         texto.text = e.optString("texto")
+        // 🎵 Si el estado tiene canción: suena y la letra avanza (dura 10 s en vez de 5)
+        musicaVista?.let { it.parar(); fondo.removeView(it) }; musicaVista = null
+        e.optJSONObject("musica")?.let { m ->
+            musicaVista = TarjetaMusica(this, m)
+            fondo.addView(musicaVista, FrameLayout.LayoutParams(-1, -2, if (f == null && e.optString("texto").isEmpty()) Gravity.CENTER else Gravity.TOP).apply { topMargin = Ui.dp(this@EstadoActivity, 120) })
+        }
         val vistas = e.optJSONArray("vistas")
         pie.text = Ui.haceCuanto(e.optLong("creado"))
         ojo?.text = (vistas?.length() ?: 0).let { n -> "👁  " + if (n == 1) "1 vista" else "$n vistas" }
@@ -189,6 +198,7 @@ class EstadoActivity : Activity() {
     private fun empezar(e: JSONObject) {
         if (!mio && !e.optBoolean("visto")) { e.put("visto", true); Thread { try { Api.post("/api/estados/${e.optInt("id")}/visto") } catch (_: Exception) {} }.start() }
         reloj.removeCallbacks(paso); reloj.postDelayed(paso, 100)
+        musicaVista?.iniciar()
     }
 
     /** 👁 Lista de quién vio el estado, con su reacción. */
@@ -300,6 +310,8 @@ class NuevoEstadoActivity : Activity() {
     private val colores = listOf("#1A1A1A", "#000000", "#2E2E2E", "#3F3F3F", "#545454", "#6B6B6B")
     private var color = 0
     private var fotoB64: String? = null
+    private var musica: JSONObject? = null           // 🎵 canción elegida
+    private var tarjetaMusica: TarjetaMusica? = null
     private lateinit var lienzo: FrameLayout
     private lateinit var vistaFoto: ImageView
 
@@ -339,6 +351,7 @@ class NuevoEstadoActivity : Activity() {
         abajo.addView(redondo(R.drawable.ic_paleta, "Color") {
             color = (color + 1) % colores.size; fotoB64 = null; vistaFoto.visibility = View.GONE; lienzo.setBackgroundColor(Color.parseColor(colores[color])) })
         abajo.addView(redondo(R.drawable.ic_cam, "Cámara") { camara() })
+        abajo.addView(redondo(R.drawable.ic_musica, "Música") { Musica.elegir(this) { m -> ponerMusica(m) } })
         abajo.addView(redondo(R.drawable.ic_img, "Galería") {
             try { startActivityForResult(Intent(Intent.ACTION_PICK).setDataAndType(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*"), 8) }
             catch (_: Exception) { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 8) } })
@@ -349,14 +362,29 @@ class NuevoEstadoActivity : Activity() {
             addView(Ui.icono(context, R.drawable.ic_enviar, Ui.NEGRO, 20), LinearLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20)).apply { leftMargin = Ui.dp(context, 8) })
             setOnClickListener {
                 val t = campo.text.toString().trim()
-                if (t.isEmpty() && fotoB64 == null) { Ui.aviso(this@NuevoEstadoActivity, "Escribe algo o elige una foto"); return@setOnClickListener }
+                if (t.isEmpty() && fotoB64 == null && musica == null) { Ui.aviso(this@NuevoEstadoActivity, "Escribe algo, elige una foto o una canción"); return@setOnClickListener }
                 isEnabled = false; alpha = 0.6f
-                enFondo({ Api.post("/api/estados", "texto" to t, "color" to colores[color], "foto" to fotoB64) }) { Ui.aviso(this@NuevoEstadoActivity, "Publicado ✨"); finish() }
+                enFondo({ Api.post("/api/estados", "texto" to t, "color" to colores[color], "foto" to fotoB64, "musica" to musica) }) { Ui.aviso(this@NuevoEstadoActivity, "Publicado ✨"); finish() }
             } }, LinearLayout.LayoutParams(-2, Ui.dp(this, 52)))
         raiz.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         setContentView(raiz)
         if (intent.getBooleanExtra("camara", false) && s == null) camara()
     }
+
+    /** 🎵 Pone la canción en la historia (suena y se ve la letra). Tocar la tarjeta = quitarla. */
+    private fun ponerMusica(m: JSONObject) {
+        tarjetaMusica?.let { it.parar(); lienzo.removeView(it) }
+        musica = m
+        tarjetaMusica = TarjetaMusica(this, m).apply {
+            setOnClickListener { Ui.confirmar(this@NuevoEstadoActivity, "🎵 Quitar canción", "¿Quitar «${m.optString("titulo")}» de la historia?", "Quitar") {
+                parar(); lienzo.removeView(this); tarjetaMusica = null; musica = null } }
+        }
+        lienzo.addView(tarjetaMusica, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = Ui.dp(this@NuevoEstadoActivity, 110) })
+        tarjetaMusica?.iniciar()
+    }
+    override fun onPause() { super.onPause(); tarjetaMusica?.pausar(true) }
+    override fun onResume() { super.onResume(); tarjetaMusica?.pausar(false) }
+    override fun onDestroy() { super.onDestroy(); tarjetaMusica?.parar() }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {

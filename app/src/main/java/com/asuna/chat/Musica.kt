@@ -1,0 +1,247 @@
+package com.asuna.chat
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+/**
+ * 🎵 Música para estados y notas (como WhatsApp/Instagram).
+ * - Buscar: catálogo de Apple Music (iTunes), gratis y legal; trae un fragmento de ~30 segundos de cada canción.
+ * - Letra: lrclib.net (letras sincronizadas con el tiempo). Se muestra desde la frase que eligió quien publicó.
+ * Una canción se guarda así: {titulo, artista, portada, audio, duracion, inicio}  (inicio = segundo de la letra elegida)
+ */
+object Musica {
+    private val principal = Handler(Looper.getMainLooper())
+
+    private fun leer(url: String): String? = try {
+        (URL(url).openConnection() as HttpURLConnection).run {
+            connectTimeout = 8000; readTimeout = 10000; setRequestProperty("User-Agent", "AsunaChat")
+            if (responseCode != 200) null else inputStream.bufferedReader().use { it.readText() }
+        }
+    } catch (_: Exception) { null }
+
+    private fun enc(t: String) = URLEncoder.encode(t, "UTF-8")
+
+    /** 🔎 Busca canciones (en otro hilo). null = sin internet / falló. */
+    fun buscar(t: String): JSONArray? {
+        val txt = leer("https://itunes.apple.com/search?media=music&entity=song&limit=30&term=${enc(t)}") ?: return null
+        val res = JSONObject(txt).optJSONArray("results") ?: return JSONArray()
+        val lista = JSONArray()
+        for (i in 0 until res.length()) {
+            val r = res.getJSONObject(i)
+            val audio = r.optString("previewUrl").takeIf { it.startsWith("https://") } ?: continue
+            lista.put(JSONObject().put("titulo", r.optString("trackName")).put("artista", r.optString("artistName"))
+                .put("portada", r.optString("artworkUrl100").replace("100x100", "300x300")).put("audio", audio)
+                .put("duracion", r.optLong("trackTimeMillis") / 1000).put("inicio", 0))
+        }
+        return lista
+    }
+
+    // ---------- 📝 Letras ----------
+    private val letras = HashMap<String, List<Pair<Long, String>>>()
+
+    /** Letra sincronizada: lista de (milisegundo, frase). Vacía si no se encontró. (En otro hilo.) */
+    fun letra(m: JSONObject): List<Pair<Long, String>> {
+        val titulo = m.optString("titulo"); val artista = m.optString("artista")
+        val clave = "$artista|$titulo"
+        synchronized(letras) { letras[clave]?.let { return it } }
+        var sinc: String? = null
+        leer("https://lrclib.net/api/get?track_name=${enc(titulo)}&artist_name=${enc(artista)}" +
+            (m.optLong("duracion").takeIf { it > 0 }?.let { "&duration=$it" } ?: ""))?.let { sinc = JSONObject(it).optString("syncedLyrics").takeIf { s -> s.isNotBlank() && s != "null" } }
+        if (sinc == null) leer("https://lrclib.net/api/search?track_name=${enc(titulo)}&artist_name=${enc(artista)}")?.let { t ->
+            val a = JSONArray(t)
+            for (i in 0 until a.length()) { val s = a.getJSONObject(i).optString("syncedLyrics"); if (s.isNotBlank() && s != "null") { sinc = s; break } }
+        }
+        val lineas = mutableListOf<Pair<Long, String>>()
+        val patron = Regex("""\[(\d+):(\d+(?:\.\d+)?)\](.*)""")
+        sinc?.lineSequence()?.forEach { l ->
+            patron.find(l.trim())?.let { r ->
+                val ms = r.groupValues[1].toLong() * 60_000 + (r.groupValues[2].toDouble() * 1000).toLong()
+                val frase = r.groupValues[3].trim()
+                if (frase.isNotEmpty()) lineas.add(ms to frase)
+            }
+        }
+        // Solo se guarda si de verdad respondió (si falló el internet se vuelve a intentar luego)
+        if (sinc != null || lineas.isEmpty()) synchronized(letras) { letras[clave] = lineas }
+        return lineas
+    }
+
+    // ---------- 🖼️ Portadas ----------
+    private val portadas = android.util.LruCache<String, Bitmap>(40)
+    fun portada(url: String?, v: ImageView) {
+        if (url.isNullOrEmpty()) return
+        portadas.get(url)?.let { v.setImageBitmap(it); return }
+        v.tag = url
+        Thread {
+            val b = try { (URL(url).openConnection() as HttpURLConnection).run { connectTimeout = 8000; readTimeout = 10000; inputStream.use { BitmapFactory.decodeStream(it) } } } catch (_: Exception) { null }
+            if (b != null) { portadas.put(url, b); principal.post { if (v.tag == url) v.setImageBitmap(b) } }
+        }.start()
+    }
+
+    // ---------- ▶️ Reproductor (uno solo para toda la app) ----------
+    private var jugador: MediaPlayer? = null
+    var sonando: String? = null; private set
+    fun sonar(audio: String, alEmpezar: () -> Unit = {}) {
+        parar()
+        sonando = audio
+        jugador = MediaPlayer().apply {
+            setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            isLooping = true
+            setOnPreparedListener { if (sonando == audio) { it.start(); alEmpezar() } }
+            setOnErrorListener { _, _, _ -> sonando = null; true }
+            try { setDataSource(audio); prepareAsync() } catch (_: Exception) { sonando = null }
+        }
+    }
+    fun posicion(): Int = try { jugador?.takeIf { it.isPlaying }?.currentPosition ?: -1 } catch (_: Exception) { -1 }
+    fun pausar(si: Boolean) { try { if (si) jugador?.pause() else jugador?.start() } catch (_: Exception) { } }
+    fun parar() { sonando = null; try { jugador?.release() } catch (_: Exception) { }; jugador = null }
+
+    // ---------- 🎛️ Elegir canción ----------
+    /** Ventana para buscar, escuchar y elegir una canción (y la frase de la letra que se mostrará). */
+    fun elegir(a: Activity, listo: (JSONObject) -> Unit) {
+        val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        val campo = Ui.campo(a, "Busca una canción o artista")
+        col.addView(campo)
+        val estado = Ui.texto(a, "Escribe para buscar 🎶", 13f, Ui.GRIS).apply { setPadding(0, Ui.dp(a, 10), 0, Ui.dp(a, 4)); gravity = Gravity.CENTER }
+        col.addView(estado, LinearLayout.LayoutParams(-1, -2))
+        val lista = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(ScrollView(a).apply { addView(lista) }, LinearLayout.LayoutParams(-1, Ui.dp(a, 380)))
+        var d: android.app.Dialog? = null
+        var pedido = 0
+        val buscarLuego = Runnable {
+            val t = campo.text.toString().trim(); if (t.length < 2) return@Runnable
+            val mio = ++pedido; estado.text = "Buscando…"
+            Thread {
+                val r = buscar(t)
+                principal.post {
+                    if (mio != pedido) return@post
+                    lista.removeAllViews()
+                    estado.text = when { r == null -> "📴 No se pudo buscar. Revisa tu internet"; r.length() == 0 -> "No encontré esa canción"; else -> "Toca ▶ para escuchar · toca la canción para elegirla" }
+                    for (i in 0 until (r?.length() ?: 0)) lista.addView(filaCancion(a, r!!.getJSONObject(i)) { m -> d?.dismiss(); elegirFrase(a, m, listo) })
+                }
+            }.start()
+        }
+        campo.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) { principal.removeCallbacks(buscarLuego); principal.postDelayed(buscarLuego, 450) }
+        })
+        d = Ui.dialogo(a, "🎵 Música", col, null, "Cerrar", subtitulo = "Elige la canción para tu estado o nota")
+        d.setOnDismissListener { principal.removeCallbacks(buscarLuego); parar() }
+    }
+
+    private fun filaCancion(a: Activity, m: JSONObject, elegida: (JSONObject) -> Unit): View = Ui.fila(a).apply {
+        setPadding(0, Ui.dp(a, 7), 0, Ui.dp(a, 7))
+        val img = ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true
+            background = Ui.fondo(0x22FFFFFF, Ui.dp(a, 8).toFloat()); outlineProvider = android.view.ViewOutlineProvider.BACKGROUND }
+        portada(m.optString("portada"), img)
+        addView(img, LinearLayout.LayoutParams(Ui.dp(a, 46), Ui.dp(a, 46)))
+        addView(LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(a, 12), 0, Ui.dp(a, 8), 0)
+            addView(Ui.texto(a, m.optString("titulo"), 15f, Color.WHITE, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            addView(Ui.texto(a, m.optString("artista"), 13f, Ui.GRIS).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        val boton = Ui.icono(a, R.drawable.ic_play, Color.WHITE, 22)
+        addView(FrameLayout(a).apply { background = Ui.fondo(0x30FFFFFF, Ui.dp(a, 19).toFloat())
+            addView(boton, FrameLayout.LayoutParams(Ui.dp(a, 20), Ui.dp(a, 20), Gravity.CENTER))
+            setOnClickListener {
+                if (sonando == m.optString("audio")) { parar(); boton.setImageResource(R.drawable.ic_play) }
+                else { sonar(m.optString("audio")); boton.setImageResource(R.drawable.ic_pausa) }
+            } }, LinearLayout.LayoutParams(Ui.dp(a, 38), Ui.dp(a, 38)))
+        setOnClickListener { elegida(m) }
+    }
+
+    /** Después de elegir la canción: si tiene letra, se escoge desde qué frase sale (como WhatsApp). */
+    private fun elegirFrase(a: Activity, m: JSONObject, listo: (JSONObject) -> Unit) {
+        Ui.aviso(a, "Buscando la letra…")
+        Thread {
+            val l = letra(m)
+            principal.post {
+                if (a.isFinishing) return@post
+                if (l.isEmpty()) { listo(m.put("inicio", 0)); return@post }
+                val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+                var d: android.app.Dialog? = null
+                for ((ms, frase) in l) col.addView(Ui.texto(a, frase, 16f, Color.WHITE).apply {
+                    setPadding(Ui.dp(a, 6), Ui.dp(a, 9), Ui.dp(a, 6), Ui.dp(a, 9))
+                    setOnClickListener { d?.dismiss(); listo(m.put("inicio", (ms / 1000).toInt())) } })
+                d = Ui.dialogo(a, "📝 ¿Desde qué parte?", ScrollView(a).apply { addView(col) }, "Sin letra", "Cancelar",
+                    alPrimario = { listo(m.put("inicio", 0).put("sinLetra", true)) }, subtitulo = "Toca la frase que quieres que se vea", alto = 460)
+            }
+        }.start()
+    }
+}
+
+/**
+ * 🎧 Tarjeta de canción que suena y muestra la letra al ritmo (para estados y notas).
+ * iniciar() / parar() — la letra avanza desde la frase elegida.
+ */
+class TarjetaMusica(c: Context, private val m: JSONObject, conLetra: Boolean = true) : LinearLayout(c) {
+    private val h = Handler(Looper.getMainLooper())
+    private val actual: TextView
+    private val siguiente: TextView
+    private var lineas: List<Pair<Long, String>> = emptyList()
+    private var activa = false
+
+    init {
+        orientation = VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+        val tarjeta = Ui.fila(c).apply {
+            background = Ui.fondo(0x66000000, Ui.dp(c, 18).toFloat()).apply { setStroke(Ui.dp(c, 1), 0x33FFFFFF) }
+            setPadding(Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 16), Ui.dp(c, 8))
+            val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true
+                background = Ui.fondo(0x33FFFFFF, Ui.dp(c, 10).toFloat()); outlineProvider = android.view.ViewOutlineProvider.BACKGROUND }
+            Musica.portada(m.optString("portada"), img)
+            addView(img, LayoutParams(Ui.dp(c, 44), Ui.dp(c, 44)))
+            addView(LinearLayout(c).apply { orientation = VERTICAL; setPadding(Ui.dp(c, 10), 0, 0, 0)
+                addView(Ui.texto(c, "🎵 " + m.optString("titulo"), 14f, Color.WHITE, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                addView(Ui.texto(c, m.optString("artista"), 12f, 0xCCFFFFFF.toInt()).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            })
+        }
+        addView(tarjeta, LayoutParams(-2, -2))
+        actual = Ui.texto(c, "", 22f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setShadowLayer(10f, 0f, 2f, 0xAA000000.toInt()); setPadding(Ui.dp(c, 18), Ui.dp(c, 14), Ui.dp(c, 18), 0) }
+        siguiente = Ui.texto(c, "", 16f, 0x99FFFFFF.toInt(), true).apply { gravity = Gravity.CENTER; setShadowLayer(8f, 0f, 2f, 0xAA000000.toInt()); setPadding(Ui.dp(c, 18), Ui.dp(c, 4), Ui.dp(c, 18), 0) }
+        if (conLetra && !m.optBoolean("sinLetra")) { addView(actual, LayoutParams(-1, -2)); addView(siguiente, LayoutParams(-1, -2))
+            Thread { val l = Musica.letra(m); h.post { lineas = l } }.start() }
+    }
+
+    private val tic = object : Runnable {
+        override fun run() {
+            if (!activa) return
+            val pos = Musica.posicion()
+            if (pos >= 0 && lineas.isNotEmpty()) {
+                val t = m.optInt("inicio") * 1000L + pos
+                val i = lineas.indexOfLast { it.first <= t }.coerceAtLeast(0)
+                val txt = lineas[i].second
+                if (actual.text.toString() != txt) {
+                    actual.text = txt; actual.alpha = 0f; actual.translationY = Ui.dp(context, 10).toFloat()
+                    actual.animate().alpha(1f).translationY(0f).setDuration(220).start()
+                    siguiente.text = lineas.getOrNull(i + 1)?.second ?: ""
+                }
+            }
+            h.postDelayed(this, 150)
+        }
+    }
+
+    fun iniciar() { activa = true; Musica.sonar(m.optString("audio")); h.removeCallbacks(tic); h.post(tic) }
+    fun pausar(si: Boolean) = Musica.pausar(si)
+    fun parar() { activa = false; h.removeCallbacks(tic); if (Musica.sonando == m.optString("audio")) Musica.parar() }
+    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); parar() }
+}
