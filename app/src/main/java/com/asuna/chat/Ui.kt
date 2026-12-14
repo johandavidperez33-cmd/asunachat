@@ -145,6 +145,36 @@ object Ui {
         return d
     }
 
+    // ---------- 💎 Ventanas elegantes listas para usar (en vez de los cuadros grises de Android) ----------
+    /** Elegir UNA opción (círculos a la derecha). */
+    fun elegir(a: Activity, titulo: String, opciones: List<Pair<String, String?>>, actual: Int, subtitulo: String? = null, alElegir: (Int) -> Unit) {
+        val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        var d: android.app.Dialog? = null
+        opciones.forEachIndexed { i, (t, sub) -> col.addView(opcion(a, t, sub, marcado = i == actual, radio = true) { d?.dismiss(); if (i != actual) alElegir(i) },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(a, 4) }) }
+        d = dialogo(a, titulo, col, null, "Cancelar", subtitulo = subtitulo)
+    }
+    /** Preguntar "¿seguro?" con un botón (rojo si es peligroso). */
+    fun confirmar(a: Activity, titulo: String, mensaje: String, boton: String, hacer: () -> Unit) =
+        dialogo(a, titulo, texto(a, mensaje, 15f, 0xFFCFCFD4.toInt()), boton, "Cancelar", alPrimario = hacer)
+    /** Pedir un texto (nombre, usuario…). */
+    fun pedirTexto(a: Activity, titulo: String, pista: String, inicial: String = "", boton: String = "Guardar", subtitulo: String? = null, hacer: (String) -> Unit) {
+        val c = campo(a, pista).apply { setText(inicial); setSelection(text.length) }
+        dialogo(a, titulo, c, boton, "Cancelar", alPrimario = { hacer(c.text.toString()) }, subtitulo = subtitulo)
+        c.postDelayed({ c.requestFocus(); (a.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(c, 0) }, 200)
+    }
+    /** Lista de acciones con ícono (como un menú). */
+    fun acciones(a: Activity, titulo: String, items: List<Triple<Int, String, Int>>, hacer: (Int) -> Unit) {
+        val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        var d: android.app.Dialog? = null
+        items.forEachIndexed { i, (ic, t, color) -> col.addView(fila(a).apply {
+            setPadding(dp(a, 8), dp(a, 13), dp(a, 8), dp(a, 13))
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, fondo(android.graphics.Color.WHITE, dp(a, 14).toFloat()))
+            addView(icono(a, ic, color, 22)); addView(texto(a, t, 16f, color).apply { setPadding(dp(a, 14), 0, 0, 0) })
+            setOnClickListener { d?.dismiss(); hacer(i) } }, LinearLayout.LayoutParams(-1, -2)) }
+        d = dialogo(a, titulo, col, null, "Cerrar")
+    }
+
     /** Fila para elegir (círculo o cuadrito a la derecha), con avatar opcional. */
     fun opcion(a: Activity, titulo: String, sub: String? = null, avatarNombre: String? = null, avatarFoto: String? = null, marcado: Boolean, radio: Boolean, alTocar: (View) -> Unit): LinearLayout =
         fila(a).apply {
