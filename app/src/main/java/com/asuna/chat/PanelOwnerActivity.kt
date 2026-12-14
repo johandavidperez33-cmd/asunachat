@@ -42,7 +42,7 @@ class PanelOwnerActivity : Activity() {
                 background = Ui.fondo(0xFF161618.toInt(), Ui.dp(context, 16).toFloat()); setPadding(0, Ui.dp(context, 12), 0, Ui.dp(context, 12))
                 addView(Ui.texto(context, num.toString(), 22f, color, true).apply { gravity = Gravity.CENTER })
                 addView(Ui.texto(context, que, 11f, Ui.GRIS).apply { gravity = Gravity.CENTER })
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this, 3), 0, Ui.dp(this, 3), 0) })
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this@PanelOwnerActivity, 3), 0, Ui.dp(this@PanelOwnerActivity, 3), 0) })
             cuadro(res.optInt("usuarios"), "Cuentas"); cuadro(res.optInt("enLinea"), "En línea", Ui.VERDE)
             cuadro(res.optInt("mensajesHoy"), "Mensajes hoy"); cuadro(res.optInt("reportesPendientes"), "Reportes", if (res.optInt("reportesPendientes") > 0) Ui.ROJO else Color.WHITE)
             col.addView(cuadros, LinearLayout.LayoutParams(-1, -2))
@@ -51,7 +51,7 @@ class PanelOwnerActivity : Activity() {
 
             // 🛠️ Herramientas
             val herr = Ui.fila(this)
-            fun boton(t: String, hacer: () -> Unit) = herr.addView(Ui.boton(this, t, false) { hacer() }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this, 3), Ui.dp(this, 10), Ui.dp(this, 3), 0) })
+            fun boton(t: String, hacer: () -> Unit) = herr.addView(Ui.boton(this, t, false) { hacer() }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this@PanelOwnerActivity, 3), Ui.dp(this@PanelOwnerActivity, 10), Ui.dp(this@PanelOwnerActivity, 3), 0) })
             boton("👥 Cuentas") { buscarCuentas("") }
             boton("📢 Anuncio") { anuncio() }
             col.addView(herr, LinearLayout.LayoutParams(-1, -2))
