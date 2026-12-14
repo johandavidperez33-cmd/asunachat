@@ -37,12 +37,19 @@ class ServicioConexion : Service() {
             .apply { if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(android.app.Notification.FOREGROUND_SERVICE_DEFERRED) }
             .build()
         try {
-            if (Build.VERSION.SDK_INT >= 34) startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(7, n)
+            // Android 14+: tipo "mensajería" (sin el límite de horas que Android 15 le pone a "sincronizar datos")
+            if (Build.VERSION.SDK_INT >= 34) startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING) else startForeground(7, n)
         } catch (_: Exception) { stopSelf(); return START_NOT_STICKY }
         Api.iniciar(this)
         Eventos.iniciar(this)
+        Vigilante.programar(this)
         return START_STICKY
     }
+
+    /** Si cierran la app desde "recientes", la conexión vuelve a arrancar sola. */
+    override fun onTaskRemoved(i: Intent?) { super.onTaskRemoved(i); Vigilante.programar(this, pronto = true) }
+    /** Si Android para el servicio, el vigilante lo vuelve a prender. */
+    override fun onDestroy() { super.onDestroy(); if (Api.hayCuenta()) Vigilante.programar(this, pronto = true) }
 
     override fun onBind(i: Intent?): IBinder? = null
 }
@@ -50,4 +57,26 @@ class ServicioConexion : Service() {
 /** Al prender el celular vuelve a conectarse solo. */
 class AlEncender : android.content.BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) { if (i.action == Intent.ACTION_BOOT_COMPLETED || i.action == Intent.ACTION_MY_PACKAGE_REPLACED) { Api.iniciar(c); ServicioConexion.iniciar(c) } }
+}
+
+/**
+ * 🛡️ Vigilante: cada ~15 minutos (aunque el celular esté dormido) revisa que la conexión siga viva y, si no, la prende.
+ * Así, con wifi o datos, los mensajes siempre llegan.
+ */
+class Vigilante : android.content.BroadcastReceiver() {
+    companion object {
+        fun programar(c: Context, pronto: Boolean = false) {
+            if (!Api.hayCuenta() || Api.esLocal) return
+            val am = c.getSystemService(android.app.AlarmManager::class.java) ?: return
+            val pi = PendingIntent.getBroadcast(c, 77, Intent(c, Vigilante::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val cuando = System.currentTimeMillis() + if (pronto) 5_000L else 15 * 60_000L
+            try { am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, cuando, pi) } catch (_: Exception) { }
+        }
+    }
+    override fun onReceive(c: Context, i: Intent) {
+        Api.iniciar(c)
+        ServicioConexion.iniciar(c)   // si ya corre, solo revisa; si murió, lo prende
+        Eventos.revisar(c)
+        programar(c)
+    }
 }

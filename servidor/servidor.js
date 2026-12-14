@@ -739,6 +739,27 @@ ruta('POST', '/api/owner/suspender', ({ yo, cuerpo }) => {
     if (s) { q('DELETE FROM sesiones WHERE usuario_id = ?').run(id); for (const r of conexiones.get(id) || []) { try { r.end(); } catch { } } }
     return { ok: true, suspendido: !!s };
 });
+// 🗑️ Eliminar una cuenta (solo el owner): queda como "Cuenta eliminada", sin datos personales, y no puede volver a entrar.
+// Sus mensajes viejos siguen en los chats de los demás (como en WhatsApp), pero sin nombre, foto ni número.
+ruta('POST', '/api/owner/eliminar-cuenta', ({ yo, cuerpo }) => {
+    soloOwner(yo);
+    const id = parseInt(cuerpo.usuario_id, 10) || 0;
+    if (id === yo.id) falla(400, 'No puedes eliminar tu propia cuenta');
+    const u = q('SELECT * FROM usuarios WHERE id = ?').get(id);
+    if (!u) falla(404, 'Esa cuenta no existe');
+    if (u.usuario === 'asunaia') falla(400, 'Asuna IA no se puede eliminar');
+    q(`UPDATE usuarios SET usuario = ?, nombre = 'Cuenta eliminada', clave = ?, foto = NULL, info = NULL, telefono = NULL, suspendido = 1 WHERE id = ?`)
+        .run('eliminada_' + id, crypto.randomBytes(24).toString('hex'), id);
+    for (const t of ['sesiones', 'contactos', 'estados', 'solicitudes']) try { q(`DELETE FROM ${t} WHERE usuario_id = ?`).run(id); } catch { }
+    try { q('DELETE FROM contactos WHERE contacto_id = ?').run(id); } catch { }
+    // Sale de los grupos; los chats privados quedan para que la otra persona conserve su historial
+    for (const c of q(`SELECT mi.chat_id FROM miembros mi JOIN chats c ON c.id = mi.chat_id WHERE mi.usuario_id = ? AND c.tipo = 'grupo'`).all(id)) {
+        q('DELETE FROM miembros WHERE chat_id = ? AND usuario_id = ?').run(c.chat_id, id);
+        avisarChat(c.chat_id, { tipo: 'chat', chat: c.chat_id });
+    }
+    for (const r of conexiones.get(id) || []) { try { r.end(); } catch { } }
+    return { ok: true };
+});
 ruta('POST', '/api/owner/borrar-mensaje', ({ yo, cuerpo }) => {
     soloOwner(yo);
     const m = q('SELECT * FROM mensajes WHERE id = ?').get(parseInt(cuerpo.id, 10) || 0);

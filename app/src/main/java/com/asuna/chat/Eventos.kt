@@ -57,6 +57,8 @@ object Eventos {
         }.apply { isDaemon = true; start() }
     }
 
+    /** 🛡️ El vigilante pregunta: si el hilo de la conexión murió sin avisar, se vuelve a arrancar. */
+    fun revisar(c: Context) { if (activo && hilo?.isAlive != true) { activo = false; generacion++ }; iniciar(c) }
     fun parar() { activo = false; generacion++; try { con?.disconnect() } catch (_: Exception) { }; hilo?.interrupt() }
 
     /** 📶 Al cambiar de red (wifi ↔ datos) o volver el internet, reconecta al instante (sin esperar 25 s). */

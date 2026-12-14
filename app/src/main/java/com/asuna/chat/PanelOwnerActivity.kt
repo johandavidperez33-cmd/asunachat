@@ -32,16 +32,25 @@ class PanelOwnerActivity : Activity() {
         cargar()
     }
 
+    /** Botón del panel: sin el tamaño mínimo de Android, texto en una línea y que se achica si no cabe. */
+    private fun botonPanel(t: String, hacer: () -> Unit) = Ui.boton(this, t, false) { hacer() }.apply {
+        minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0; stateListAnimator = null
+        textSize = 14f; maxLines = 1; setPadding(Ui.dp(context, 8), Ui.dp(context, 12), Ui.dp(context, 8), Ui.dp(context, 12))
+        if (android.os.Build.VERSION.SDK_INT >= 26) setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+    }
+
     private fun cargar() {
         enFondo({ Pair(Api.get("/api/owner/resumen"), Api.get("/api/owner/reportes" + if (verResueltos) "?estado=resueltos" else "").getJSONArray("reportes")) }) { (res, reps) ->
             col.removeAllViews()
             // 📊 Resumen
-            val cuadros = Ui.fila(this)
-            fun cuadro(num: Any, que: String, color: Int = Color.WHITE) = cuadros.addView(LinearLayout(this).apply {
+            val cuadros = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            var filaC: LinearLayout? = null
+            fun cuadro(num: Any, que: String, color: Int = Color.WHITE) = (filaC?.takeIf { it.childCount < 2 } ?: Ui.fila(this).also { filaC = it
+                cuadros.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@PanelOwnerActivity, 6) }) }).addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                 background = Ui.fondo(0xFF161618.toInt(), Ui.dp(context, 16).toFloat()); setPadding(0, Ui.dp(context, 12), 0, Ui.dp(context, 12))
                 addView(Ui.texto(context, num.toString(), 22f, color, true).apply { gravity = Gravity.CENTER })
-                addView(Ui.texto(context, que, 11f, Ui.GRIS).apply { gravity = Gravity.CENTER })
+                addView(Ui.texto(context, que, 12f, Ui.GRIS).apply { gravity = Gravity.CENTER; maxLines = 1 })
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this@PanelOwnerActivity, 3), 0, Ui.dp(this@PanelOwnerActivity, 3), 0) })
             cuadro(res.optInt("usuarios"), "Cuentas"); cuadro(res.optInt("enLinea"), "En línea", Ui.VERDE)
             cuadro(res.optInt("mensajesHoy"), "Mensajes hoy"); cuadro(res.optInt("reportesPendientes"), "Reportes", if (res.optInt("reportesPendientes") > 0) Ui.ROJO else Color.WHITE)
@@ -51,7 +60,7 @@ class PanelOwnerActivity : Activity() {
 
             // 🛠️ Herramientas
             val herr = Ui.fila(this)
-            fun boton(t: String, hacer: () -> Unit) = herr.addView(Ui.boton(this, t, false) { hacer() }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this@PanelOwnerActivity, 3), Ui.dp(this@PanelOwnerActivity, 10), Ui.dp(this@PanelOwnerActivity, 3), 0) })
+            fun boton(t: String, hacer: () -> Unit) = herr.addView(botonPanel(t, hacer), LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this@PanelOwnerActivity, 3), Ui.dp(this@PanelOwnerActivity, 10), Ui.dp(this@PanelOwnerActivity, 3), 0) })
             boton("👥 Cuentas") { buscarCuentas("") }
             boton("📢 Anuncio") { anuncio() }
             col.addView(herr, LinearLayout.LayoutParams(-1, -2))
@@ -105,6 +114,7 @@ class PanelOwnerActivity : Activity() {
         if (u != null) {
             val susp = u.optBoolean("suspendido")
             accion(R.drawable.ic_bloquear, if (susp) "Reactivar la cuenta" else "Suspender la cuenta", if (susp) Ui.VERDE else Ui.ROJO) { suspender(u, !susp) { resolver(r, "resuelto") } }
+            if (!u.optBoolean("creador")) accion(R.drawable.ic_borrar, "Eliminar la cuenta", Ui.ROJO) { eliminar(u) }
         }
         if (g != null) accion(R.drawable.ic_vaciar, "Cerrar el grupo", Ui.ROJO) {
             Ui.confirmar(this@PanelOwnerActivity, "⛔ Cerrar grupo", "El grupo «${g.optString("nombre")}» se borrará para sus ${g.optInt("miembros")} miembros.", "Cerrar") {
@@ -113,7 +123,7 @@ class PanelOwnerActivity : Activity() {
             accion(R.drawable.ic_leido, "Marcar como atendido") { resolver(r, "resuelto") }
             accion(R.drawable.ic_cerrar, "Descartar (no pasa nada)") { resolver(r, "descartado") }
         } else accion(R.drawable.ic_refrescar, "Volver a pendientes") { resolver(r, "pendiente") }
-        addView(Ui.boton(context, "⚡ Acciones", false) { Ui.acciones(this@PanelOwnerActivity, que, acciones) { i -> hacer[i]() } },
+        addView(botonPanel("⚡ Acciones") { Ui.acciones(this@PanelOwnerActivity, que, acciones) { i -> hacer[i]() } },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, 10) })
     }
 
@@ -128,6 +138,17 @@ class PanelOwnerActivity : Activity() {
                 Ui.aviso(this, if (si) "🚫 Cuenta suspendida" else "✅ Cuenta reactivada"); luego() } }
     }
 
+    /** ⚙️ Qué hacer con una cuenta: suspender/reactivar o eliminar para siempre. */
+    private fun opcionesCuenta(u: JSONObject) {
+        val susp = u.optBoolean("suspendido")
+        Ui.acciones(this, u.optString("nombre"), listOf(
+            Triple(R.drawable.ic_bloquear, if (susp) "Reactivar la cuenta" else "Suspender la cuenta", if (susp) Ui.VERDE else Ui.ROJO),
+            Triple(R.drawable.ic_borrar, "Eliminar la cuenta", Ui.ROJO))) { i -> if (i == 0) suspender(u, !susp) else eliminar(u) }
+    }
+    private fun eliminar(u: JSONObject) = Ui.confirmar(this, "🗑️ Eliminar a ${u.optString("nombre")}",
+        "La cuenta @${u.optString("usuario")} se borra para siempre: pierde su nombre, foto y número, sale de sus grupos y no podrá volver a entrar. No se puede deshacer.", "Eliminar") {
+        enFondo({ Api.post("/api/owner/eliminar-cuenta", "usuario_id" to u.optInt("id")) }) { Ui.aviso(this, "🗑️ Cuenta eliminada"); cargar() } }
+
     /** 👥 Buscar cuentas para suspender o reactivar. */
     private fun buscarCuentas(t: String) {
         enFondo({ Api.get("/api/owner/usuarios?q=" + java.net.URLEncoder.encode(t, "UTF-8")).getJSONArray("usuarios") }) { us ->
@@ -135,7 +156,7 @@ class PanelOwnerActivity : Activity() {
             val campo = Ui.campo(this, "Buscar por nombre o @usuario").apply { setText(t) }
             c.addView(campo)
             var d: android.app.Dialog? = null
-            c.addView(Ui.boton(this, "🔎 Buscar", false) { d?.dismiss(); buscarCuentas(campo.text.toString().trim()) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 8); bottomMargin = Ui.dp(this@PanelOwnerActivity, 6) })
+            c.addView(botonPanel("🔎 Buscar") { d?.dismiss(); buscarCuentas(campo.text.toString().trim()) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 8); bottomMargin = Ui.dp(this@PanelOwnerActivity, 6) })
             for (i in 0 until us.length()) {
                 val u = us.getJSONObject(i)
                 val f = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 7), 0, Ui.dp(context, 7)) }
@@ -144,10 +165,10 @@ class PanelOwnerActivity : Activity() {
                     addView(Ui.texto(context, "", 15f, Color.WHITE, true).apply { text = Ui.conInsignia(context, u.optString("nombre"), u) })
                     addView(Ui.texto(context, "@${u.optString("usuario")}" + (if (u.optInt("reportes") > 0) " · 🚩 ${u.optInt("reportes")}" else "") + (if (u.optBoolean("suspendido")) " · 🚫 suspendida" else ""), 12f, Ui.GRIS))
                 }, LinearLayout.LayoutParams(0, -2, 1f))
-                if (!u.optBoolean("creador")) f.setOnClickListener { d?.dismiss(); suspender(u, !u.optBoolean("suspendido")) }
+                if (!u.optBoolean("creador")) f.setOnClickListener { d?.dismiss(); opcionesCuenta(u) }
                 c.addView(f)
             }
-            d = Ui.dialogo(this, "👥 Cuentas", ScrollView(this).apply { addView(c) }, null, "Cerrar", subtitulo = "Toca una cuenta para suspenderla o reactivarla", alto = 460)
+            d = Ui.dialogo(this, "👥 Cuentas", ScrollView(this).apply { addView(c) }, null, "Cerrar", subtitulo = "Toca una cuenta para suspenderla o eliminarla", alto = 460)
         }
     }
 
