@@ -101,6 +101,18 @@ class LlamadaActivity : Activity() {
     private var altavoz = false
     private var camaraApagada = false
     private val filtro = FiltroVideo()
+    private var pistaRemota: VideoTrack? = null
+    private var invertido = false   // true = mi cámara en grande y la otra en el recuadro
+
+    /** 🔄 Pone cada video en su pantalla (grande o recuadro). */
+    private fun ponerVistas() {
+        pistaVideo?.removeSink(cerca); pistaVideo?.removeSink(lejos)
+        pistaRemota?.removeSink(cerca); pistaRemota?.removeSink(lejos)
+        pistaVideo?.addSink(if (invertido) lejos else cerca)
+        pistaRemota?.addSink(if (invertido) cerca else lejos)
+        lejos.setMirror(invertido && frontal); cerca.setMirror(!invertido && frontal)
+    }
+    private fun intercambiar() { if (pistaRemota == null) return; invertido = !invertido; ponerVistas() }
 
     private val oyente: (JSONObject) -> Unit = { e -> if (e.optInt("llamada") == llamada && llamada != 0) alEvento(e) }
 
@@ -128,6 +140,21 @@ class LlamadaActivity : Activity() {
         lejos = SurfaceViewRenderer(this).apply { init(egl!!.eglBaseContext, null); setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL); visibility = View.GONE }
         raiz.addView(lejos, FrameLayout.LayoutParams(-1, -1))
         cerca = SurfaceViewRenderer(this).apply { init(egl!!.eglBaseContext, null); setMirror(true); setZOrderMediaOverlay(true); visibility = View.GONE }
+        cerca.setOnClickListener { intercambiar() }
+        // 🔍 Pellizcar para hacer zoom a mi cámara
+        val lupa = Ui.texto(this, "", 14f, Color.WHITE, true).apply { gravity = Gravity.CENTER; visibility = View.GONE
+            background = Ui.fondo(0x88000000.toInt(), Ui.dp(context, 14).toFloat()); setPadding(Ui.dp(context, 12), Ui.dp(context, 5), Ui.dp(context, 12), Ui.dp(context, 5)) }
+        val pellizco = android.view.ScaleGestureDetector(this, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+                if (!video) return false
+                filtro.zoom = (filtro.zoom * d.scaleFactor).coerceIn(1f, 4f)
+                lupa.text = String.format("%.1fx", filtro.zoom); lupa.visibility = View.VISIBLE
+                h.removeCallbacksAndMessages("lupa"); h.postAtTime({ lupa.visibility = View.GONE }, "lupa", android.os.SystemClock.uptimeMillis() + 1200)
+                return true
+            }
+        })
+        raiz.setOnTouchListener { _, e -> pellizco.onTouchEvent(e); true }
+        raiz.addView(lupa, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         raiz.addView(cerca, FrameLayout.LayoutParams(Ui.dp(this, 110), Ui.dp(this, 160), Gravity.TOP or Gravity.END).apply {
             topMargin = Ui.dp(this@LlamadaActivity, 50); rightMargin = Ui.dp(this@LlamadaActivity, 16) })
         cara = LinearLayout(this).apply {
@@ -180,7 +207,7 @@ class LlamadaActivity : Activity() {
                 pintarBoton(v, camaraApagada) }, LinearLayout.LayoutParams(0, -2, 1f))
             botones.addView(boton(R.drawable.ic_editar, "Filtros", 0x33FFFFFF) { elegirFiltro() }, LinearLayout.LayoutParams(0, -2, 1f))
             botones.addView(boton(R.drawable.ic_girar, "Girar", 0x33FFFFFF) {
-                camara?.switchCamera(null); frontal = !frontal; cerca.setMirror(frontal) }, LinearLayout.LayoutParams(0, -2, 1f))
+                camara?.switchCamera(null); frontal = !frontal; ponerVistas() }, LinearLayout.LayoutParams(0, -2, 1f))
         }
         botones.addView(boton(R.drawable.ic_llamada, "Colgar", 0xFFFF3B30.toInt()) { colgar() }, LinearLayout.LayoutParams(0, -2, 1f))
     }
@@ -293,7 +320,7 @@ class LlamadaActivity : Activity() {
                 }
             } }
             override fun onAddTrack(r: RtpReceiver, s: Array<out MediaStream>) {
-                (r.track() as? VideoTrack)?.let { t -> runOnUiThread { t.addSink(lejos); lejos.visibility = View.VISIBLE; cara.visibility = View.GONE } }
+                (r.track() as? VideoTrack)?.let { t -> runOnUiThread { pistaRemota = t; ponerVistas(); lejos.visibility = View.VISIBLE; cara.visibility = View.GONE } }
             }
             override fun onSignalingChange(s: PeerConnection.SignalingState) {}
             override fun onIceConnectionReceivingChange(b: Boolean) {}
@@ -316,7 +343,8 @@ class LlamadaActivity : Activity() {
                 fuente.setVideoProcessor(filtro)
                 camara!!.initialize(ayudante, applicationContext, fuente.capturerObserver)
                 camara!!.startCapture(1280, 720, 30)
-                pistaVideo = f.createVideoTrack("video0", fuente).also { it.addSink(cerca) }
+                pistaVideo = f.createVideoTrack("video0", fuente)
+                ponerVistas()
                 pc?.addTrack(pistaVideo, listOf("asuna"))
                 cerca.visibility = View.VISIBLE
             }

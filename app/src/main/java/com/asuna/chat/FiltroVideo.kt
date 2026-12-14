@@ -9,13 +9,26 @@ import org.webrtc.VideoSink
 class FiltroVideo : VideoProcessor {
     companion object { val NOMBRES = arrayOf("Normal", "Blanco y negro", "Sepia", "Cálido", "Frío", "Brillo", "Rosa", "Noche") }
     @Volatile var modo = 0
+    /** 🔍 Zoom digital (1x a 4x): recorta el centro de la imagen. */
+    @Volatile var zoom = 1f
     private var salida: VideoSink? = null
 
     override fun setSink(s: VideoSink?) { salida = s }
     override fun onCapturerStarted(ok: Boolean) {}
     override fun onCapturerStopped() {}
 
-    override fun onFrameCaptured(f: VideoFrame) {
+    override fun onFrameCaptured(original: VideoFrame) {
+        val z = zoom
+        if (z <= 1.01f) { procesar(original); return }
+        val b = original.buffer
+        val cw = (b.width / z).toInt() and 1.inv(); val ch = (b.height / z).toInt() and 1.inv()
+        val recorte = b.cropAndScale(((b.width - cw) / 2) and 1.inv(), ((b.height - ch) / 2) and 1.inv(), cw, ch, b.width, b.height)
+        val f = VideoFrame(recorte, original.rotation, original.timestampNs)
+        procesar(f)
+        f.release()
+    }
+
+    private fun procesar(f: VideoFrame) {
         val m = modo
         if (m == 0) { salida?.onFrame(f); return }
         val ent = f.buffer.toI420() ?: run { salida?.onFrame(f); return }

@@ -91,6 +91,7 @@ object ServidorLocal {
             .put("foto", it.optString("foto").ifEmpty { null } ?: JSONObject.NULL).put("info", it.optString("info"))
             .put("enLinea", enLinea(it.optInt("id"))).put("ultimaVez", JSONObject.NULL)
             .put("nota", it.optString("nota").takeIf { n -> n.isNotEmpty() && (it.optBoolean("demo") || it.optLong("notaCreado") > ahora() - DIA) } ?: JSONObject.NULL)
+            .put("instantanea", it.optString("instantanea").takeIf { n -> n.isNotEmpty() && it.optLong("instCreado") > ahora() - DIA } ?: JSONObject.NULL)
     } ?: JSONObject.NULL
 
     private fun mensajeApp(m: JSONObject?): Any {
@@ -239,6 +240,7 @@ object ServidorLocal {
             camino == "/api/salir" -> ok
             camino == "/api/yo" && metodo == "GET" -> JSONObject().put("yo", publico(yo))
             camino == "/api/yo" -> { yo.put("nombre", b.optString("nombre").trim().ifEmpty { yo.optString("nombre") }); JSONObject().put("yo", publico(yo)) }
+            camino == "/api/yo/instantanea" -> { yo.put("instantanea", if (b.has("foto")) guardarFoto(b.getString("foto")) else "").put("instCreado", ahora()); JSONObject().put("yo", publico(yo)) }
             camino == "/api/yo/nota" -> { yo.put("nota", b.optString("nota").trim().take(60)).put("notaCreado", ahora()); JSONObject().put("yo", publico(yo)) }
             camino == "/api/yo/info" -> { yo.put("info", b.optString("info").take(140)); JSONObject().put("yo", publico(yo)) }
             camino == "/api/yo/foto" -> { yo.put("foto", if (b.has("foto")) guardarFoto(b.getString("foto")) else ""); JSONObject().put("yo", publico(yo)) }

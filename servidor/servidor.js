@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS vistas (
   PRIMARY KEY (estado_id, usuario_id));
 `);
 // Columnas nuevas (si la base ya existía, se agregan sin borrar nada)
-for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez INTEGER'], ['usuarios', 'info TEXT'], ['usuarios', 'nota TEXT'], ['usuarios', 'nota_creado INTEGER'],
+for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez INTEGER'], ['usuarios', 'info TEXT'], ['usuarios', 'nota TEXT'], ['usuarios', 'nota_creado INTEGER'], ['usuarios', 'instantanea TEXT'], ['usuarios', 'instantanea_creado INTEGER'],
     ['chats', 'foto TEXT'], ['mensajes', 'responde_a INTEGER'], ['mensajes', 'una_vez INTEGER NOT NULL DEFAULT 0'], ['mensajes', 'borrado INTEGER NOT NULL DEFAULT 0'],
     ['mensajes', 'archivo TEXT'], ['mensajes', 'archivo_nombre TEXT'], ['mensajes', 'archivo_mime TEXT'], ['mensajes', 'archivo_tipo TEXT'], ['mensajes', 'archivo_tam INTEGER'], ['mensajes', 'sticker INTEGER']]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
@@ -109,7 +109,9 @@ const enLinea = (uid) => conexiones.has(uid) || uid === IA_ID;
 const publico = (u) => u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null, info: u.info || '',
     enLinea: enLinea(u.id), ultimaVez: u.ultima_vez || null,
     // 💭 Nota (como Instagram): dura 24 h, sale encima de la foto en la lista de chats
-    nota: u.nota && u.nota_creado > Date.now() - DIA ? u.nota : null };
+    nota: u.nota && u.nota_creado > Date.now() - DIA ? u.nota : null,
+    // 📸 Instantánea (foto rápida como Instagram): dura 24 h, sale encima de la nota
+    instantanea: u.instantanea && u.instantanea_creado > Date.now() - DIA ? u.instantanea : null };
 const DIA = 24 * 60 * 60 * 1000;
 
 // 🖼️ Guarda una foto que llega en base64 (JPG o PNG, máx. 3 MB) y devuelve su nombre
@@ -631,6 +633,13 @@ ruta('POST', '/api/yo/nota', ({ yo, cuerpo }) => {
     q('UPDATE usuarios SET nota = ?, nota_creado = ? WHERE id = ?').run(nota || null, ahora(), yo.id);
     return { yo: publico(q('SELECT * FROM usuarios WHERE id = ?').get(yo.id)) };
 });
+ruta('POST', '/api/yo/instantanea', ({ yo, cuerpo }) => {
+    const vieja = q('SELECT instantanea FROM usuarios WHERE id = ?').get(yo.id)?.instantanea;
+    const foto = cuerpo.foto ? guardarFoto(cuerpo.foto) : null;
+    q('UPDATE usuarios SET instantanea = ?, instantanea_creado = ? WHERE id = ?').run(foto, ahora(), yo.id);
+    if (vieja) borrarFoto(vieja);
+    return { yo: publico(q('SELECT * FROM usuarios WHERE id = ?').get(yo.id)) };
+});
 ruta('POST', '/api/chats/(\\d+)/foto', ({ yo, params, cuerpo }) => {
     const chat = chatDe(params, yo); soloAdmin(chat, yo);
     const foto = cuerpo.foto ? guardarFoto(cuerpo.foto) : null;
@@ -683,6 +692,8 @@ ruta('POST', '/api/estados/(\\d+)/borrar', ({ yo, params }) => {
 // Cada hora se borran los estados de más de 24 h (y sus fotos)
 setInterval(() => {
     for (const e of q('SELECT * FROM estados WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM estados WHERE id = ?').run(e.id); borrarFoto(e.foto); }
+    for (const u of q('SELECT id, instantanea FROM usuarios WHERE instantanea IS NOT NULL AND instantanea_creado < ?').all(ahora() - DIA)) {
+        q('UPDATE usuarios SET instantanea = NULL WHERE id = ?').run(u.id); borrarFoto(u.instantanea); }
 }, 60 * 60 * 1000).unref();
 
 // ---------- 🌐 Servidor HTTP ----------

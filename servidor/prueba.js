@@ -172,6 +172,10 @@ servidor.listen(0, async () => {
         const chs = await api('GET', '/api/chats', null, b.token);
         revisar(chs.chats.some(c => c.otro?.nota === 'Maratón 🍿'), 'la nota sale en los chats del otro');
         revisar((await api('POST', '/api/yo/nota', { nota: '' }, a.token)).yo?.nota === null, 'quitar nota');
+        const ins = await api('POST', '/api/yo/instantanea', { foto: png.toString('base64') }, a.token);
+        revisar(typeof ins.yo?.instantanea === 'string', 'poner instantánea');
+        revisar((await api('GET', '/api/chats', null, b.token)).chats.some(c => c.otro?.instantanea), 'la instantánea sale en los chats del otro');
+        revisar((await api('POST', '/api/yo/instantanea', {}, a.token)).yo?.instantanea === null, 'quitar instantánea');
         const bm = await api('GET', '/api/buscar?q=hola', null, b.token);
         revisar(Array.isArray(bm.mensajes) && bm.mensajes.length > 0, 'buscar en mensajes');
         revisar((await api('GET', '/api/buscar?q=hola', null, c.token)).mensajes.every(m => m.chat !== p.chat.id), 'no encuentra mensajes de chats ajenos');

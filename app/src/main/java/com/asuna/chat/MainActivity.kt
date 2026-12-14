@@ -500,25 +500,28 @@ class MainActivity : Activity() {
         historias.removeAllViews()
         val yo = Api.yo
         val mia = yo.takeIf { !it.isNull("nota") }?.optString("nota")
-        historias.addView(notaCirculo(yo.optString("nombre"), yo.optString("foto").ifEmpty { null }, mia, "Tu nota", true) { editarNota() })
+        historias.addView(notaCirculo(yo.optString("nombre"), yo.optString("foto").ifEmpty { null }, mia, "Tu nota", true, inst(yo)) { editarNota() })
         val vistos = mutableSetOf<Int>()
         for (i in 0 until ultimosChats.length()) {
             val c = ultimosChats.getJSONObject(i)
             val o = c.optJSONObject("otro") ?: continue
-            if (c.optString("tipo") == "grupo" || o.isNull("nota") || !vistos.add(o.optInt("id"))) continue
-            historias.addView(notaCirculo(o.optString("nombre"), o.optString("foto").ifEmpty { null }, o.optString("nota"), o.optString("nombre").substringBefore(' '), false) {
+            if (c.optString("tipo") == "grupo" || (o.isNull("nota") && inst(o) == null) || !vistos.add(o.optInt("id"))) continue
+            historias.addView(notaCirculo(o.optString("nombre"), o.optString("foto").ifEmpty { null }, o.optString("nota").takeIf { !o.isNull("nota") }, o.optString("nombre").substringBefore(' '), false, inst(o)) {
                 startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", c.optInt("id"))) })
         }
     }
 
     /** Círculo con la burbuja de pensamiento encima (estilo Instagram). */
-    private fun notaCirculo(nombre: String, foto: String?, nota: String?, etiqueta: String, mio: Boolean, accion: () -> Unit): View {
+    private fun inst(u: JSONObject) = u.optString("instantanea").takeIf { !u.isNull("instantanea") && it.isNotEmpty() }
+
+    private fun notaCirculo(nombre: String, foto: String?, nota: String?, etiqueta: String, mio: Boolean, instantanea: String? = null, accion: () -> Unit): View {
         val ancho = Ui.dp(this, 84)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setOnClickListener { accion() }
             layoutParams = LinearLayout.LayoutParams(ancho, -2).apply { rightMargin = Ui.dp(context, 4) }
         }
-        val marco = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 46), 0, 0) }
+        val alto = if (instantanea != null) 50 else 0
+        val marco = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 46 + alto), 0, 0) }
         marco.addView(Ui.avatar(this, 62, nombre, foto), FrameLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         // Burbuja de pensamiento: globo + dos puntitos que bajan hacia la foto
         val globo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START }
@@ -531,7 +534,14 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(Ui.dp(this, 8), Ui.dp(this, 8)).apply { leftMargin = Ui.dp(this@MainActivity, 16); topMargin = -Ui.dp(this@MainActivity, 2) })
         globo.addView(View(this).apply { background = Ui.fondo(0xFF2C2C2E.toInt(), Ui.dp(context, 2).toFloat()) },
             LinearLayout.LayoutParams(Ui.dp(this, 4), Ui.dp(this, 4)).apply { leftMargin = Ui.dp(this@MainActivity, 13) })
-        marco.addView(globo, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        if (nota != null || mio) marco.addView(globo, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = Ui.dp(this@MainActivity, alto) })
+        // 📸 Instantánea: fotito inclinada encima de la nota (como Instagram)
+        if (instantanea != null) marco.addView(android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; clipToOutline = true; rotation = if (mio) -7f else 6f; elevation = 6f
+            background = Ui.fondo(Color.WHITE, Ui.dp(context, 7).toFloat()); setPadding(Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2))
+            Imagenes.poner(this, instantanea, 300)
+            setOnClickListener { startActivity(Intent(this@MainActivity, FotoActivity::class.java).putExtra("foto", instantanea)) }
+        }, FrameLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 56), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = -Ui.dp(this@MainActivity, 4) })
         if (mio) marco.addView(Ui.texto(this, "+", 14f, Ui.NEGRO, true).apply {
             gravity = Gravity.CENTER; background = Ui.fondo(Color.WHITE, Ui.dp(context, 10).toFloat()).apply { setStroke(Ui.dp(context, 2), 0xFF111114.toInt()) }
         }, FrameLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20), Gravity.BOTTOM or Gravity.END).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
@@ -587,7 +597,29 @@ class MainActivity : Activity() {
             .setPositiveButton("Compartir") { _, _ -> guardar(campo.text.toString().trim()) }
             .setNegativeButton("Cancelar", null)
         if (actual.isNotEmpty()) d.setNeutralButton("Quitar") { _, _ -> guardar("") }
-        d.show()
+        // 📸 Instantánea (foto rápida que dura 24 h)
+        val tengo = inst(Api.yo) != null
+        val filaInst = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 14), 0, 0) }
+        var dialogo: AlertDialog? = null
+        filaInst.addView(Ui.boton(this, "📸 Instantánea") { dialogo?.dismiss(); startActivityForResult(Intent(this, CamaraActivity::class.java), 31) }, LinearLayout.LayoutParams(0, -2, 1f))
+        filaInst.addView(Ui.boton(this, "🖼️ Galería", false) { dialogo?.dismiss()
+            startActivityForResult(Intent(Intent.ACTION_PICK).setType("image/*"), 31) }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = Ui.dp(this@MainActivity, 8) })
+        col.addView(filaInst)
+        if (tengo) col.addView(Ui.boton(this, "Quitar instantánea", false) { dialogo?.dismiss()
+            enFondo({ Api.post("/api/yo/instantanea").getJSONObject("yo") }) { Api.yo = it; Ui.aviso(this, "Instantánea quitada"); pintarHistorias(ultimasHistorias) } },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 8) })
+        dialogo = d.show()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        super.onActivityResult(req, res, data)
+        if (req != 31 || res != Activity.RESULT_OK) return
+        val uri = data?.data ?: return
+        Ui.aviso(this, "Subiendo instantánea…")
+        enFondo({ val b = Ui.fotoEnBase64(this, uri, 1440) ?: throw Api.Error(0, "No pude leer esa foto")
+            Api.post("/api/yo/instantanea", "foto" to b).getJSONObject("yo") }) {
+            Api.yo = it; Ui.aviso(this, "📸 Instantánea publicada"); pintarHistorias(ultimasHistorias) }
     }
 
     private fun vacio(t: String) = Ui.texto(this, t, 15f, 0xFFBBBBBB.toInt()).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 30), Ui.dp(context, 60), Ui.dp(context, 30), 0) }
