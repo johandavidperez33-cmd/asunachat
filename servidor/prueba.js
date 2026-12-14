@@ -329,6 +329,16 @@ servidor.listen(0, async () => {
                 ctl2.abort(); await new Promise(r => setTimeout(r, 100));
             } else revisar(false, 'crear chat privado para probar entregado');
         }
+        // 🎵 Música en estados y notas
+        {
+            const mus = { titulo: 'Canción', artista: 'Artista', audio: 'https://ejemplo.com/a.m4a', portada: 'https://ejemplo.com/p.jpg', inicio: 30 };
+            revisar((await api('POST', '/api/estados', { texto: '', musica: mus }, a.token)).id, 'estado solo con música');
+            const est = (await api('GET', '/api/estados', null, a.token)).estados.find(x => x.mio)?.estados.at(-1);
+            revisar(est?.musica?.titulo === 'Canción' && est.musica.inicio === 30, 'el estado guarda la canción');
+            revisar((await api('POST', '/api/estados', { musica: { audio: 'javascript:alert(1)' } }, a.token)).codigo === 400, 'no acepta enlaces raros de música');
+            const yoN = (await api('POST', '/api/yo/nota', { nota: 'escuchando', musica: mus }, a.token)).yo;
+            revisar(yoN?.notaMusica?.artista === 'Artista', 'la nota guarda la canción');
+        }
         // 🗑️ Eliminar cuenta (solo owner)
         {
             const dd = c;

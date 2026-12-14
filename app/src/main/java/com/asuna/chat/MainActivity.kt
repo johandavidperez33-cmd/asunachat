@@ -642,7 +642,7 @@ class MainActivity : Activity() {
         historias.removeAllViews()
         val yo = Api.yo
         val mia = yo.takeIf { !it.isNull("nota") }?.optString("nota")
-        historias.addView(notaCirculo(yo.optString("nombre"), yo.optString("foto").ifEmpty { null }, mia, "Tu nota", true) { editarNota() })
+        historias.addView(notaCirculo(yo.optString("nombre"), yo.optString("foto").ifEmpty { null }, mia, "Tu nota", true, musica = yo.optJSONObject("notaMusica")) { editarNota() })
         // 📸 Instantáneas al lado de "Tu nota" (misma altura que las notas)
         pila?.let { p ->
             (p.parent as? android.view.ViewGroup)?.removeView(p)
@@ -660,7 +660,7 @@ class MainActivity : Activity() {
             val c = ultimosChats.getJSONObject(i)
             val o = c.optJSONObject("otro") ?: continue
             if (c.optString("tipo") == "grupo" || (o.isNull("nota") && inst(o) == null) || !vistos.add(o.optInt("id"))) continue
-            historias.addView(notaCirculo(o.optString("nombre"), o.optString("foto").ifEmpty { null }, o.optString("nota").takeIf { !o.isNull("nota") }, o.optString("nombre").substringBefore(' '), false) {
+            historias.addView(notaCirculo(o.optString("nombre"), o.optString("foto").ifEmpty { null }, o.optString("nota").takeIf { !o.isNull("nota") }, o.optString("nombre").substringBefore(' '), false, musica = o.optJSONObject("notaMusica")) {
                 startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", c.optInt("id"))) })
         }
     }
@@ -669,7 +669,7 @@ class MainActivity : Activity() {
     private fun inst(u: JSONObject) = u.optString("instantanea").takeIf { !u.isNull("instantanea") && it.isNotEmpty() }
 
     private val instVistas get() = getSharedPreferences("asunachat_inst", MODE_PRIVATE)
-    private fun notaCirculo(nombre: String, foto: String?, nota: String?, etiqueta: String, mio: Boolean, instantaneaOrig: String? = null, accion: () -> Unit): View {
+    private fun notaCirculo(nombre: String, foto: String?, nota: String?, etiqueta: String, mio: Boolean, instantaneaOrig: String? = null, musica: JSONObject? = null, accion: () -> Unit): View {
         // 📸 Una instantánea ajena se borra después de verla una vez (como en Instagram)
         val instantanea = instantaneaOrig?.takeIf { mio || !instVistas.contains(it) }
         val ancho = Ui.dp(this, 84)
@@ -681,7 +681,10 @@ class MainActivity : Activity() {
         marco.addView(Ui.avatar(this, 62, nombre, foto), FrameLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         // Burbuja de pensamiento: globo + dos puntitos que bajan hacia la foto
         val globo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START }
-        globo.addView(Ui.texto(this, nota ?: if (mio) "Comparte una nota" else "", 11f, if (nota == null) 0xFFBBBBBB.toInt() else Color.WHITE).apply {
+        // 🎵 Nota con canción: sale el nombre de la canción y, al tocar la burbuja, suena con su letra
+        val textoNota = if (musica != null) "🎵 " + musica.optString("titulo") + (nota?.takeIf { it != "🎵" }?.let { "\n$it" } ?: "") else nota
+        globo.addView(Ui.texto(this, textoNota ?: if (mio) "Comparte una nota" else "", 11f, if (textoNota == null) 0xFFBBBBBB.toInt() else Color.WHITE).apply {
+            if (musica != null) setOnClickListener { escuchar(musica, nombre) }
             maxLines = 2; ellipsize = TextUtils.TruncateAt.END; maxWidth = ancho - Ui.dp(context, 4); gravity = Gravity.CENTER
             background = Ui.fondo(0xFF2C2C2E.toInt(), Ui.dp(context, 14).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x22FFFFFF) }
             setPadding(Ui.dp(context, 9), Ui.dp(context, 5), Ui.dp(context, 9), Ui.dp(context, 5)); elevation = 3f
@@ -746,19 +749,35 @@ class MainActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = -Ui.dp(context, 5) }
     }
 
+    /** 🎧 Escuchar la canción de una nota, con la letra al ritmo. */
+    private fun escuchar(m: JSONObject, nombre: String) {
+        val t = TarjetaMusica(this, m).apply { setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 14)) }
+        val d = Ui.dialogo(this, "🎵 Nota de ${nombre.substringBefore(' ')}", t, null, "Cerrar")
+        d.setOnDismissListener { t.parar() }
+        t.iniciar()
+    }
+
     /** 💭 Poner o quitar mi nota (dura 24 h, la ven mis chats encima de mi foto). */
     private fun editarNota() {
         val col = Ui.columna(this)
-        val actual = Api.yo.takeIf { !it.isNull("nota") }?.optString("nota") ?: ""
+        val actual = Api.yo.takeIf { !it.isNull("nota") }?.optString("nota")?.takeIf { it != "🎵" } ?: ""
         val campo = Ui.campo(this, "¿Qué estás pensando? (máx. 60)").apply {
             setText(actual); filters = arrayOf(android.text.InputFilter.LengthFilter(60)) }
         col.addView(Ui.texto(this, "Sale encima de tu foto en los chats de los demás durante 24 h.", 13f, Ui.GRIS).apply { setPadding(0, 0, 0, Ui.dp(context, 10)) })
         col.addView(campo)
-        fun guardar(t: String) = enFondo({ Api.post("/api/yo/nota", "nota" to t).getJSONObject("yo") }) {
-            Api.yo = it; Ui.aviso(this, if (t.isEmpty()) "Nota quitada" else "💭 Nota publicada"); pintarHistorias(ultimasHistorias) }
+        var cancion: JSONObject? = Api.yo.optJSONObject("notaMusica")
+        val botonCancion = Ui.boton(this, "", false) { }
+        fun pintarCancion() { botonCancion.text = cancion?.let { "🎵 ${it.optString("titulo")} · quitar" } ?: "🎵 Agregar una canción" }
+        botonCancion.setOnClickListener {
+            if (cancion != null) { cancion = null; pintarCancion() }
+            else Musica.elegir(this) { m -> cancion = m; pintarCancion() } }
+        pintarCancion()
+        col.addView(botonCancion, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 10) })
+        fun guardar(t: String) = enFondo({ Api.post("/api/yo/nota", "nota" to t, "musica" to (if (t.isEmpty() && cancion == null) null else cancion)).getJSONObject("yo") }) {
+            Api.yo = it; Ui.aviso(this, if (t.isEmpty() && cancion == null) "Nota quitada" else "💭 Nota publicada"); pintarHistorias(ultimasHistorias) }
         var dialogo: android.app.Dialog? = null
         campo.textSize = 18f
-        if (actual.isNotEmpty()) col.addView(Ui.boton(this, "Quitar nota", false) { dialogo?.dismiss(); guardar("") }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 10) })
+        if (actual.isNotEmpty()) col.addView(Ui.boton(this, "Quitar nota", false) { dialogo?.dismiss(); cancion = null; guardar("") }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 10) })
         dialogo = Ui.dialogo(this, "💭 Tu nota", col, "Compartir", alPrimario = { guardar(campo.text.toString().trim()) })
     }
 

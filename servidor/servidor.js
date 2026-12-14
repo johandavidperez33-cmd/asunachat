@@ -89,7 +89,9 @@ for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez 
     // 🛡️ Moderación del owner: cuentas suspendidas y estado de cada reporte
     ['usuarios', 'suspendido INTEGER NOT NULL DEFAULT 0'], ['reportes', "estado TEXT NOT NULL DEFAULT 'pendiente'"], ['reportes', 'chat_id INTEGER'],
     // ✓✓ Hasta qué mensaje le LLEGÓ a cada miembro (aunque no lo haya leído)
-    ['miembros', 'entregado INTEGER NOT NULL DEFAULT 0']]) {
+    ['miembros', 'entregado INTEGER NOT NULL DEFAULT 0'],
+    // 🎵 Música de estados y notas (canción elegida: título, artista, portada, enlace del fragmento y desde qué segundo)
+    ['estados', 'musica TEXT'], ['usuarios', 'nota_musica TEXT']]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
 }
 const q = (sql) => db.prepare(sql);
@@ -145,6 +147,7 @@ const publico = (u) => u && { id: u.id, usuario: u.usuario, nombre: u.nombre, fo
     enLinea: enLinea(u.id), ultimaVez: u.ultima_vez || null,
     // 💭 Nota (como Instagram): dura 24 h, sale encima de la foto en la lista de chats
     nota: u.nota && u.nota_creado > Date.now() - DIA ? u.nota : null,
+    notaMusica: u.nota_musica && u.nota_creado > Date.now() - DIA ? leerMusica(u.nota_musica) : null,
     instantanea: null };   // (el sistema viejo de instantáneas se reemplazó por /api/instantaneas)
 const DIA = 24 * 60 * 60 * 1000;
 // 📱 Mis datos (incluye MI teléfono; a los demás nunca se les muestra el número de nadie)
@@ -963,9 +966,21 @@ ruta('POST', '/api/yo/info', ({ yo, cuerpo }) => {
     q('UPDATE usuarios SET info = ? WHERE id = ?').run(String(cuerpo.info ?? '').trim().slice(0, 140), yo.id);
     return { yo: publico(q('SELECT * FROM usuarios WHERE id = ?').get(yo.id)) };
 });
+/** 🎵 Limpia la canción que manda la app: solo texto corto y enlaces https (nada raro se guarda). */
+function musicaValida(m) {
+    if (!m || typeof m !== 'object') return null;
+    const url = (x) => typeof x === 'string' && /^https:\/\/[^\s]{1,400}$/.test(x) ? x : null;
+    const audio = url(m.audio); if (!audio) return null;
+    return JSON.stringify({ titulo: String(m.titulo ?? '').slice(0, 120), artista: String(m.artista ?? '').slice(0, 120),
+        portada: url(m.portada), audio, duracion: Math.max(0, Math.min(3600, parseInt(m.duracion, 10) || 0)),
+        inicio: Math.max(0, Math.min(3600, parseInt(m.inicio, 10) || 0)) });
+}
+function leerMusica(t) { try { return t ? JSON.parse(t) : null; } catch { return null; } }
 ruta('POST', '/api/yo/nota', ({ yo, cuerpo }) => {
     const nota = String(cuerpo.nota ?? '').trim().slice(0, 60);
-    q('UPDATE usuarios SET nota = ?, nota_creado = ? WHERE id = ?').run(nota || null, ahora(), yo.id);
+    const musica = musicaValida(cuerpo.musica);
+    if (!nota && musica) { q('UPDATE usuarios SET nota = ?, nota_musica = ?, nota_creado = ? WHERE id = ?').run('🎵', musica, ahora(), yo.id); return { yo: publico(q('SELECT * FROM usuarios WHERE id = ?').get(yo.id)) }; }
+    q('UPDATE usuarios SET nota = ?, nota_musica = ?, nota_creado = ? WHERE id = ?').run(nota || null, nota ? musica : null, ahora(), yo.id);
     return { yo: publico(q('SELECT * FROM usuarios WHERE id = ?').get(yo.id)) };
 });
 ruta('POST', '/api/yo/instantanea', ({ yo, cuerpo }) => {
@@ -987,10 +1002,11 @@ ruta('POST', '/api/chats/(\\d+)/foto', ({ yo, params, cuerpo }) => {
 // 📸 Estados / instantáneas (duran 24 horas, los ven las personas con las que compartes un chat)
 ruta('POST', '/api/estados', ({ yo, cuerpo }) => {
     const t = String(cuerpo.texto ?? '').trim().slice(0, 300);
-    if (!t && !cuerpo.foto) falla(400, 'El estado está vacío');
+    const musica = musicaValida(cuerpo.musica);
+    if (!t && !cuerpo.foto && !musica) falla(400, 'El estado está vacío');
     const color = /^#[0-9a-fA-F]{6}$/.test(cuerpo.color || '') ? cuerpo.color : '#1A1A1A';
     const foto = cuerpo.foto ? guardarFoto(cuerpo.foto) : null;
-    const r = q('INSERT INTO estados (usuario_id, foto, texto, color, creado) VALUES (?,?,?,?,?)').run(yo.id, foto, t, color, ahora());
+    const r = q('INSERT INTO estados (usuario_id, foto, texto, color, creado, musica) VALUES (?,?,?,?,?,?)').run(yo.id, foto, t, color, ahora(), musica);
     for (const uid of contactosDe(yo.id)) avisar(uid, { tipo: 'estado', usuario: yo.id });
     return { id: Number(r.lastInsertRowid) };
 });
@@ -1002,7 +1018,7 @@ ruta('GET', '/api/estados', ({ yo }) => {
         if (!est.length) continue;
         const u = q('SELECT * FROM usuarios WHERE id = ?').get(uid);
         lista.push({ usuario: publico(u), mio: uid === yo.id, estados: est.map(e => ({
-            id: e.id, foto: e.foto, texto: e.texto || '', color: e.color, creado: e.creado,
+            id: e.id, foto: e.foto, texto: e.texto || '', color: e.color, creado: e.creado, musica: leerMusica(e.musica),
             visto: !!q('SELECT 1 FROM vistas WHERE estado_id = ? AND usuario_id = ?').get(e.id, yo.id),
             vistas: uid === yo.id ? q('SELECT u.nombre FROM vistas v JOIN usuarios u ON u.id = v.usuario_id WHERE v.estado_id = ? ORDER BY v.creado DESC').all(e.id).map(v => v.nombre) : undefined,
             // 👁 Quién lo vio, con foto, hora y su reacción (solo para el dueño)

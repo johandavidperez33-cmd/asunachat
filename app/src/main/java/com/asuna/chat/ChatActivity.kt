@@ -311,7 +311,8 @@ open class ChatActivity : Activity() {
         val conCola = previo == null || previo.optBoolean("sistema") || previo.optJSONObject("de")?.optInt("id") != de?.optInt("id")
         val est = if (mio) estiloMio else estiloOtro
         val wa = est.forma == 0
-        val envoltura = LinearLayout(this).apply {
+        // ↩️ Deslizar el mensaje a la derecha o a la izquierda = responderlo (como WhatsApp)
+        val envoltura = FilaDeslizable(this) { if (!m.optBoolean("borrado")) responder(m) }.apply {
             orientation = LinearLayout.VERTICAL; gravity = if (mio) Gravity.END else Gravity.START
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, if (conCola) 7 else 2) }
         }
@@ -1460,3 +1461,73 @@ class VideoActivity : Activity() {
 
 /** 🫧 El mismo chat, pero dentro de la burbuja flotante (Android lo abre en una ventanita encima de otras apps). */
 class BurbujaActivity : ChatActivity()
+
+/**
+ * ↩️ Fila de mensaje que se puede deslizar hacia un lado para responder (como WhatsApp).
+ * Sigue el dedo con resistencia, sale la flechita, vibra al llegar y vuelve a su sitio con rebote.
+ */
+class FilaDeslizable(c: android.content.Context, private val alResponder: () -> Unit) : LinearLayout(c) {
+    private val umbral = Ui.dp(c, 64).toFloat()
+    private val tope = Ui.dp(c, 96).toFloat()
+    private val slop = android.view.ViewConfiguration.get(c).scaledTouchSlop
+    private var x0 = 0f; private var y0 = 0f
+    private var arrastrando = false
+    private var desplazado = 0f
+    private var avisado = false
+    private val flecha = androidx.core.content.ContextCompat.getDrawable(c, R.drawable.ic_responder)?.mutate()?.apply { setTint(Color.WHITE) }
+    private val circulo = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x33FFFFFF }
+
+    init { setWillNotDraw(false) }
+
+    override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> { x0 = e.x; y0 = e.y; arrastrando = false }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                val dx = e.x - x0; val dy = e.y - y0
+                if (!arrastrando && Math.abs(dx) > slop * 1.5f && Math.abs(dx) > Math.abs(dy) * 1.8f) {
+                    arrastrando = true; avisado = false; parent?.requestDisallowInterceptTouchEvent(true); x0 = e.x
+                }
+            }
+        }
+        return arrastrando
+    }
+
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> return true
+            android.view.MotionEvent.ACTION_MOVE -> if (arrastrando) {
+                val dx = e.x - x0
+                // Resistencia: cuanto más lejos, más cuesta (se siente suave, como goma)
+                desplazado = Math.signum(dx) * tope * (1f - Math.exp(-Math.abs(dx) / tope.toDouble()).toFloat())
+                for (i in 0 until childCount) getChildAt(i).translationX = desplazado
+                if (!avisado && Math.abs(desplazado) >= umbral * 0.85f) { avisado = true; performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY) }
+                if (avisado && Math.abs(desplazado) < umbral * 0.6f) avisado = false
+                invalidate()
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                if (arrastrando && e.actionMasked == android.view.MotionEvent.ACTION_UP && avisado) alResponder()
+                arrastrando = false; parent?.requestDisallowInterceptTouchEvent(false)
+                for (i in 0 until childCount) getChildAt(i).animate().translationX(0f).setDuration(260)
+                    .setInterpolator(android.view.animation.OvershootInterpolator(1.4f)).setUpdateListener { invalidate() }.start()
+                desplazado = 0f; invalidate()
+            }
+        }
+        return true
+    }
+
+    override fun dispatchDraw(cv: android.graphics.Canvas) {
+        super.dispatchDraw(cv)
+        val d = if (childCount > 0) getChildAt(0).translationX else 0f
+        if (Math.abs(d) < 4f || flecha == null) return
+        val prog = (Math.abs(d) / umbral).coerceIn(0f, 1f)
+        val r = Ui.dp(context, 16) * (0.6f + 0.4f * prog)
+        val cx = if (d > 0) Ui.dp(context, 26).toFloat() else width - Ui.dp(context, 26).toFloat()
+        val cy = height / 2f
+        circulo.alpha = (prog * 90).toInt()
+        cv.drawCircle(cx, cy, r, circulo)
+        val t = (Ui.dp(context, 18) * (0.6f + 0.4f * prog)).toInt()
+        flecha.alpha = (prog * 255).toInt()
+        flecha.setBounds((cx - t / 2).toInt(), (cy - t / 2).toInt(), (cx + t / 2).toInt(), (cy + t / 2).toInt())
+        cv.save(); if (d < 0) cv.scale(-1f, 1f, cx, cy); flecha.draw(cv); cv.restore()
+    }
+}
