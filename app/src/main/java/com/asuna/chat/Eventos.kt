@@ -23,6 +23,8 @@ object Eventos {
     @Volatile private var con: HttpURLConnection? = null
     @Volatile private var activo = false
     @Volatile var chatAbierto = 0
+    @Volatile private var generacion = 0   // cada arranque tiene su número: un hilo viejo se apaga solo
+    private var vigilandoRed = false
     private lateinit var app: Context
 
     fun escuchar(f: (JSONObject) -> Unit) { oyentes.add(f) }
@@ -32,13 +34,15 @@ object Eventos {
         app = c.applicationContext
         if (activo || !Api.hayCuenta() || Api.esLocal) return  // en modo prueba los eventos llegan directo (repartirLocal)
         activo = true
+        val mia = ++generacion
+        vigilarRed()
         hilo = Thread {
             var espera = 300L
-            while (activo) {
+            while (activo && mia == generacion) {
                 try {
                     val (c2, lector) = Api.eventos()
                     con = c2; espera = 300L
-                    while (activo) {
+                    while (activo && mia == generacion) {
                         val linea = lector.readLine() ?: break
                         if (!linea.startsWith("data: ")) continue
                         val e = JSONObject(linea.substring(6))
@@ -53,7 +57,25 @@ object Eventos {
         }.apply { isDaemon = true; start() }
     }
 
-    fun parar() { activo = false; try { con?.disconnect() } catch (_: Exception) { }; hilo?.interrupt() }
+    fun parar() { activo = false; generacion++; try { con?.disconnect() } catch (_: Exception) { }; hilo?.interrupt() }
+
+    /** 📶 Al cambiar de red (wifi ↔ datos) o volver el internet, reconecta al instante (sin esperar 25 s). */
+    private fun vigilarRed() {
+        if (vigilandoRed) return
+        try {
+            val cm = app.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+            cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                private var anterior: android.net.Network? = null
+                override fun onAvailable(red: android.net.Network) {
+                    val primera = anterior == null; val igual = red == anterior; anterior = red
+                    if (primera || igual || !activo) return   // la primera vez es la red actual: no hace falta reconectar
+                    try { con?.disconnect() } catch (_: Exception) { }   // suelta la conexión vieja (de la red anterior)
+                    hilo?.interrupt()                                    // y no espera: reconecta ya
+                }
+            })
+            vigilandoRed = true
+        } catch (_: Exception) { }
+    }
 
     /** Modo prueba: el servidor interno entrega aquí sus eventos. */
     fun repartirLocal(e: JSONObject) { if (::app.isInitialized) repartir(e) else oyentes.toList().forEach { it(e) } }
