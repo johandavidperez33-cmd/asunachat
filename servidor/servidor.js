@@ -91,7 +91,9 @@ for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez 
     // ✓✓ Hasta qué mensaje le LLEGÓ a cada miembro (aunque no lo haya leído)
     ['miembros', 'entregado INTEGER NOT NULL DEFAULT 0'],
     // 🎵 Música de estados y notas (canción elegida: título, artista, portada, enlace del fragmento y desde qué segundo)
-    ['estados', 'musica TEXT'], ['usuarios', 'nota_musica TEXT']]) {
+    ['estados', 'musica TEXT'], ['usuarios', 'nota_musica TEXT'],
+    // 🔒 Estado oculto: solo lo ve su dueño (se puede volver a mostrar)
+    ['estados', 'oculto INTEGER NOT NULL DEFAULT 0']]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
 }
 const q = (sql) => db.prepare(sql);
@@ -1067,11 +1069,11 @@ ruta('GET', '/api/estados', ({ yo }) => {
     const desde = ahora() - DIA, gente = [yo.id, ...contactosDe(yo.id).filter(uid => puedeVerEstados(uid, yo.id))];
     const lista = [];
     for (const uid of gente) {
-        const est = q('SELECT * FROM estados WHERE usuario_id = ? AND creado > ? ORDER BY id').all(uid, desde);
+        const est = q('SELECT * FROM estados WHERE usuario_id = ? AND creado > ? ' + (uid === yo.id ? '' : 'AND oculto = 0 ') + 'ORDER BY id').all(uid, desde);
         if (!est.length) continue;
         const u = q('SELECT * FROM usuarios WHERE id = ?').get(uid);
         lista.push({ usuario: publico(u), mio: uid === yo.id, estados: est.map(e => ({
-            id: e.id, foto: e.foto, texto: e.texto || '', color: e.color, creado: e.creado, musica: leerMusica(e.musica),
+            id: e.id, foto: e.foto, texto: e.texto || '', color: e.color, creado: e.creado, musica: leerMusica(e.musica), oculto: !!e.oculto,
             visto: !!q('SELECT 1 FROM vistas WHERE estado_id = ? AND usuario_id = ?').get(e.id, yo.id),
             vistas: uid === yo.id ? q('SELECT u.nombre FROM vistas v JOIN usuarios u ON u.id = v.usuario_id WHERE v.estado_id = ? ORDER BY v.creado DESC').all(e.id).map(v => v.nombre) : undefined,
             // 👁 Quién lo vio, con foto, hora y su reacción (solo para el dueño)
@@ -1146,6 +1148,16 @@ ruta('POST', '/api/contactos', ({ yo, cuerpo }) => {
 ruta('POST', '/api/contactos/(\\d+)/borrar', ({ yo, params }) => {
     q('DELETE FROM contactos WHERE usuario_id = ? AND contacto_id = ?').run(yo.id, parseInt(params[1], 10) || 0);
     return { ok: true };
+});
+// ✏️ Editar mi estado: cambiar el texto u ocultarlo (privado: solo yo lo veo)
+ruta('POST', '/api/estados/(\\d+)/editar', ({ yo, params, cuerpo }) => {
+    const e = q('SELECT * FROM estados WHERE id = ? AND usuario_id = ?').get(parseInt(params[1], 10) || 0, yo.id);
+    if (!e) falla(404, 'Ese estado no existe');
+    const texto = cuerpo.texto === undefined ? e.texto : String(cuerpo.texto).trim().slice(0, 300);
+    if (!texto && !e.foto && !e.musica) falla(400, 'El estado quedaría vacío');
+    const oculto = cuerpo.oculto === undefined ? e.oculto : (cuerpo.oculto ? 1 : 0);
+    q('UPDATE estados SET texto = ?, oculto = ? WHERE id = ?').run(texto, oculto, e.id);
+    return { ok: true, texto, oculto: !!oculto };
 });
 ruta('POST', '/api/estados/(\\d+)/borrar', ({ yo, params }) => {
     const e = q('SELECT * FROM estados WHERE id = ? AND usuario_id = ?').get(parseInt(params[1], 10) || 0, yo.id);

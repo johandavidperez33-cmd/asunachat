@@ -356,6 +356,16 @@ servidor.listen(0, async () => {
             revisar((await api('POST', `/api/chats/${pvb.id}/mensajes`, { foto: webp, sticker: true }, vb.token)).mensaje?.sticker, 'el bot manda stickers WEBP');
             revisar(pvb.otro?.bot === true, 'el bot sale marcado como bot');
         }
+        // ✏️ Editar y ocultar estados
+        {
+            const id = (await api('POST', '/api/estados', { texto: 'hola estado' }, a.token)).id;
+            revisar((await api('POST', `/api/estados/${id}/editar`, { texto: 'cambiado' }, a.token)).texto === 'cambiado', 'editar el texto de mi estado');
+            revisar((await api('POST', `/api/estados/${id}/editar`, { texto: 'x' }, b.token)).codigo === 404, 'nadie edita estados ajenos');
+            await api('POST', `/api/estados/${id}/editar`, { oculto: true }, a.token);
+            const deB = (await api('GET', '/api/estados', null, b.token)).estados.flatMap(g => g.estados).some(x => x.id === id);
+            const deA = (await api('GET', '/api/estados', null, a.token)).estados.flatMap(g => g.estados).find(x => x.id === id);
+            revisar(!deB && deA?.oculto === true, 'el estado oculto solo lo ve su dueño');
+        }
         // 🗑️ Eliminar cuenta (solo owner)
         {
             const dd = c;
