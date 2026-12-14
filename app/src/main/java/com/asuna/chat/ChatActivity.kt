@@ -148,6 +148,11 @@ class ChatActivity : Activity() {
         abajo.addView(cajaGrabando, abajo.indexOfChild(cajaCampo) + 1, LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f))
         this.cajaCampo = cajaCampo
         col.addView(abajo)
+        barraEscribir = abajo
+        // 🔒 Grupo donde solo los admins envían: en vez de la caja de texto sale este aviso
+        avisoSoloAdmins = Ui.texto(this, "🔒 Solo los admins pueden enviar mensajes", 14f, Ui.GRIS).apply {
+            gravity = Gravity.CENTER; setPadding(Ui.dp(context, 12), Ui.dp(context, 16), Ui.dp(context, 12), Ui.dp(context, 18)); visibility = View.GONE }
+        col.addView(avisoSoloAdmins, LinearLayout.LayoutParams(-1, -2))
         panel = FrameLayout(this).apply { setBackgroundColor(Ui.PANEL); visibility = View.GONE }
         col.addView(panel, LinearLayout.LayoutParams(-1, Ui.dp(this, 290)))
         raiz = FrameLayout(this)
@@ -160,7 +165,7 @@ class ChatActivity : Activity() {
     }
 
     override fun onResume() {
-        super.onResume(); Eventos.chatAbierto = chatId; Eventos.iniciar(this); marcarLeido()
+        super.onResume(); Eventos.chatAbierto = chatId; Eventos.iniciar(this); marcarLeido(); Notificaciones.limpiar(this, chatId)
         // Si cambió la personalización, se vuelve a dibujar todo
         val f = firmaEstilo()
         if (f != firma) { firma = f; leerEstilo(); Estilo.ponerFondo(scroll); mensajes.keys.toList().forEach { rehacer(it) } }
@@ -199,9 +204,14 @@ class ChatActivity : Activity() {
     override fun onPause() { super.onPause(); if (Eventos.chatAbierto == chatId) Eventos.chatAbierto = 0 }
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente); reproductor?.release() }
 
+    private var barraEscribir: View? = null
+    private var avisoSoloAdmins: View? = null
     private fun cargarInfo(): Unit = enFondo({ Api.get("/api/chats/$chatId") }) { r ->
         chat = r.getJSONObject("chat")
-        titulo.text = chat.optString("nombre")
+        val bloqueado = chat.optJSONObject("ajustes")?.optString("enviar") == "admins" && chat.optString("rol") != "admin"
+        barraEscribir?.visibility = if (bloqueado) View.GONE else View.VISIBLE
+        avisoSoloAdmins?.visibility = if (bloqueado) View.VISIBLE else View.GONE
+        titulo.text = Ui.conInsignia(this, chat.optString("nombre"), chat.optJSONObject("otro")?.takeIf { chat.optString("tipo") != "grupo" }, titulo.textSize / resources.displayMetrics.scaledDensity)
         fotoBarra.removeAllViews()
         fotoBarra.addView(Ui.avatar(this, 40, chat.optString("nombre"), chat.optString("foto").ifEmpty { null }))
         chat.optJSONObject("otro")?.takeIf { chat.optString("tipo") != "grupo" }?.let { o ->
@@ -211,7 +221,7 @@ class ChatActivity : Activity() {
         subtituloBase = if (chat.optString("tipo") == "grupo") {
             val ms = r.getJSONArray("miembros")
             (0 until ms.length()).joinToString(", ") { ms.getJSONObject(it).optString("nombre") }
-        } else presencia(chat.optJSONObject("otro"))
+        } else presencia(chat.optJSONObject("otro")).let { p -> if (chat.optJSONObject("otro")?.optBoolean("creador") == true) "👑 Creador de AsunaChat · $p" else p }
         subtitulo.text = subtituloBase
         pintarChecks()
     }
@@ -308,7 +318,8 @@ class ChatActivity : Activity() {
         if (esMedia) { val t = if (wa) Estilo.cola(this) else 0; val b = Ui.dp(this, 3)
             caja.setPadding(b + (if (mio) 0 else t), b, b + (if (mio) t else 0), b) }
         val tinta = (if (mio) estiloMio else estiloOtro).texto
-        if (!mio && chat.optString("tipo") == "grupo" && de != null) caja.addView(Ui.texto(this, de.optString("nombre"), 13f, Ui.colorNombre(de.optString("nombre")), true))
+        if (!mio && chat.optString("tipo") == "grupo" && de != null) caja.addView(Ui.texto(this, "", 13f, Ui.colorNombre(de.optString("nombre")), true).apply {
+            text = Ui.conInsignia(context, de.optString("nombre"), de, 13f).let { n -> if (de.optBoolean("creador")) android.text.SpannableStringBuilder(n).append(" · 👑 Creador") else n } })
         m.optJSONObject("responde")?.let { r ->
             caja.addView(Ui.texto(this, r.optString("nombre") + "\n" + r.optString("texto"), 13f, tinta).apply {
                 maxLines = 3; background = Ui.fondo(if (mio) 0x14000000 else 0x22FFFFFF, Ui.dp(context, 8).toFloat())
@@ -1361,6 +1372,7 @@ class ChatActivity : Activity() {
             "mensaje" -> {
                 val m = e.getJSONObject("mensaje")
                 if (m.optInt("chat") != chatId) return
+                if (m.optBoolean("sistema")) cargarInfo()   // cambió algo del grupo (ajustes, admins…)
                 val abajo = !scroll.canScrollVertically(1)
                 agregar(m); pintarChecks()
                 if (abajo || m.optJSONObject("de")?.optInt("id") == Api.miId) bajar()

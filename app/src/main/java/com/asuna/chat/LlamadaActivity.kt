@@ -45,15 +45,8 @@ object Llamadas {
         val i = Intent(c, LlamadaActivity::class.java).putExtra("entrante", true).putExtra("llamada", e.optInt("llamada"))
             .putExtra("video", e.optBoolean("video")).putExtra("de", e.optJSONObject("de")?.toString() ?: "{}")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        // Notificación de pantalla completa (por si la app está en segundo plano o el celular bloqueado)
-        val nm = c.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("llamadas", "Llamadas", NotificationManager.IMPORTANCE_HIGH))
-        val pi = PendingIntent.getActivity(c, e.optInt("llamada"), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val nombre = e.optJSONObject("de")?.optString("nombre") ?: "Alguien"
-        val n = android.app.Notification.Builder(c, "llamadas").setSmallIcon(R.drawable.ic_llamada)
-            .setContentTitle(nombre).setContentText(if (e.optBoolean("video")) "📹 Videollamada entrante" else "📞 Llamada entrante")
-            .setCategory(android.app.Notification.CATEGORY_CALL).setFullScreenIntent(pi, true).setContentIntent(pi).setOngoing(true).build()
-        try { nm.notify(100000 + e.optInt("llamada"), n) } catch (_: SecurityException) { }
+        // 📞 Notificación con timbre, pantalla completa y botones Contestar / Rechazar (suena aunque la app esté cerrada)
+        Notificaciones.llamada(c, e)
         try { c.startActivity(i) } catch (_: Exception) { }
     }
     fun quitarAviso(c: Context, id: Int) = c.getSystemService(NotificationManager::class.java).cancel(100000 + id)
@@ -127,7 +120,8 @@ class LlamadaActivity : Activity() {
         if (entrante) Llamadas.activa = llamada
         armarPantalla()
         Eventos.escuchar(oyente)
-        if (entrante) { estado.text = if (video) "📹 Videollamada entrante" else "📞 Llamada entrante"; sonarTimbre(); ponerBotonesEntrante() }
+        if (entrante) { estado.text = if (video) "📹 Videollamada entrante" else "📞 Llamada entrante"; ponerBotonesEntrante()
+            if (intent.getBooleanExtra("contestarYa", false)) contestarDesdeAviso() else sonarTimbre() }
         else { estado.text = "Llamando…"; ponerBotonesEnLlamada(); pedirPermisos { empezarSaliente() } }
         // Sin respuesta en 45 s: se cuelga sola
         h.postDelayed({ if (!conectada && !terminada) { estado.text = if (entrante) "Llamada perdida" else "No contestó"; colgar() } }, 45000)
@@ -272,6 +266,19 @@ class LlamadaActivity : Activity() {
             prepararMedios(r.getJSONArray("ice"))
             pc?.createOffer(sdp { o -> pc?.setLocalDescription(sdp(), o); mandar(JSONObject().put("sdp", JSONObject().put("type", "offer").put("sdp", o.description))) }, MediaConstraints())
         }
+    }
+
+    /** ✅ Tocó "Contestar" en la notificación: contesta de una. */
+    private var contestando = false
+    private fun contestarDesdeAviso() { if (contestando || conectada || terminada) return; contestando = true; pararTimbre(); Llamadas.quitarAviso(this, llamada); pedirPermisos { contestar() } }
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        if (entrante && i.getBooleanExtra("contestarYa", false) && i.getIntExtra("llamada", 0) == llamada) contestarDesdeAviso()
+    }
+    override fun onResume() {
+        super.onResume()
+        // La pantalla de llamada ya se ve: su propio timbre suena, el de la notificación se quita para no sonar doble
+        if (entrante && !conectada && !terminada && !contestando) Llamadas.quitarAviso(this, llamada)
     }
 
     private fun contestar() {

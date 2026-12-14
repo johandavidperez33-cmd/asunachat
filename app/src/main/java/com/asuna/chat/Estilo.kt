@@ -207,9 +207,13 @@ object Estilo {
         val ctx = v.context
         val tam = if (chico) 11f else 17f
         val m = Ui.dp(ctx, if (chico) 6 else 9)
+        // El marco ocupa solo lo que mide la burbuja (y hereda sus márgenes): así las mías quedan a la derecha
+        val margenes = v.layoutParams as? android.view.ViewGroup.MarginLayoutParams
         return android.widget.FrameLayout(ctx).apply {
             clipChildren = false; clipToPadding = false
             setPadding(m, m, m, m)
+            layoutParams = android.widget.LinearLayout.LayoutParams(-2, -2).apply {
+                if (margenes != null) setMargins(margenes.leftMargin, margenes.topMargin, margenes.rightMargin, margenes.bottomMargin) }
             addView(v, android.widget.FrameLayout.LayoutParams(-2, -2))
             fun adorno(t: String, g: Int) = addView(android.widget.TextView(ctx).apply { text = t; textSize = tam },
                 android.widget.FrameLayout.LayoutParams(-2, -2, g))

@@ -86,22 +86,11 @@ object Eventos {
         if (e.optString("tipo") == "mensaje") {
             val m = e.getJSONObject("mensaje")
             val de = m.optJSONObject("de")
-            if (m.optInt("chat") != chatAbierto && de != null && de.optInt("id") != Api.miId) notificar(m, de)
+            if (m.optInt("chat") != chatAbierto && de != null && de.optInt("id") != Api.miId) Notificaciones.mensaje(app, m, de)
         }
-    }
-
-    private fun notificar(m: JSONObject, de: JSONObject) {
-        // Chats silenciados desde la lista: sin notificación
-        if (m.optInt("chat").toString() in (app.getSharedPreferences("asunachat", android.content.Context.MODE_PRIVATE).getStringSet("silenciadosChats", emptySet()) ?: emptySet())) return
-        val nm = app.getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("mensajes", "Mensajes", NotificationManager.IMPORTANCE_HIGH))
-        val chat = m.optInt("chat")
-        val abrir = PendingIntent.getActivity(app, chat, Intent(app, ChatActivity::class.java).putExtra("chat", chat)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val texto = m.optString("texto").ifEmpty { if (!m.isNull("foto")) "📷 Foto" else "" }
-        val b = (if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(app, "mensajes") else android.app.Notification.Builder(app))
-            .setSmallIcon(R.drawable.ic_app).setContentTitle(de.optString("nombre")).setContentText(texto)
-            .setAutoCancel(true).setContentIntent(abrir)
-        try { nm.notify(chat, b.build()) } catch (_: SecurityException) { }
+        // 🙋 Grupos con aprobación: aviso al admin cuando alguien pide entrar, y al que pidió cuando lo aprueban
+        if (e.optString("tipo") == "solicitud") Notificaciones.aviso(app, e.optInt("chat"), "🙋 Solicitud para entrar",
+            "${e.optJSONObject("de")?.optString("nombre") ?: "Alguien"} quiere entrar a \"${e.optString("nombre")}\". Ábrelo en Info del grupo para aprobarlo.", e.optInt("chat"))
+        if (e.optString("tipo") == "aprobado") Notificaciones.aviso(app, e.optInt("chat"), "✅ ¡Te aprobaron!", "Ya eres parte de \"${e.optString("nombre")}\"", e.optInt("chat"))
     }
 }

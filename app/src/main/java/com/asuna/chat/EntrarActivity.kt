@@ -7,7 +7,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.widget.ScrollView
 
-/** Entrar o crear cuenta (usuario + contraseña). */
+/** Entrar o crear cuenta (usuario o número de teléfono + contraseña), como WhatsApp. */
 class EntrarActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -20,19 +20,23 @@ class EntrarActivity : Activity() {
         val sub = Ui.texto(this, "Entra a tu cuenta", 15f, Ui.GRIS).apply { gravity = Gravity.CENTER }
         col.addView(sub)
 
-        val usuario = Ui.campo(this, "Usuario").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS }
+        val usuario = Ui.campo(this, "Usuario o número de teléfono").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS }
         val nombre = Ui.campo(this, "Tu nombre (el que ven los demás)")
+        // 📱 Número con código de país (como WhatsApp). Una cuenta por número.
+        val telefono = Ui.campo(this, "Tu número, ej. +57 300 123 4567").apply { inputType = InputType.TYPE_CLASS_PHONE; setText("+57 ") }
         val clave = Ui.campo(this, "Contraseña (mínimo 6)").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
         val servidor = Ui.campo(this, "Servidor").apply { setText(Api.servidor); textSize = 13f }
-        for (v in listOf(usuario, nombre, clave)) { col.addView(v); Ui.margen(v, this, arriba = 12) }
-        nombre.visibility = android.view.View.GONE
+        for (v in listOf(usuario, telefono, nombre, clave)) { col.addView(v); Ui.margen(v, this, arriba = 12) }
+        nombre.visibility = android.view.View.GONE; telefono.visibility = android.view.View.GONE
 
         val entrar = Ui.boton(this, "Entrar") {
             val u = usuario.text.toString().trim(); val c = clave.text.toString()
-            if (u.isEmpty() || c.isEmpty()) { Ui.aviso(this, "Escribe usuario y contraseña"); return@boton }
+            if (u.isEmpty() || c.isEmpty()) { Ui.aviso(this, if (registro) "Escribe usuario y contraseña" else "Escribe tu usuario o número y la contraseña"); return@boton }
+            val tel = telefono.text.toString().trim()
+            if (registro && tel.count { it.isDigit() } < 8) { Ui.aviso(this, "Escribe tu número de teléfono con el código de país"); return@boton }
             Api.servidor = servidor.text.toString().ifBlank { Api.SERVIDOR_POR_DEFECTO }
             enFondo({
-                if (registro) Api.post("/api/registro", "usuario" to u, "nombre" to nombre.text.toString().trim(), "clave" to c)
+                if (registro) Api.post("/api/registro", "usuario" to u, "nombre" to nombre.text.toString().trim(), "clave" to c, "telefono" to tel)
                 else Api.post("/api/entrar", "usuario" to u, "clave" to c)
             }) { r ->
                 Api.token = r.getString("token"); Api.yo = r.getJSONObject("yo")
@@ -44,6 +48,8 @@ class EntrarActivity : Activity() {
         cambiar.setOnClickListener {
             registro = !registro
             nombre.visibility = if (registro) android.view.View.VISIBLE else android.view.View.GONE
+            telefono.visibility = nombre.visibility
+            usuario.hint = if (registro) "Usuario (ej. juan_23)" else "Usuario o número de teléfono"
             entrar.text = if (registro) "Crear cuenta" else "Entrar"
             sub.text = if (registro) "Crea tu cuenta gratis" else "Entra a tu cuenta"
             cambiar.text = if (registro) "¿Ya tienes cuenta? Entrar" else "¿No tienes cuenta? Crear una"

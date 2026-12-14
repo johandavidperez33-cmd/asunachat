@@ -25,10 +25,17 @@ class ServicioConexion : Service() {
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("conexion", "Conexión en segundo plano", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+        // 🙈 Android obliga a tener esta notificación para seguir conectado; se deja escondida (sin icono arriba,
+        // sin sonido, oculta en la pantalla de bloqueo y, en Android 13+, se puede quitar deslizándola)
+        try { nm.deleteNotificationChannel("conexion") } catch (_: Exception) { }   // el canal viejo que se veía
+        nm.createNotificationChannel(NotificationChannel("conexion_oculta", "Conexión en segundo plano", NotificationManager.IMPORTANCE_MIN).apply {
+            setShowBadge(false); setSound(null, null); enableVibration(false); lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET })
         val abrir = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val n = android.app.Notification.Builder(this, "conexion").setSmallIcon(R.drawable.ic_app)
-            .setContentTitle("AsunaChat").setContentText("Conectado · los mensajes llegan al instante").setContentIntent(abrir).setOngoing(true).build()
+        val n = android.app.Notification.Builder(this, "conexion_oculta").setSmallIcon(R.drawable.ic_app)
+            .setContentTitle("AsunaChat").setContentIntent(abrir).setOngoing(false).setShowWhen(false)
+            .setVisibility(android.app.Notification.VISIBILITY_SECRET).setCategory(android.app.Notification.CATEGORY_SERVICE)
+            .apply { if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(android.app.Notification.FOREGROUND_SERVICE_DEFERRED) }
+            .build()
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(7, n)
         } catch (_: Exception) { stopSelf(); return START_NOT_STICKY }

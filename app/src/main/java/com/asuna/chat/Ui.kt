@@ -47,6 +47,20 @@ object Ui {
         setColor(color); cornerRadius = radio; if (borde != 0) setStroke(2, borde)
     }
 
+    /** ✔️ Nombre con el chulito azul de verificado (solo si la cuenta lo tiene, como Instagram o TikTok). */
+    fun conInsignia(c: Context, nombre: CharSequence, u: org.json.JSONObject?, tamSp: Float = 15f): CharSequence {
+        if (u?.optBoolean("verificado") != true) return nombre
+        val lado = (tamSp * c.resources.displayMetrics.scaledDensity * 0.95f).toInt()
+        val d = c.getDrawable(R.drawable.ic_verificado)!!.apply { setBounds(0, 0, lado, lado) }
+        return android.text.SpannableStringBuilder(nombre).append("\u00A0 ").apply {
+            setSpan(android.text.style.ImageSpan(d, android.text.style.DynamicDrawableSpan.ALIGN_BASELINE), length - 1, length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
+    }
+    /** 👑 Etiqueta "Creador de AsunaChat" (la ven todos en su perfil y en sus chats). */
+    fun etiquetaCreador(c: Context, chica: Boolean = false) = texto(c, "👑 Creador de AsunaChat", if (chica) 11f else 13f, 0xFF1A1A1A.toInt(), true).apply {
+        background = fondo(0xFFF5C542.toInt(), dp(c, 12).toFloat())
+        setPadding(dp(c, if (chica) 7 else 10), dp(c, 2), dp(c, if (chica) 7 else 10), dp(c, 3))
+    }
+
     fun texto(c: Context, t: String, tam: Float = 15f, color: Int = TEXTO, negrita: Boolean = false) = TextView(c).apply {
         text = t; textSize = tam; setTextColor(color); if (negrita) setTypeface(typeface, Typeface.BOLD)
     }

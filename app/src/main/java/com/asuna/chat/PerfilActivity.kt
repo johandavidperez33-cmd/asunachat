@@ -151,11 +151,11 @@ class PerfilActivity : Activity() {
 
     private fun agregarContacto() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val u = Ui.campo(this, "@usuario"); val n = Ui.campo(this, "Nombre (opcional)")
+        val u = Ui.campo(this, "@usuario o número (+57…)"); val n = Ui.campo(this, "Nombre (opcional)")
         col.addView(u); col.addView(n); Ui.margen(n, this, arriba = 10)
         Ui.dialogo(this, "Nuevo contacto", col, "Guardar", "Cancelar", {
             enFondo({ Api.post("/api/contactos", "usuario" to u.text.toString(), "nombre" to n.text.toString()) }) { Ui.aviso(this, "📇 Contacto guardado"); verContactos() }
-        }, "Escribe el usuario de la persona en AsunaChat")
+        }, "Escribe el usuario o el número de la persona en AsunaChat")
     }
 
     // ---------- 🔒 Privacidad de estados ----------

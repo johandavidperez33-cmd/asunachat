@@ -39,7 +39,7 @@ class MainActivity : Activity() {
     private var ultimasHistorias = JSONArray()
     private val oyente: (JSONObject) -> Unit = { e ->
         when (e.optString("tipo")) {
-            "mensaje", "leido", "fuera", "borrado", "presencia", "hola" -> cargarChats()
+            "mensaje", "leido", "fuera", "borrado", "presencia", "hola", "aprobado" -> cargarChats()
             "instantanea" -> cargarInstantaneas()
             "estado" -> cargarHistorias()
         }
@@ -50,6 +50,15 @@ class MainActivity : Activity() {
         Api.iniciar(this)
         if (!Api.hayCuenta()) { startActivity(Intent(this, EntrarActivity::class.java)); finish(); return }
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        // 📞 Android 14+: para que la llamada salga en pantalla completa con el celular bloqueado hay que dar este permiso (se pide una vez)
+        if (Build.VERSION.SDK_INT >= 34 && !getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent()
+            && !Api.prefs.getBoolean("pidioPantallaLlamadas", false)) {
+            Api.prefs.edit().putBoolean("pidioPantallaLlamadas", true).apply()
+            Ui.dialogo(this, "📞 Llamadas con el celular bloqueado", Ui.texto(this, "Activa el permiso para que las llamadas de AsunaChat se vean en pantalla completa y puedas contestar aunque el celular esté bloqueado.", 15f),
+                "Activar", "Ahora no", alPrimario = {
+                    try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:$packageName"))) } catch (_: Exception) { }
+                })
+        }
 
         // Fondo oscuro con manchas suaves (estilo vidrio)
         raiz = FrameLayout(this).apply { background = resources.getDrawable(R.drawable.fondo_inicio, theme) }
@@ -67,9 +76,19 @@ class MainActivity : Activity() {
             setOnClickListener { BuscarActivity.chats = ultimosChats; startActivity(Intent(this@MainActivity, BuscarActivity::class.java)) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
         val yo = Api.yo
-        barra.addView(Ui.avatar(this, 40, yo.optString("nombre"), yo.optString("foto").ifEmpty { null }).apply {
-            setOnClickListener { startActivity(Intent(this@MainActivity, PerfilActivity::class.java)) }
-        })
+        // 👤 Mi foto arriba a la derecha, con el chulito azul de verificado en la esquina (si mi cuenta lo tiene)
+        barra.addView(FrameLayout(this).apply {
+            clipChildren = false
+            addView(Ui.avatar(context, 40, yo.optString("nombre"), yo.optString("foto").ifEmpty { null }).apply {
+                setOnClickListener { startActivity(Intent(this@MainActivity, PerfilActivity::class.java)) }
+            }, FrameLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)))
+            insigniaYo = android.widget.ImageView(context).apply {
+                setImageResource(R.drawable.ic_verificado); visibility = if (yo.optBoolean("verificado")) View.VISIBLE else View.GONE
+                setOnClickListener { Ui.aviso(this@MainActivity, "✔️ Cuenta verificada · 👑 Creador de AsunaChat") }
+            }
+            addView(insigniaYo, FrameLayout.LayoutParams(Ui.dp(context, 18), Ui.dp(context, 18), Gravity.BOTTOM or Gravity.END).apply {
+                rightMargin = -Ui.dp(context, 3); bottomMargin = -Ui.dp(context, 3) })
+        }, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)))
         col.addView(barra)
         barraNormal = barra
         barraSel = Ui.fila(this).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 8), Ui.dp(context, 8)); visibility = View.GONE }
@@ -185,7 +204,55 @@ class MainActivity : Activity() {
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
             pintarLista(); pintarHistorias(ultimasHistorias)
         } catch (_: Exception) {}
-        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar() } }
+        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar(); revisarTelefono(); actualizarYo() } }
+
+    // 📱 Las cuentas viejas (sin número) deben poner su teléfono, como en WhatsApp
+    private var pidiendoTelefono = false
+    private var insigniaYo: android.widget.ImageView? = null
+    /** Trae mis datos del servidor (por si me verificaron) y muestra u oculta el chulito de arriba. */
+    private fun actualizarYo() = Thread {
+        val yo = try { Api.get("/api/yo").getJSONObject("yo") } catch (_: Exception) { return@Thread }
+        runOnUiThread { if (isFinishing) return@runOnUiThread
+            if (yo.optString("telefono").isEmpty()) Api.prefs.getString("miTelefono", null)?.let { yo.put("telefono", it) }
+            Api.yo = yo; insigniaYo?.visibility = if (yo.optBoolean("verificado")) View.VISIBLE else View.GONE }
+    }.start()
+    private fun revisarTelefono() {
+        if (Api.esLocal || pidiendoTelefono || Api.yo.optString("telefono").isNotEmpty()) return
+        pidiendoTelefono = true
+        Thread {
+            val yo = try { Api.get("/api/yo").getJSONObject("yo") } catch (_: Exception) { null }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (yo == null) { pidiendoTelefono = false; return@runOnUiThread }   // sin conexión: se pregunta la próxima vez
+                Api.yo = yo
+                val guardado = Api.prefs.getString("miTelefono", "").orEmpty()
+                when {
+                    yo.optString("telefono").isNotEmpty() -> pidiendoTelefono = false
+                    // Ya lo escribió antes: no se vuelve a preguntar; se manda solo (cuando el servidor ya acepte números)
+                    guardado.isNotEmpty() -> Thread { try { Api.yo = Api.post("/api/yo/telefono", "telefono" to guardado).getJSONObject("yo") } catch (_: Exception) { } }.start()
+                    else -> pedirTelefono(null)
+                }
+            }
+        }.start()
+    }
+    private fun pedirTelefono(error: String?) {
+        val campo = Ui.campo(this, "Ej. +57 300 123 4567").apply { inputType = android.text.InputType.TYPE_CLASS_PHONE; setText("+57 ") ; setSelection(text.length) }
+        Ui.dialogo(this, "📱 Tu número de teléfono", campo, "Guardar", null, subtitulo = error ?: "Ahora AsunaChat usa tu número, como WhatsApp: tus amigos te encuentran con él y puedes entrar con él.", alPrimario = {
+            val t = campo.text.toString().trim()
+            if (t.count { it.isDigit() } < 8) { pedirTelefono("⚠️ Escribe tu número completo con el código de país"); return@dialogo }
+            Thread {
+                val r = try { Result.success(Api.post("/api/yo/telefono", "telefono" to t).getJSONObject("yo")) } catch (e: Exception) { Result.failure(e) }
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    r.onSuccess { Api.yo = it; Api.prefs.edit().putString("miTelefono", t).apply(); pidiendoTelefono = false; Ui.aviso(this, "✅ Número guardado") }
+                     .onFailure { e -> if (e is Api.Error && (e.codigo == 404 || Api.esCaida(e))) {
+                            // Servidor viejo o caído: se guarda en el celular y se envía solo después (no vuelve a preguntar)
+                            Api.prefs.edit().putString("miTelefono", t).apply(); pidiendoTelefono = false; Ui.aviso(this, "✅ Número guardado")
+                        } else pedirTelefono("⚠️ " + (e.message ?: "No se pudo guardar")) }
+                }
+            }.start()
+        }).setCancelable(false)
+    }
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente) }
 
     private fun cargar() { cargarHistorias(); cargarChats(); cargarInstantaneas() }
@@ -350,7 +417,7 @@ class MainActivity : Activity() {
     }
 
     /** Tarjeta de vidrio de una fila (chat o estado). */
-    private fun tarjeta(nombre: String, foto: String?, titulo: String, sub: String, hora: String, sinLeer: Int, enLinea: Boolean? = null, nota: String? = null, accion: () -> Unit): View {
+    private fun tarjeta(nombre: String, foto: String?, titulo: CharSequence, sub: String, hora: String, sinLeer: Int, enLinea: Boolean? = null, nota: String? = null, accion: () -> Unit): View {
         val f = Ui.fila(this).apply {
             background = vidrio(Ui.dp(context, 22).toFloat()); setPadding(Ui.dp(context, 12), Ui.dp(context, 11), Ui.dp(context, 14), Ui.dp(context, 11))
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(context, 8) }
@@ -367,7 +434,7 @@ class MainActivity : Activity() {
             }, FrameLayout.LayoutParams(Ui.dp(context, 14), Ui.dp(context, 14), Gravity.BOTTOM or Gravity.END))
         })
         val medio = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 8), 0) }
-        medio.addView(Ui.texto(this, titulo, 15.5f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        medio.addView(Ui.texto(this, "", 15.5f, Color.WHITE, true).apply { text = titulo; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         medio.addView(Ui.texto(this, sub, 13.5f, 0xFFC8C8C8.toInt()).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         f.addView(medio, LinearLayout.LayoutParams(0, -2, 1f))
         val der = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
@@ -525,7 +592,8 @@ class MainActivity : Activity() {
             }
             val id = c.optInt("id")
             val marcas = (if (id.toString() in fijados) "📌 " else "") + (if (id.toString() in callados) "🔕 " else "")
-            val t = tarjeta(c.optString("nombre"), c.optString("foto").ifEmpty { null }, c.optString("nombre"), vista,
+            val t = tarjeta(c.optString("nombre"), c.optString("foto").ifEmpty { null },
+                Ui.conInsignia(this, c.optString("nombre"), c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }, 15.5f), vista,
                 marcas + (u?.let { Ui.horaCorta(it.optLong("creado")) } ?: ""), c.optInt("sinLeer"),
                 c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }?.optBoolean("enLinea")) {
                 if (seleccion.isNotEmpty()) alternarSeleccion(id)
@@ -681,11 +749,11 @@ class MainActivity : Activity() {
 
     private fun nuevoChat() {
         val col = Ui.columna(this)
-        val buscar = Ui.campo(this, "@usuario")
+        val buscar = Ui.campo(this, "@usuario o número")
         val res = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(buscar); col.addView(res)
         val d = Ui.dialogo(this, "💬 Nuevo chat", android.widget.ScrollView(this).apply { addView(col) }, "Invitar amigos", "Cerrar",
-            alPrimario = { invitar() }, subtitulo = "Escribe su usuario completo", alto = 380)
+            alPrimario = { invitar() }, subtitulo = "Escribe su usuario o su número completo (+57…)", alto = 380)
         val vigia = object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) {
                 val t = s.toString().trim()
@@ -695,7 +763,7 @@ class MainActivity : Activity() {
                     if (buscar.text.toString().trim() != t) return@enFondo
                     res.removeAllViews()
                     if (t.isEmpty()) res.addView(Ui.texto(this@MainActivity, "🔒 Escribe el usuario COMPLETO de la persona (ej: @maria).\nPor privacidad no se muestran listas.", 13f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
-                    else if (us.length() == 0) res.addView(Ui.texto(this@MainActivity, "Nadie con ese usuario exacto", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
+                    else if (us.length() == 0) res.addView(Ui.texto(this@MainActivity, "Nadie con ese usuario o número", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
                     for (i in 0 until us.length()) {
                         val u = us.getJSONObject(i)
                         val f = Ui.fila(this@MainActivity).apply { setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 4)) }
@@ -739,6 +807,8 @@ class MainActivity : Activity() {
         val campo = Ui.campo(this, "Pega el enlace o código")
         Ui.dialogo(this, "🔗 Unirme a un grupo", campo, "Unirme", subtitulo = "Pega el enlace o el código que te pasaron", alPrimario = {
             enFondo({ Api.post("/api/unirse", "codigo" to campo.text.toString()) }) { r ->
+                // 🙋 El grupo pide aprobación: queda esperando a un admin
+                if (r.optBoolean("pendiente")) { Ui.aviso(this, "🙋 Solicitud enviada a \"${r.optString("nombre")}\". Te avisamos cuando un admin te apruebe"); return@enFondo }
                 startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
             } })
     }
