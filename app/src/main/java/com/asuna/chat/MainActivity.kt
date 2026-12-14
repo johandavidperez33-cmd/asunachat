@@ -211,7 +211,8 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (isFinishing) return@runOnUiThread
                     r.onSuccess { Api.yo = it; pidiendoTelefono = false; Ui.aviso(this, "✅ Número guardado") }
-                     .onFailure { pedirTelefono("⚠️ " + (it.message ?: "No se pudo guardar")) }
+                     .onFailure { e -> if (e is Api.Error && e.codigo == 404) pidiendoTelefono = false   // servidor viejo (aún sin números): no insiste
+                        else pedirTelefono("⚠️ " + (e.message ?: "No se pudo guardar")) }
                 }
             }.start()
         }).setCancelable(false)
