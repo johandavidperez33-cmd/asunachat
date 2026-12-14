@@ -96,12 +96,18 @@ object ServidorLocal {
             .put("texto", if (m.optBoolean("borrado")) "" else m.optString("texto")).put("foto", if (m.optBoolean("borrado") || m.optString("foto").isEmpty()) JSONObject.NULL else m.optString("foto"))
             .put("borrado", m.optBoolean("borrado")).put("sistema", m.optBoolean("sistema")).put("creado", m.optLong("creado")).put("responde", JSONObject.NULL)
             .put("archivo", m.optJSONObject("archivo")?.takeIf { !m.optBoolean("borrado") } ?: JSONObject.NULL)
+            .put("reacciones", reaccionesApp(m))
         val r = m.optInt("responde_a")
         if (r > 0) cada("mensajes").firstOrNull { it.optInt("id") == r }?.let { x ->
             o.put("responde", JSONObject().put("id", r).put("nombre", usuario(x.optInt("usuario"))?.optString("nombre") ?: "")
                 .put("texto", if (x.optBoolean("borrado")) "🚫 Mensaje eliminado" else x.optString("texto").ifEmpty { if (x.optString("foto").isNotEmpty()) "📷 Foto" else "" }))
         }
         return o
+    }
+
+    private fun reaccionesApp(m: JSONObject) = JSONArray().also { a ->
+        val r = m.optJSONObject("reacciones") ?: return@also
+        r.keys().forEach { k -> a.put(JSONObject().put("usuario", k.toInt()).put("emoji", r.optString(k))) }
     }
 
     private fun chatApp(c: JSONObject, uid: Int): JSONObject {
@@ -290,6 +296,15 @@ object ServidorLocal {
                 }; ok
             }
             p.size == 4 && p[1] == "estados" && p[3] == "borrar" -> { quitar("estados") { it.optInt("id") == p[2].toIntOrNull() && it.optInt("usuario") == uid }; ok }
+            p.size == 4 && p[1] == "mensajes" && p[3] == "reaccion" -> {
+                val m = cada("mensajes").firstOrNull { it.optInt("id") == p[2].toIntOrNull() } ?: throw Api.Error(404, "Ese mensaje no existe")
+                val r = m.optJSONObject("reacciones") ?: JSONObject().also { m.put("reacciones", it) }
+                val emoji = b.optString("emoji").trim()
+                if (emoji.isEmpty() || r.optString(uid.toString()) == emoji) r.remove(uid.toString()) else r.put(uid.toString(), emoji)
+                val lista = reaccionesApp(m)
+                avisar(JSONObject().put("tipo", "reaccion").put("chat", m.optInt("chat")).put("id", m.optInt("id")).put("reacciones", lista))
+                JSONObject().put("reacciones", lista)
+            }
             p.size == 4 && p[1] == "mensajes" && p[3] == "borrar" -> {
                 val m = cada("mensajes").firstOrNull { it.optInt("id") == p[2].toIntOrNull() } ?: throw Api.Error(404, "Ese mensaje no existe")
                 if (m.optInt("usuario") != uid && miembro(m.optInt("chat"), uid)?.optString("rol") != "admin") throw Api.Error(403, "Solo puedes borrar tus mensajes")

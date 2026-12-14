@@ -208,10 +208,25 @@ class ChatActivity : Activity() {
             m.optJSONObject("archivo")?.let { caja.addView(vistaArchivo(it, tinta)) }
             if (m.optString("texto").isNotEmpty()) caja.addView(Ui.texto(this, m.optString("texto"), 16f, tinta))
         }
-        val pie = Ui.texto(this, Ui.horaCorta(m.optLong("creado")), 11f, if (mio) 0xFF6E6E6E.toInt() else 0xFF9A9A9A.toInt()).apply { gravity = Gravity.END; tag = "pie" }
+        val pie = Ui.texto(this, estrella(m) + Ui.horaCorta(m.optLong("creado")), 11f, if (mio) 0xFF6E6E6E.toInt() else 0xFF9A9A9A.toInt()).apply { gravity = Gravity.END; tag = "pie" }
         caja.addView(pie, LinearLayout.LayoutParams(-1, -2))
         envoltura.addView(caja)
-        caja.setOnLongClickListener { opciones(m); true }
+        caja.setOnLongClickListener { menuMensaje(m); true }
+        // Reacciones debajo de la burbuja (tocar = quitar / poner la mía)
+        val reac = m.optJSONArray("reacciones")
+        if (reac != null && reac.length() > 0 && !m.optBoolean("borrado")) {
+            val emojis = (0 until reac.length()).map { reac.getJSONObject(it).optString("emoji") }
+            val texto = emojis.distinct().take(4).joinToString("") + if (emojis.size > 1) " ${emojis.size}" else ""
+            envoltura.addView(Ui.texto(this, texto, 13f, Ui.TEXTO).apply {
+                background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 12).toFloat()).apply { setStroke(Ui.dp(context, 2), Ui.FONDO) }
+                setPadding(Ui.dp(context, 7), Ui.dp(context, 2), Ui.dp(context, 7), Ui.dp(context, 2))
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = -Ui.dp(context, 6); if (mio) rightMargin = Ui.dp(context, 10) else leftMargin = Ui.dp(context, 10) }
+                setOnClickListener {
+                    val mia = (0 until reac.length()).map { reac.getJSONObject(it) }.firstOrNull { it.optInt("usuario") == Api.miId }?.optString("emoji")
+                    reaccionar(m, mia ?: "❤️")
+                }
+            })
+        }
         return envoltura
     }
 
@@ -222,23 +237,152 @@ class ChatActivity : Activity() {
             if (m.optJSONObject("de")?.optInt("id") != Api.miId || m.optBoolean("borrado")) continue
             val pie = vistas[id]?.findViewWithTag<TextView>("pie") ?: continue
             val leido = id <= hasta
-            pie.text = Ui.horaCorta(m.optLong("creado")) + if (leido) "  ✓✓" else "  ✓"
+            pie.text = estrella(m) + Ui.horaCorta(m.optLong("creado")) + if (leido) "  ✓✓" else "  ✓"
             pie.setTextColor(if (leido) Ui.AZUL else 0xFF6E6E6E.toInt())
         }
     }
 
-    private fun opciones(m: JSONObject) {
+    // ---------- 💬 Mantener presionado un mensaje: fondo borroso, el mensaje y un + ----------
+    private var menuMsg: FrameLayout? = null
+    private val prefs by lazy { getSharedPreferences("asunachat", MODE_PRIVATE) }
+    private fun destacados(): Set<String> = prefs.getStringSet("destacados", emptySet()) ?: emptySet()
+    private fun estrella(m: JSONObject) = if (m.optInt("id").toString() in destacados()) "★ " else ""
+
+    private fun menuMensaje(m: JSONObject) {
+        if (menuMsg != null || m.optBoolean("borrado")) return
+        val orig = vistas[m.optInt("id")] ?: return
         val mio = m.optJSONObject("de")?.optInt("id") == Api.miId
-        val puedeBorrar = !m.optBoolean("borrado") && (mio || chat.optString("rol") == "admin")
-        val items = mutableListOf("↩️ Responder", "📋 Copiar")
-        if (puedeBorrar) items.add("🗑️ Borrar para todos")
-        AlertDialog.Builder(this).setItems(items.toTypedArray()) { _, i ->
-            when (items[i]) {
-                "↩️ Responder" -> responder(m)
-                "📋 Copiar" -> { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("mensaje", m.optString("texto"))); Ui.aviso(this, "Copiado") }
-                else -> enFondo({ Api.post("/api/mensajes/${m.optInt("id")}/borrar") })
-            }
-        }.show()
+        val lado = if (mio) Gravity.END else Gravity.START
+        val col = raiz.getChildAt(0)
+        // Blur suave (Android 12+); en celulares viejos, solo oscurece
+        val conBlur = android.os.Build.VERSION.SDK_INT >= 31
+        if (conBlur) col.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(Ui.dp(this, 9).toFloat(), Ui.dp(this, 9).toFloat(), android.graphics.Shader.TileMode.CLAMP))
+        val capa = FrameLayout(this).apply {
+            setBackgroundColor(if (conBlur) 0x8C000000.toInt() else 0xE6000000.toInt()); alpha = 0f
+            isClickable = true; setOnClickListener { cerrarMenu() }
+        }
+        val pila = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = lado; isClickable = true; setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0) }
+
+        // Reacciones (salen al tocar el +)
+        val emojis = Ui.fila(this).apply {
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 26).toFloat()); elevation = 12f
+            setPadding(Ui.dp(context, 6), Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 4)); visibility = View.GONE
+        }
+        for (e in listOf("❤️", "😂", "😮", "😢", "🙏", "👍")) emojis.addView(Ui.texto(this, e, 24f).apply {
+            setPadding(Ui.dp(context, 5), 0, Ui.dp(context, 5), 0); setOnClickListener { reaccionar(m, e); cerrarMenu() }
+        })
+        emojis.addView(Ui.texto(this, "+", 20f, Ui.TEXTO).apply {
+            gravity = Gravity.CENTER; background = Ui.fondo(0xFF3A3A3A.toInt(), Ui.dp(context, 15).toFloat())
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 30), Ui.dp(context, 30)).apply { leftMargin = Ui.dp(context, 4) }
+            setOnClickListener { masEmojis(m) }
+        })
+        pila.addView(emojis, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = Ui.dp(this@ChatActivity, 8) })
+
+        // El mensaje, nítido
+        val copia = burbuja(m)
+        pila.addView(copia, LinearLayout.LayoutParams(-2, -2))
+
+        // + sin círculo
+        val mas = Ui.icono(this, R.drawable.ic_mas, Color.WHITE, 30).apply { setPadding(Ui.dp(context, 8), Ui.dp(context, 8), Ui.dp(context, 8), Ui.dp(context, 8)) }
+        pila.addView(mas)
+
+        // Acciones: círculos blancos con nombre
+        val acciones = Ui.fila(this).apply { visibility = View.GONE; setPadding(0, Ui.dp(context, 10), 0, 0) }
+        fun accion(icono: Int, nombre: String, hacer: () -> Unit) = acciones.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(Ui.dp(context, 7), 0, Ui.dp(context, 7), 0)
+            addView(FrameLayout(context).apply {
+                background = Ui.fondo(0xFFF2F2F2.toInt(), Ui.dp(context, 25).toFloat())
+                addView(Ui.icono(context, icono, Ui.NEGRO, 22), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            }, LinearLayout.LayoutParams(Ui.dp(context, 50), Ui.dp(context, 50)))
+            addView(Ui.texto(context, nombre, 11f, Color.WHITE).apply { setPadding(0, Ui.dp(context, 4), 0, 0) })
+            setOnClickListener { cerrarMenu(); hacer() }
+        })
+        accion(R.drawable.ic_responder, "Responder") { responder(m) }
+        accion(R.drawable.ic_copiar, "Copiar") {
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("mensaje", m.optString("texto"))); Ui.aviso(this, "Copiado")
+        }
+        accion(R.drawable.ic_reenviar, "Reenviar") { reenviar(m) }
+        val ya = m.optInt("id").toString() in destacados()
+        accion(R.drawable.ic_estrella, if (ya) "Quitar" else "Destacar") {
+            val n = destacados().toMutableSet(); if (ya) n.remove(m.optInt("id").toString()) else n.add(m.optInt("id").toString())
+            prefs.edit().putStringSet("destacados", n).apply(); rehacer(m.optInt("id"))
+            Ui.aviso(this, if (ya) "Ya no está destacado" else "★ Destacado")
+        }
+        if (mio || chat.optString("rol") == "admin") accion(R.drawable.ic_borrar, "Borrar") {
+            AlertDialog.Builder(this).setMessage("¿Borrar este mensaje para todos?")
+                .setPositiveButton("Borrar") { _, _ -> enFondo({ Api.post("/api/mensajes/${m.optInt("id")}/borrar") }) }
+                .setNegativeButton("Cancelar", null).show()
+        }
+        pila.addView(acciones)
+
+        capa.addView(pila, FrameLayout.LayoutParams(-2, -2, lado or Gravity.TOP))
+        raiz.addView(capa, FrameLayout.LayoutParams(-1, -1))
+        // Empieza en el mismo lugar donde estaba el mensaje
+        val p = IntArray(2); orig.getLocationInWindow(p); val r = IntArray(2); raiz.getLocationInWindow(r)
+        val yMsg = (p[1] - r[1]).toFloat()
+        pila.y = yMsg
+        fun acomodar() = pila.post {
+            val arriba = if (emojis.visibility == View.VISIBLE) emojis.height + Ui.dp(this, 8) else 0
+            val maxY = (raiz.height - pila.height - Ui.dp(this, 16)).toFloat()
+            pila.animate().y((yMsg - arriba).coerceAtMost(maxY).coerceAtLeast(Ui.dp(this, 24).toFloat())).setDuration(180).start()
+        }
+        acomodar()
+        mas.setOnClickListener {
+            mas.visibility = View.GONE; emojis.visibility = View.VISIBLE; acciones.visibility = View.VISIBLE
+            for (v in listOf(emojis, acciones)) { v.alpha = 0f; v.scaleX = 0.85f; v.scaleY = 0.85f; v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start() }
+            acomodar()
+        }
+        capa.animate().alpha(1f).setDuration(160).start()
+        menuMsg = capa
+    }
+
+    private fun cerrarMenu() {
+        val capa = menuMsg ?: return
+        menuMsg = null
+        if (android.os.Build.VERSION.SDK_INT >= 31) raiz.getChildAt(0).setRenderEffect(null)
+        capa.animate().alpha(0f).setDuration(130).withEndAction { raiz.removeView(capa) }.start()
+    }
+
+    private fun masEmojis(m: JSONObject) {
+        val todos = listOf("😀","😁","🥹","😍","🥰","😘","😎","🤩","🤔","🙄","😴","😭","😡","🤯","🥳","😇","🔥","💯","✨","🎉","👏","🙌","💪","🌸","💔","👀","🤝","✅")
+        val grilla = android.widget.GridLayout(this).apply { columnCount = 7; setPadding(Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 4)) }
+        val d = AlertDialog.Builder(this).setView(grilla).create()
+        for (e in todos) grilla.addView(Ui.texto(this, e, 26f).apply {
+            setPadding(Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6)); setOnClickListener { d.dismiss(); reaccionar(m, e); cerrarMenu() }
+        })
+        d.show()
+    }
+
+    private fun reaccionar(m: JSONObject, emoji: String) =
+        enFondo({ Api.post("/api/mensajes/${m.optInt("id")}/reaccion", "emoji" to emoji) }) { r ->
+            m.put("reacciones", r.optJSONArray("reacciones") ?: org.json.JSONArray()); rehacer(m.optInt("id"))
+        }
+
+    /** Vuelve a dibujar una burbuja en su mismo lugar. */
+    private fun rehacer(id: Int) {
+        val m = mensajes[id] ?: return
+        val viejo = vistas[id] ?: return
+        val pos = lista.indexOfChild(viejo); if (pos < 0) return
+        lista.removeView(viejo); val nuevo = burbuja(m); vistas[id] = nuevo; lista.addView(nuevo, pos)
+        pintarChecks()
+    }
+
+    private fun reenviar(m: JSONObject) {
+        enFondo({ Api.get("/api/chats").getJSONArray("chats") }) { chats ->
+            val lista = (0 until chats.length()).map { chats.getJSONObject(it) }
+            if (lista.isEmpty()) { Ui.aviso(this, "No tienes chats"); return@enFondo }
+            AlertDialog.Builder(this).setTitle("Reenviar a…").setItems(lista.map { it.optString("nombre") }.toTypedArray()) { _, i ->
+                val destino = lista[i]
+                enFondo({
+                    val foto = m.optString("foto").takeIf { !m.isNull("foto") && it.isNotEmpty() }
+                        ?.let { android.util.Base64.encodeToString(Api.bytes("/fotos/$it"), android.util.Base64.NO_WRAP) }
+                    val a = m.optJSONObject("archivo")
+                    val arch = a?.let { android.util.Base64.encodeToString(bajar(it).readBytes(), android.util.Base64.NO_WRAP) }
+                    Api.post("/api/chats/${destino.optInt("id")}/mensajes", "texto" to m.optString("texto"), "foto" to foto,
+                        "archivo" to arch, "nombre" to a?.optString("nombre"), "mime" to a?.optString("mime"), "tipo" to a?.optString("tipo"))
+                }) { r -> if (destino.optInt("id") == chatId) { agregar(r.getJSONObject("mensaje")); bajar() }; Ui.aviso(this, "Reenviado a ${destino.optString("nombre")}") }
+            }.show()
+        }
     }
 
     private fun responder(m: JSONObject?) {
@@ -273,19 +417,23 @@ class ChatActivity : Activity() {
         val raizPos = IntArray(2); raiz.getLocationInWindow(raizPos)
         val cx = pos[0] - raizPos[0] + botonMas.width / 2f
         val cy = pos[1] - raizPos[1] + botonMas.height / 2f
-        val radio = Ui.dp(this, 195).toFloat(); val tam = Ui.dp(this, 52)
+        val radio = Ui.dp(this, 200).toFloat(); val tam = Ui.dp(this, 66)
         val ops = mutableListOf<Pair<View, Int>>()
         tiposAdjunto.forEachIndexed { i, (res, nombre, codigo) ->
             // De arriba (−90°) hasta la derecha (0°), bien separados
             val ang = Math.toRadians(-90.0 + i * (90.0 / (tiposAdjunto.size - 1)))
             val x = cx + radio * Math.cos(ang).toFloat(); val y = cy + radio * Math.sin(ang).toFloat()
-            val item = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-            val circ = FrameLayout(this).apply { background = Ui.fondo(0xFFF2F2F2.toInt(), tam / 2f); elevation = 10f }
-            circ.addView(Ui.icono(this, res, Ui.NEGRO), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-            item.addView(circ, LinearLayout.LayoutParams(tam, tam))
-            item.addView(Ui.texto(this, nombre, 11f, Ui.TEXTO).apply { setShadowLayer(6f, 0f, 0f, Ui.NEGRO); setPadding(0, Ui.dp(context, 3), 0, 0) })
-            val ancho = Ui.dp(this, 80)
-            capa.addView(item, FrameLayout.LayoutParams(ancho, -2).apply { leftMargin = (x - ancho / 2f).toInt(); topMargin = (y - tam / 2f).toInt() })
+            // Bolita blanca con el ícono y el nombre adentro
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                background = Ui.fondo(0xFFF2F2F2.toInt(), tam / 2f); elevation = 10f
+            }
+            item.addView(Ui.icono(this, res, Ui.NEGRO, 22))
+            item.addView(Ui.texto(this, nombre, 9.5f, Ui.NEGRO, true).apply { setPadding(0, Ui.dp(context, 2), 0, 0); maxLines = 1 })
+            val borde = Ui.dp(this, 6)
+            capa.addView(item, FrameLayout.LayoutParams(tam, tam).apply {
+                leftMargin = (x - tam / 2f).toInt().coerceAtLeast(borde); topMargin = (y - tam / 2f).toInt().coerceAtLeast(borde)
+            })
             // Animación: salen del + hacia su lugar, uno tras otro
             item.translationX = cx - x; item.translationY = cy - y; item.scaleX = 0.3f; item.scaleY = 0.3f
             item.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(i * 30L).setDuration(200).start()
@@ -366,7 +514,7 @@ class ChatActivity : Activity() {
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { if (abanico != null) cerrarAbanico() else super.onBackPressed() }
+    override fun onBackPressed() { when { menuMsg != null -> cerrarMenu(); abanico != null -> cerrarAbanico(); else -> super.onBackPressed() } }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
@@ -475,6 +623,9 @@ class ChatActivity : Activity() {
                     val pos = lista.indexOfChild(viejo)
                     lista.removeView(viejo); val nuevo = burbuja(m); vistas[id] = nuevo; lista.addView(nuevo, pos)
                 }
+            }
+            "reaccion" -> if (e.optInt("chat") == chatId) {
+                mensajes[e.optInt("id")]?.put("reacciones", e.optJSONArray("reacciones") ?: org.json.JSONArray()); rehacer(e.optInt("id"))
             }
             "escribiendo" -> if (e.optInt("chat") == chatId) {
                 subtitulo.text = if (chat.optString("tipo") == "grupo") "${e.optString("nombre")} está escribiendo…" else "escribiendo…"

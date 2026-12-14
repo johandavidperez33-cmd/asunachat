@@ -43,6 +43,9 @@ CREATE TABLE IF NOT EXISTS mensajes (
   id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
   usuario_id INTEGER, texto TEXT, foto TEXT, sistema INTEGER NOT NULL DEFAULT 0, creado INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_mensajes_chat ON mensajes(chat_id, id);
+CREATE TABLE IF NOT EXISTS reacciones (
+  mensaje_id INTEGER NOT NULL REFERENCES mensajes(id) ON DELETE CASCADE, usuario_id INTEGER NOT NULL, emoji TEXT NOT NULL,
+  PRIMARY KEY (mensaje_id, usuario_id));
 CREATE INDEX IF NOT EXISTS idx_miembros_usuario ON miembros(usuario_id);
 CREATE TABLE IF NOT EXISTS estados (
   id INTEGER PRIMARY KEY, usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
@@ -126,8 +129,9 @@ function mensajeParaApp(m) {
     return { id: m.id, chat: m.chat_id, de: u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null },
         texto: m.borrado ? '' : (m.texto || ''), foto: m.borrado ? null : (m.foto || null), borrado: !!m.borrado,
         archivo: (m.archivo && !m.borrado) ? { url: m.archivo, nombre: m.archivo_nombre || 'archivo', mime: m.archivo_mime || '', tipo: m.archivo_tipo || 'documento', tam: m.archivo_tam || 0 } : null,
-        responde: resp, sistema: !!m.sistema, creado: m.creado };
+        responde: resp, sistema: !!m.sistema, creado: m.creado, reacciones: reaccionesDe(m.id) };
 }
+const reaccionesDe = (id) => q('SELECT usuario_id AS usuario, emoji FROM reacciones WHERE mensaje_id = ? ORDER BY rowid').all(id);
 function guardarMensaje(chatId, usuarioId, texto, foto, sistema = 0, respondeA = null, arch = null) {
     const r = q('INSERT INTO mensajes (chat_id, usuario_id, texto, foto, sistema, responde_a, archivo, archivo_nombre, archivo_mime, archivo_tipo, archivo_tam, creado) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
         .run(chatId, usuarioId, texto, foto, sistema, respondeA, arch?.url ?? null, arch?.nombre ?? null, arch?.mime ?? null, arch?.tipo ?? null, arch?.tam ?? null, ahora());
@@ -397,6 +401,19 @@ ruta('POST', '/api/mensajes/(\\d+)/borrar', ({ yo, params }) => {
     if (m.archivo) fs.rm(path.join(ARCHIVOS, m.archivo), { force: true }, () => {});
     avisarChat(m.chat_id, { tipo: 'borrado', chat: m.chat_id, id: m.id });
     return { ok: true };
+});
+
+// 😍 Reaccionar a un mensaje (el mismo emoji otra vez la quita; uno por persona)
+ruta('POST', '/api/mensajes/(\\d+)/reaccion', ({ yo, params, cuerpo }) => {
+    const m = q('SELECT * FROM mensajes WHERE id = ?').get(parseInt(params[1], 10) || 0);
+    if (!m || !miembro(m.chat_id, yo.id) || m.sistema || m.borrado) falla(404, 'Ese mensaje no existe');
+    const emoji = String(cuerpo.emoji ?? '').trim().slice(0, 16);
+    const ya = q('SELECT emoji FROM reacciones WHERE mensaje_id = ? AND usuario_id = ?').get(m.id, yo.id);
+    if (!emoji || ya?.emoji === emoji) q('DELETE FROM reacciones WHERE mensaje_id = ? AND usuario_id = ?').run(m.id, yo.id);
+    else q('INSERT OR REPLACE INTO reacciones (mensaje_id, usuario_id, emoji) VALUES (?,?,?)').run(m.id, yo.id, emoji);
+    const reacciones = reaccionesDe(m.id);
+    avisarChat(m.chat_id, { tipo: 'reaccion', chat: m.chat_id, id: m.id, reacciones });
+    return { reacciones };
 });
 
 // 👤 Foto e info del perfil

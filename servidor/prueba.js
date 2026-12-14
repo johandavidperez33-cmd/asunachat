@@ -101,6 +101,19 @@ servidor.listen(0, async () => {
         revisar(tras.borrado && tras.texto === '', 'borrar para todos');
         revisar((await api('GET', '/api/chats', null, a.token)).chats.find(x => x.id === p.chat.id).otro.enLinea === true, 'Beto sale "en línea"');
 
+        // 😍 Reacciones
+        const mr = (await api('POST', `/api/chats/${p.chat.id}/mensajes`, { texto: 'Reacciona 😄' }, a.token)).mensaje;
+        await api('POST', `/api/mensajes/${mr.id}/reaccion`, { emoji: '❤️' }, b.token);
+        await new Promise(r => setTimeout(r, 150));
+        const conR = (await api('GET', `/api/chats/${p.chat.id}/mensajes`, null, a.token)).mensajes.find(x => x.id === mr.id);
+        revisar(conR.reacciones?.length === 1 && conR.reacciones[0].emoji === '❤️', 'Ana ve la reacción ❤️ de Beto');
+        await api('POST', `/api/mensajes/${mr.id}/reaccion`, { emoji: '😂' }, b.token);
+        const cambia = (await api('GET', `/api/chats/${p.chat.id}/mensajes`, null, a.token)).mensajes.find(x => x.id === mr.id);
+        revisar(cambia.reacciones.length === 1 && cambia.reacciones[0].emoji === '😂', 'cambiar de reacción no la duplica');
+        await api('POST', `/api/mensajes/${mr.id}/reaccion`, { emoji: '😂' }, b.token);
+        const quita = (await api('GET', `/api/chats/${p.chat.id}/mensajes`, null, a.token)).mensajes.find(x => x.id === mr.id);
+        revisar(quita.reacciones.length === 0, 'el mismo emoji otra vez quita la reacción');
+
         // 📸 Estados de 24 h
         await api('POST', '/api/estados', { texto: 'Buen día 🌸', color: '#112233' }, a.token);
         await api('POST', '/api/estados', { foto: png.toString('base64') }, a.token);
