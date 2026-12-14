@@ -383,7 +383,7 @@ ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
 });
 
 // ---------- ✨ Asuna IA: un usuario más; su chat privado contesta con inteligencia artificial ----------
-// Claves (opcionales) en /etc/asunachat.env: GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY.
+// Claves (opcionales) en /etc/asunachat.env: OPENAI_API_KEY (y OPENAI_MODELO), GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY.
 // Sin ninguna, usa Pollinations (gratis y sin clave, más lento).
 const IA_ID = (() => {
     const u = q("SELECT id FROM usuarios WHERE usuario = 'asunaia'").get();
@@ -396,6 +396,8 @@ const instruccionesIA = () => 'Eres "Asuna IA", la asistente de AsunaChat. Hoy e
     'Responde en el idioma del usuario (normalmente español), de forma correcta, clara, amable y directa. ' +
     'Si no sabes algo, dilo en vez de inventar. Sé breve salvo que pidan algo largo. No uses tablas ni encabezados con #.';
 const PROVEEDORES_IA = [
+    // OpenAI (cuenta de pago en platform.openai.com). El modelo se cambia con OPENAI_MODELO.
+    { clave: 'OPENAI_API_KEY', url: 'https://api.openai.com/v1/chat/completions', modelo: process.env.OPENAI_MODELO || 'gpt-4.1-mini', openai: true },
     { clave: 'GROQ_API_KEY', url: 'https://api.groq.com/openai/v1/chat/completions', modelo: 'llama-3.3-70b-versatile' },
     { clave: 'GEMINI_API_KEY', gemini: true, modelo: 'gemini-2.0-flash' },
     { clave: 'OPENROUTER_API_KEY', url: 'https://openrouter.ai/api/v1/chat/completions', modelo: 'meta-llama/llama-3.3-70b-instruct:free' },
@@ -418,7 +420,7 @@ async function preguntarIA(historial) {
             }
             const r = await fetch(p.url, { method: 'POST', signal: AbortSignal.timeout(45000),
                 headers: { 'Content-Type': 'application/json', ...(clave ? { Authorization: `Bearer ${clave}` } : {}) },
-                body: JSON.stringify({ model: p.modelo, messages: mensajes, max_tokens: 900 }) });
+                body: JSON.stringify({ model: p.modelo, messages: mensajes, ...(p.openai ? { max_completion_tokens: 900 } : { max_tokens: 900 }) }) });
             const t = (await r.json().catch(() => null))?.choices?.[0]?.message?.content?.trim();
             if (r.ok && t) return t;
         } catch { /* se prueba el siguiente */ }
@@ -447,7 +449,15 @@ async function transcribir(f) {
     const mp3 = await aMp3(path.join(ARCHIVOS, f.archivo));
     if (mp3) { datos = mp3; mime = 'audio/mpeg'; nombre = 'voz.mp3'; }
     try {
-        if (process.env.GROQ_API_KEY) {
+        if (process.env.OPENAI_API_KEY) {
+            const fd = new FormData();
+            fd.append('file', new Blob([datos], { type: mime }), nombre);
+            fd.append('model', 'whisper-1');
+            const r = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', body: fd,
+                headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` }, signal: AbortSignal.timeout(60000) });
+            t = (await r.json().catch(() => null))?.text?.trim() || null;
+        }
+        if (!t && process.env.GROQ_API_KEY) {
             const fd = new FormData();
             fd.append('file', new Blob([datos], { type: mime }), nombre);
             fd.append('model', 'whisper-large-v3-turbo');
@@ -765,9 +775,8 @@ ruta('POST', '/api/estados/(\\d+)/reaccion', ({ yo, params, cuerpo }) => {
     const emoji = String(cuerpo.emoji ?? '').slice(0, 8);
     if (!emoji) falla(400, 'Falta el emoji');
     q('INSERT INTO vistas (estado_id, usuario_id, creado, reaccion) VALUES (?,?,?,?) ON CONFLICT(estado_id, usuario_id) DO UPDATE SET reaccion = excluded.reaccion').run(e.id, yo.id, ahora(), emoji);
-    const chat = privadoEntre(yo.id, e.usuario_id);
-    guardarMensaje(chat.id, yo.id, `${emoji} Reaccionó a tu estado ${resumenEstado(e)}`.trim(), null);
-    return { ok: true, chat: chat.id };
+    avisar(e.usuario_id, { tipo: 'estado', de: yo.id });   // queda en "👁 quién lo vio" del estado, no como mensaje
+    return { ok: true };
 });
 // 💬 Responder a un estado: llega como mensaje en el chat privado
 ruta('POST', '/api/estados/(\\d+)/responder', ({ yo, params, cuerpo }) => {
@@ -840,7 +849,6 @@ ruta('POST', '/api/instantaneas/(\\d+)/visto', ({ yo, params, cuerpo }) => {
     const i = instAjena(yo, params[1]);
     const reaccion = String(cuerpo.reaccion ?? '').trim().slice(0, 16) || null;
     q('INSERT OR REPLACE INTO inst_vistas (inst_id, usuario_id, reaccion, creado) VALUES (?,?,?,?)').run(i.id, yo.id, reaccion, ahora());
-    if (reaccion) guardarMensaje(privadoEntre(yo.id, i.usuario_id).id, yo.id, `${reaccion} Reaccionó a tu instantánea 📸`, null);
     avisar(i.usuario_id, { tipo: 'instantanea', de: yo.id });
     return { ok: true };
 });

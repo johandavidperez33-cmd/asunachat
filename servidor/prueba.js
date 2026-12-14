@@ -175,7 +175,8 @@ servidor.listen(0, async () => {
         revisar((await sube('foto', png, null)).error, 'subir sin sesión se rechaza');
         // ❤️ Reaccionar y responder a estados
         const ra = await api('POST', `/api/estados/${eb[0].estados[0].id}/reaccion`, { emoji: '❤️' }, b.token);
-        revisar(ra.ok && ra.chat, 'reaccionar a un estado');
+        revisar(ra.ok && !ra.chat, 'reaccionar a un estado (sin mandar mensaje)');
+        revisar(!(await api('GET', '/api/chats', null, a.token)).chats.some(c => c.ultimo?.texto?.includes('Reaccionó')), 'la reacción no llega como mensaje');
         const vis = (await api('GET', '/api/estados', null, a.token)).estados[0].estados[0].vistos;
         revisar(vis?.[0]?.reaccion === '❤️' && vis[0].nombre === 'Beto', 'Ana ve la reacción en quién lo vio');
         const rr = await api('POST', `/api/estados/${eb[0].estados[0].id}/responder`, { texto: 'Qué lindo' }, b.token);
