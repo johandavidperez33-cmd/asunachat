@@ -306,33 +306,54 @@ class NuevoEstadoActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Api.iniciar(this)
-        val raiz = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        raiz.addView(Ui.barra(this, "Nueva instantánea").first)
+        val raiz = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         lienzo = FrameLayout(this).apply { setBackgroundColor(Color.parseColor(colores[0])) }
         vistaFoto = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
         lienzo.addView(vistaFoto, FrameLayout.LayoutParams(-1, -1))
         val campo = Ui.campo(this, "Escribe algo…").apply {
-            background = null; gravity = Gravity.CENTER; textSize = 26f; setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+            background = null; gravity = Gravity.CENTER; textSize = 30f; setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+            typeface = android.graphics.Typeface.DEFAULT_BOLD; setShadowLayer(10f, 0f, 2f, 0x88000000.toInt())
         }
         lienzo.addView(campo, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
-        raiz.addView(lienzo, LinearLayout.LayoutParams(-1, 0, 1f))
+        raiz.addView(lienzo, FrameLayout.LayoutParams(-1, -1))
 
-        val abajo = Ui.fila(this).apply { setBackgroundColor(Ui.PANEL); setPadding(Ui.dp(context, 12), Ui.dp(context, 10), Ui.dp(context, 12), Ui.dp(context, 12)) }
-        abajo.addView(Ui.texto(this, "🎨", 24f).apply { setPadding(0, 0, Ui.dp(context, 16), 0); setOnClickListener {
-            color = (color + 1) % colores.size; fotoB64 = null; vistaFoto.visibility = View.GONE; lienzo.setBackgroundColor(Color.parseColor(colores[color]))
-        } })
-        abajo.addView(Ui.texto(this, "📷", 24f).apply { setPadding(0, 0, Ui.dp(context, 16), 0); setOnClickListener { camara() } })
-        abajo.addView(Ui.texto(this, "🖼️", 24f).apply { setOnClickListener {
+        // Arriba: cerrar + título
+        val arriba = Ui.fila(this).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 34), Ui.dp(context, 14), Ui.dp(context, 14))
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x99000000.toInt(), 0)) }
+        arriba.addView(Ui.texto(this, "✕", 20f, Color.WHITE, true).apply { gravity = Gravity.CENTER
+            background = Ui.fondo(0x55000000, Ui.dp(context, 21).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x33FFFFFF) }; setOnClickListener { finish() } },
+            LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42)))
+        arriba.addView(Ui.texto(this, "Nueva historia", 18f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 14), 0, 0, 0) })
+        raiz.addView(arriba, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+
+        // Abajo: botones redondos de vidrio + Publicar
+        fun redondo(ic: Int, t: String, hacer: () -> Unit) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setOnClickListener { hacer() }
+            addView(FrameLayout(context).apply { background = Ui.fondo(0x40FFFFFF, Ui.dp(context, 26).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x55FFFFFF) }
+                addView(Ui.icono(context, ic, Color.WHITE, 22), FrameLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22), Gravity.CENTER)) },
+                LinearLayout.LayoutParams(Ui.dp(context, 52), Ui.dp(context, 52)))
+            addView(Ui.texto(context, t, 11f, Color.WHITE).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 5), 0, 0) })
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 66), -2) }
+        val abajo = Ui.fila(this).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 30), Ui.dp(context, 14), Ui.dp(context, 24))
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xAA000000.toInt(), 0)) }
+        abajo.addView(redondo(R.drawable.ic_paleta, "Color") {
+            color = (color + 1) % colores.size; fotoB64 = null; vistaFoto.visibility = View.GONE; lienzo.setBackgroundColor(Color.parseColor(colores[color])) })
+        abajo.addView(redondo(R.drawable.ic_cam, "Cámara") { camara() })
+        abajo.addView(redondo(R.drawable.ic_img, "Galería") {
             try { startActivityForResult(Intent(Intent.ACTION_PICK).setDataAndType(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*"), 8) }
-            catch (_: Exception) { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 8) }
-        } })
+            catch (_: Exception) { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 8) } })
         abajo.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        abajo.addView(Ui.boton(this, "Publicar") {
-            val t = campo.text.toString().trim()
-            if (t.isEmpty() && fotoB64 == null) { Ui.aviso(this, "Escribe algo o elige una foto"); return@boton }
-            enFondo({ Api.post("/api/estados", "texto" to t, "color" to colores[color], "foto" to fotoB64) }) { Ui.aviso(this, "Publicado ✨"); finish() }
-        })
-        raiz.addView(abajo)
+        abajo.addView(Ui.fila(this).apply {
+            gravity = Gravity.CENTER; background = Ui.fondo(Color.WHITE, Ui.dp(context, 26).toFloat()); setPadding(Ui.dp(context, 20), 0, Ui.dp(context, 16), 0)
+            addView(Ui.texto(context, "Publicar", 15f, Ui.NEGRO, true))
+            addView(Ui.icono(context, R.drawable.ic_enviar, Ui.NEGRO, 20), LinearLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20)).apply { leftMargin = Ui.dp(context, 8) })
+            setOnClickListener {
+                val t = campo.text.toString().trim()
+                if (t.isEmpty() && fotoB64 == null) { Ui.aviso(this@NuevoEstadoActivity, "Escribe algo o elige una foto"); return@setOnClickListener }
+                isEnabled = false; alpha = 0.6f
+                enFondo({ Api.post("/api/estados", "texto" to t, "color" to colores[color], "foto" to fotoB64) }) { Ui.aviso(this@NuevoEstadoActivity, "Publicado ✨"); finish() }
+            } }, LinearLayout.LayoutParams(-2, Ui.dp(this, 52)))
+        raiz.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         setContentView(raiz)
         if (intent.getBooleanExtra("camara", false) && s == null) camara()
     }

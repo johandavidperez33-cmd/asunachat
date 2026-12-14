@@ -553,8 +553,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setOnClickListener { accion() }
             layoutParams = LinearLayout.LayoutParams(ancho, -2).apply { rightMargin = Ui.dp(context, 4) }
         }
-        val alto = if (instantanea != null) 50 else 0
-        val marco = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 46 + alto), 0, 0) }
+        val marco = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 46), 0, 0) }
         marco.addView(Ui.avatar(this, 62, nombre, foto), FrameLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         // Burbuja de pensamiento: globo + dos puntitos que bajan hacia la foto
         val globo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START }
@@ -567,16 +566,21 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(Ui.dp(this, 8), Ui.dp(this, 8)).apply { leftMargin = Ui.dp(this@MainActivity, 16); topMargin = -Ui.dp(this@MainActivity, 2) })
         globo.addView(View(this).apply { background = Ui.fondo(0xFF2C2C2E.toInt(), Ui.dp(context, 2).toFloat()) },
             LinearLayout.LayoutParams(Ui.dp(this, 4), Ui.dp(this, 4)).apply { leftMargin = Ui.dp(this@MainActivity, 13) })
-        if (nota != null || mio) marco.addView(globo, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = Ui.dp(this@MainActivity, alto) })
+        if ((nota != null || mio) && instantanea == null) marco.addView(globo, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         // 📸 Instantánea: fotito inclinada encima de la nota (como Instagram)
-        if (instantanea != null) marco.addView(android.widget.ImageView(this).apply {
-            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; clipToOutline = true; rotation = if (mio) -7f else 6f; elevation = 6f
-            background = Ui.fondo(Color.WHITE, Ui.dp(context, 7).toFloat()); setPadding(Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2))
-            Imagenes.poner(this, instantanea, 300)
+        if (instantanea != null) marco.addView(FrameLayout(this).apply {
+            // Marco blanco fijo 3:4 (no se deforma) y la foto recortada adentro
+            rotation = if (mio) -6f else 6f; elevation = 6f
+            background = Ui.fondo(Color.WHITE, Ui.dp(context, 8).toFloat()); setPadding(Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2))
+            addView(android.widget.ImageView(context).apply {
+                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF222224.toInt())
+                outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, Ui.dp(context, 6).toFloat()) } }
+                clipToOutline = true
+                Imagenes.poner(this, instantanea, 300) }, FrameLayout.LayoutParams(-1, -1))
             setOnClickListener {
                 if (!mio) { instVistas.edit().putBoolean(instantanea, true).apply(); postDelayed({ pintarHistorias(ultimasHistorias) }, 600) }
                 startActivity(Intent(this@MainActivity, FotoActivity::class.java).putExtra("foto", instantanea)) }
-        }, FrameLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 56), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = -Ui.dp(this@MainActivity, 4) })
+        }, FrameLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 52), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = -Ui.dp(this@MainActivity, 8) })
         if (mio) marco.addView(Ui.texto(this, "+", 14f, Ui.NEGRO, true).apply {
             gravity = Gravity.CENTER; background = Ui.fondo(Color.WHITE, Ui.dp(context, 10).toFloat()).apply { setStroke(Ui.dp(context, 2), 0xFF111114.toInt()) }
         }, FrameLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20), Gravity.BOTTOM or Gravity.END).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
@@ -629,13 +633,21 @@ class MainActivity : Activity() {
         fun guardar(t: String) = enFondo({ Api.post("/api/yo/nota", "nota" to t).getJSONObject("yo") }) {
             Api.yo = it; Ui.aviso(this, if (t.isEmpty()) "Nota quitada" else "💭 Nota publicada"); pintarHistorias(ultimasHistorias) }
         var dialogo: android.app.Dialog? = null
+        campo.textSize = 18f
         if (actual.isNotEmpty()) col.addView(Ui.boton(this, "Quitar nota", false) { dialogo?.dismiss(); guardar("") }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 10) })
         // 📸 Instantánea (foto rápida que dura 24 h)
         val tengo = inst(Api.yo) != null
         val filaInst = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 14), 0, 0) }
-        filaInst.addView(Ui.boton(this, "📸 Instantánea") { dialogo?.dismiss(); startActivityForResult(Intent(this, CamaraActivity::class.java), 31) }, LinearLayout.LayoutParams(0, -2, 1f))
-        filaInst.addView(Ui.boton(this, "🖼️ Galería", false) { dialogo?.dismiss()
-            startActivityForResult(Intent(Intent.ACTION_PICK).setType("image/*"), 31) }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = Ui.dp(this@MainActivity, 8) })
+        fun redondo(ic: Int, t: String, hacer: () -> Unit) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setOnClickListener { dialogo?.dismiss(); hacer() }
+            addView(FrameLayout(context).apply { background = Ui.fondo(Color.WHITE, Ui.dp(context, 28).toFloat())
+                addView(Ui.icono(context, ic, Ui.NEGRO, 24), FrameLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24), Gravity.CENTER)) },
+                LinearLayout.LayoutParams(Ui.dp(context, 56), Ui.dp(context, 56)))
+            addView(Ui.texto(context, t, 12f, 0xFFDDDDDD.toInt()).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 6), 0, 0) }) }
+        filaInst.gravity = Gravity.CENTER
+        col.addView(Ui.texto(this, "📸 Instantánea · se borra al verla", 13f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 18), 0, 0) })
+        filaInst.addView(redondo(R.drawable.ic_cam, "Cámara") { startActivityForResult(Intent(this, CamaraActivity::class.java), 31) }, LinearLayout.LayoutParams(0, -2, 1f))
+        filaInst.addView(redondo(R.drawable.ic_img, "Galería") { startActivityForResult(Intent(Intent.ACTION_PICK).setType("image/*"), 31) }, LinearLayout.LayoutParams(0, -2, 1f))
         col.addView(filaInst)
         if (tengo) col.addView(Ui.boton(this, "Quitar instantánea", false) { dialogo?.dismiss()
             enFondo({ Api.post("/api/yo/instantanea").getJSONObject("yo") }) { Api.yo = it; Ui.aviso(this, "Instantánea quitada"); pintarHistorias(ultimasHistorias) } },
