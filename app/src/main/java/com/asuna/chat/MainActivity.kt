@@ -67,9 +67,19 @@ class MainActivity : Activity() {
             setOnClickListener { BuscarActivity.chats = ultimosChats; startActivity(Intent(this@MainActivity, BuscarActivity::class.java)) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
         val yo = Api.yo
-        barra.addView(Ui.avatar(this, 40, yo.optString("nombre"), yo.optString("foto").ifEmpty { null }).apply {
-            setOnClickListener { startActivity(Intent(this@MainActivity, PerfilActivity::class.java)) }
-        })
+        // 👤 Mi foto arriba a la derecha, con el chulito azul de verificado en la esquina (si mi cuenta lo tiene)
+        barra.addView(FrameLayout(this).apply {
+            clipChildren = false
+            addView(Ui.avatar(context, 40, yo.optString("nombre"), yo.optString("foto").ifEmpty { null }).apply {
+                setOnClickListener { startActivity(Intent(this@MainActivity, PerfilActivity::class.java)) }
+            }, FrameLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)))
+            insigniaYo = android.widget.ImageView(context).apply {
+                setImageResource(R.drawable.ic_verificado); visibility = if (yo.optBoolean("verificado")) View.VISIBLE else View.GONE
+                setOnClickListener { Ui.aviso(this@MainActivity, "✔️ Cuenta verificada · 👑 Creador de AsunaChat") }
+            }
+            addView(insigniaYo, FrameLayout.LayoutParams(Ui.dp(context, 18), Ui.dp(context, 18), Gravity.BOTTOM or Gravity.END).apply {
+                rightMargin = -Ui.dp(context, 3); bottomMargin = -Ui.dp(context, 3) })
+        }, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)))
         col.addView(barra)
         barraNormal = barra
         barraSel = Ui.fila(this).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 8), Ui.dp(context, 8)); visibility = View.GONE }
@@ -185,10 +195,18 @@ class MainActivity : Activity() {
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
             pintarLista(); pintarHistorias(ultimasHistorias)
         } catch (_: Exception) {}
-        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar(); revisarTelefono() } }
+        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar(); revisarTelefono(); actualizarYo() } }
 
     // 📱 Las cuentas viejas (sin número) deben poner su teléfono, como en WhatsApp
     private var pidiendoTelefono = false
+    private var insigniaYo: android.widget.ImageView? = null
+    /** Trae mis datos del servidor (por si me verificaron) y muestra u oculta el chulito de arriba. */
+    private fun actualizarYo() = Thread {
+        val yo = try { Api.get("/api/yo").getJSONObject("yo") } catch (_: Exception) { return@Thread }
+        runOnUiThread { if (isFinishing) return@runOnUiThread
+            if (yo.optString("telefono").isEmpty()) Api.prefs.getString("miTelefono", null)?.let { yo.put("telefono", it) }
+            Api.yo = yo; insigniaYo?.visibility = if (yo.optBoolean("verificado")) View.VISIBLE else View.GONE }
+    }.start()
     private fun revisarTelefono() {
         if (Api.esLocal || pidiendoTelefono || Api.yo.optString("telefono").isNotEmpty()) return
         pidiendoTelefono = true
