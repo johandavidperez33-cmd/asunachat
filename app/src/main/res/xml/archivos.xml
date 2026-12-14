@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="actualizacion" path="actualizacion/" />
     <cache-path name="adjuntos" path="adjuntos/" />
+    <cache-path name="notif" path="notif/" />
 </paths>

@@ -32,7 +32,11 @@ object Notificaciones {
     const val ROSA = 0xFFFF6FAE.toInt()
 
     /** Últimos mensajes de cada chat que todavía no se han abierto (para mostrarlos juntos). */
-    private val historial = mutableMapOf<Int, MutableList<Triple<String, String, Long>>>()   // (quién, texto, hora)
+    /** Un mensaje de la notificación: quién, texto, hora, su foto de perfil y la foto enviada (si mandó una). */
+    private data class Msj(val quien: String, val texto: String, val hora: Long, val foto: String? = null, val imagen: String? = null)
+    private val historial = mutableMapOf<Int, MutableList<Msj>>()
+    /** Fotos ya listas (redondas) para las notificaciones, por nombre de archivo. */
+    private val redondas = android.util.LruCache<String, Bitmap>(60)
 
     private fun nm(c: Context) = c.getSystemService(NotificationManager::class.java)
 
@@ -55,16 +59,51 @@ object Notificaciones {
     }
 
     /** Círculo de color con la inicial del nombre (la "foto" de la notificación). */
-    private fun circulo(c: Context, nombre: String): Icon {
-        val lado = (48 * c.resources.displayMetrics.density).toInt()
+    /** 👤 Foto de perfil redonda; si no hay, un círculo elegante con degradado y la inicial. */
+    private fun circulo(c: Context, nombre: String, foto: String? = null): Icon {
+        val lado = (64 * c.resources.displayMetrics.density).toInt()
+        foto?.let { f -> redondas.get(f)?.let { return Icon.createWithBitmap(it) } }
         val bmp = Bitmap.createBitmap(lado, lado, Bitmap.Config.ARGB_8888)
         val cv = Canvas(bmp)
-        val colores = intArrayOf(0xFFFF6FAE.toInt(), 0xFF7C5CFF.toInt(), 0xFF2F80ED.toInt(), 0xFF25D366.toInt(), 0xFFFF9F1C.toInt(), 0xFF00B8D9.toInt())
-        cv.drawCircle(lado / 2f, lado / 2f, lado / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colores[Math.abs(nombre.hashCode()) % colores.size] })
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = lado * 0.45f; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+        val pares = arrayOf(intArrayOf(0xFFFF7EB3.toInt(), 0xFF8E54E9.toInt()), intArrayOf(0xFF4FACFE.toInt(), 0xFF6A5AF9.toInt()),
+            intArrayOf(0xFFF6D365.toInt(), 0xFFFDA085.toInt()), intArrayOf(0xFF43E97B.toInt(), 0xFF2BB5A0.toInt()),
+            intArrayOf(0xFFD4B483.toInt(), 0xFF8A6D3B.toInt()), intArrayOf(0xFFFA709A.toInt(), 0xFFFEE140.toInt()))
+        val par = pares[Math.abs(nombre.hashCode()) % pares.size]
+        cv.drawCircle(lado / 2f, lado / 2f, lado / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.LinearGradient(0f, 0f, lado.toFloat(), lado.toFloat(), par[0], par[1], android.graphics.Shader.TileMode.CLAMP) })
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = lado * 0.42f; textAlign = Paint.Align.CENTER
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL) }
         cv.drawText(nombre.trim().take(1).uppercase().ifEmpty { "?" }, lado / 2f, lado / 2f - (p.descent() + p.ascent()) / 2, p)
         return Icon.createWithBitmap(bmp)
     }
+
+    /** Recorta una foto en círculo (para la notificación). */
+    private fun redonda(b: Bitmap, lado: Int): Bitmap {
+        val out = Bitmap.createBitmap(lado, lado, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(out)
+        val esc = maxOf(lado.toFloat() / b.width, lado.toFloat() / b.height)
+        val m = android.graphics.Matrix().apply { setScale(esc, esc); postTranslate((lado - b.width * esc) / 2f, (lado - b.height * esc) / 2f) }
+        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { shader = android.graphics.BitmapShader(b, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP).apply { setLocalMatrix(m) } }
+        cv.drawCircle(lado / 2f, lado / 2f, lado / 2f, p)
+        return out
+    }
+
+    /** Baja las fotos que hacen falta (perfiles y la foto enviada) y luego pinta. Si algo tarda, pinta igual a los 2,5 s. */
+    private fun conFotos(c: Context, perfiles: List<String>, imagen: String?, listo: () -> Unit) {
+        Imagenes.iniciar(c)
+        val falta = perfiles.filter { redondas.get(it) == null }.distinct()
+        var pendientes = falta.size + (if (imagen != null && archivoNotif(c, imagen)?.exists() != true) 1 else 0)
+        var hecho = false
+        val h = android.os.Handler(android.os.Looper.getMainLooper())
+        fun uno() { pendientes--; if (pendientes <= 0 && !hecho) { hecho = true; listo() } }
+        if (pendientes == 0) { listo(); return }
+        h.postDelayed({ if (!hecho) { hecho = true; listo() } }, 2500)
+        val lado = (64 * c.resources.displayMetrics.density).toInt()
+        for (f in falta) Imagenes.cargar(f, 256) { b -> if (b != null) redondas.put(f, redonda(b, lado)); uno() }
+        if (imagen != null && archivoNotif(c, imagen)?.exists() != true) Imagenes.cargar(imagen, 900) { b ->
+            if (b != null) Thread { try { archivoNotif(c, imagen)?.outputStream()?.use { b.compress(Bitmap.CompressFormat.JPEG, 85, it) } } catch (_: Exception) { }; h.post { uno() } }.start() else uno() }
+    }
+    private fun archivoNotif(c: Context, foto: String) = try { java.io.File(c.cacheDir, "notif").apply { mkdirs() }.let { java.io.File(it, foto.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".jpg") } } catch (_: Exception) { null }
 
     /** Nombre y tipo del chat, según la lista guardada en el celular. */
     private fun infoChat(c: Context, chat: Int): JSONObject? = try {
@@ -89,9 +128,14 @@ object Notificaciones {
         val callados = c.getSharedPreferences("asunachat", Context.MODE_PRIVATE).getStringSet("silenciadosChats", emptySet()) ?: emptySet()
         if (chat.toString() in callados) return
         val lista = historial.getOrPut(chat) { mutableListOf() }
-        lista.add(Triple(de.optString("nombre", "Alguien"), textoDe(m), m.optLong("creado", System.currentTimeMillis())))
+        val imagen = m.optString("foto").takeIf { !m.isNull("foto") && it.isNotEmpty() && !m.optBoolean("unaVez") && !m.optBoolean("sticker") }
+        val fotoDe = de.optString("foto").takeIf { !de.isNull("foto") && it.isNotEmpty() }
+        lista.add(Msj(de.optString("nombre", "Alguien"), textoDe(m), m.optLong("creado", System.currentTimeMillis()), fotoDe, imagen))
         while (lista.size > 8) lista.removeAt(0)
-        pintarMensajes(c, chat, sonar = true)
+        val info = infoChat(c, chat)
+        val perfiles = listOfNotNull(fotoDe, Api.yo.optString("foto").takeIf { it.isNotEmpty() && it != "null" },
+            info?.optString("foto")?.takeIf { it.isNotEmpty() && it != "null" })
+        conFotos(c, perfiles, imagen) { pintarMensajes(c, chat, sonar = true) }
     }
 
     private fun pintarMensajes(c: Context, chat: Int, sonar: Boolean) {
@@ -99,13 +143,22 @@ object Notificaciones {
         val lista = historial[chat] ?: return
         val info = infoChat(c, chat)
         val grupo = info?.optString("tipo") == "grupo"
-        val yo = Person.Builder().setName("Tú").build()
+        val miFoto = Api.yo.optString("foto").takeIf { it.isNotEmpty() && it != "null" }
+        val yo = Person.Builder().setName("Tú").setIcon(circulo(c, Api.yo.optString("nombre", "Tú"), miFoto)).build()
         val estilo = Notification.MessagingStyle(yo)
         if (grupo) { estilo.conversationTitle = info?.optString("nombre"); estilo.isGroupConversation = true }
         val personas = mutableMapOf<String, Person>()
-        for ((quien, texto, hora) in lista) {
-            val p = if (quien == "Tú") null else personas.getOrPut(quien) { Person.Builder().setName(quien).setIcon(circulo(c, quien)).build() }
-            estilo.addMessage(Notification.MessagingStyle.Message(texto, hora, p))
+        for (x in lista) {
+            val p = if (x.quien == "Tú") null else personas.getOrPut(x.quien) { Person.Builder().setName(x.quien).setKey(x.quien).setIcon(circulo(c, x.quien, x.foto)).build() }
+            val msj = Notification.MessagingStyle.Message(x.texto, x.hora, p)
+            // 📷 Foto enviada: se ve la imagen dentro de la notificación
+            x.imagen?.let { f -> archivoNotif(c, f)?.takeIf { it.exists() }?.let { arch ->
+                try {
+                    val uri = androidx.core.content.FileProvider.getUriForFile(c, c.packageName + ".archivos", arch)
+                    c.grantUriPermission("com.android.systemui", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    msj.setData("image/jpeg", uri)
+                } catch (_: Exception) { } } }
+            estilo.addMessage(msj)
         }
         val abrir = PendingIntent.getActivity(c, chat, Intent(c, ChatActivity::class.java).putExtra("chat", chat)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -122,14 +175,16 @@ object Notificaciones {
         val ultimo = lista.last()
         val n = Notification.Builder(c, CANAL_MENSAJES)
             .setSmallIcon(R.drawable.ic_chatburbuja).setColor(ROSA)
-            .setLargeIcon(if (grupo) circulo(c, info?.optString("nombre") ?: "G") else circulo(c, ultimo.first))
+            .setLargeIcon(if (grupo) circulo(c, info?.optString("nombre") ?: "G", info?.optString("foto")?.takeIf { it.isNotEmpty() && it != "null" }) else circulo(c, ultimo.quien, ultimo.foto))
             .setStyle(estilo).setContentIntent(abrir).setAutoCancel(true)
             .setCategory(Notification.CATEGORY_MESSAGE).setNumber(lista.size)
             .setGroup("chats").setOnlyAlertOnce(!sonar)
             .addAction(accionResponder).addAction(accionLeido)
-            .apply { burbuja(c, this, chat, if (grupo) info?.optString("nombre") ?: "Grupo" else ultimo.first) }
+            .apply { burbuja(c, this, chat, if (grupo) info?.optString("nombre") ?: "Grupo" else ultimo.quien,
+                if (grupo) info?.optString("foto")?.takeIf { it.isNotEmpty() && it != "null" } else ultimo.foto) }
             .build()
         try { nm(c).notify(chat, n) } catch (_: SecurityException) { }
+        resumen(c)
     }
 
     /**
@@ -150,14 +205,14 @@ object Notificaciones {
         val b = Notification.Builder(c, "burbujas").setSmallIcon(R.drawable.ic_chatburbuja).setColor(ROSA)
             .setContentTitle(nombre).setContentText("Toca la burbuja para chatear").setCategory(Notification.CATEGORY_MESSAGE)
             .setStyle(Notification.MessagingStyle(Person.Builder().setName("Tú").build()).setConversationTitle(nombre))
-        burbuja(c, b, chat, nombre, expandir = true)
+        burbuja(c, b, chat, nombre, infoChat(c, chat)?.optString("foto")?.takeIf { it.isNotEmpty() && it != "null" }, expandir = true)
         return try { nm(c).notify(chat, b.build()); true } catch (_: Exception) { false }
     }
 
-    private fun burbuja(c: Context, b: Notification.Builder, chat: Int, nombre: String, expandir: Boolean = false) {
+    private fun burbuja(c: Context, b: Notification.Builder, chat: Int, nombre: String, foto: String? = null, expandir: Boolean = false) {
         if (Build.VERSION.SDK_INT < 30) return
         try {
-            val icono = circulo(c, nombre)
+            val icono = circulo(c, nombre, foto)
             val atajo = android.content.pm.ShortcutInfo.Builder(c, "chat_$chat").setLongLived(true).setShortLabel(nombre.ifBlank { "Chat" })
                 .setIcon(icono).setPerson(Person.Builder().setName(nombre).setIcon(icono).build())
                 .setIntent(Intent(c, ChatActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra("chat", chat))
@@ -170,12 +225,33 @@ object Notificaciones {
         } catch (_: Exception) { }
     }
 
+    /** 📚 Resumen que agrupa todos los chats en uno solo y ordenado ("3 mensajes de 2 chats"). */
+    private fun resumen(c: Context) {
+        val chats = historial.filterValues { l -> l.any { it.quien != "Tú" } }
+        if (chats.size < 2) { try { nm(c).cancel(RESUMEN) } catch (_: Exception) { }; return }
+        val total = chats.values.sumOf { l -> l.count { it.quien != "Tú" } }
+        val inbox = Notification.InboxStyle().setSummaryText("$total mensajes de ${chats.size} chats")
+        for (l in chats.values) l.lastOrNull { it.quien != "Tú" }?.let { inbox.addLine("${it.quien}: ${it.texto}") }
+        val abrir = PendingIntent.getActivity(c, RESUMEN, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(c, CANAL_MENSAJES).setSmallIcon(R.drawable.ic_chatburbuja).setColor(ROSA)
+            .setStyle(inbox).setContentTitle("AsunaChat").setContentText("$total mensajes nuevos").setContentIntent(abrir)
+            .setGroup("chats").setGroupSummary(true).setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN).setAutoCancel(true).build()
+        try { nm(c).notify(RESUMEN, n) } catch (_: Exception) { }
+    }
+    private const val RESUMEN = 999_999
+
     /** Se abrió el chat (o se marcó leído): se quita su notificación. */
-    fun limpiar(c: Context, chat: Int) { historial.remove(chat); try { nm(c).cancel(chat) } catch (_: Exception) { } }
+    fun limpiar(c: Context, chat: Int) {
+        historial.remove(chat)
+        // 🫧 Si el chat está en burbuja, NO se quita (quitar la notificación cierra la burbuja)
+        val enBurbuja = Build.VERSION.SDK_INT >= 30 && try { nm(c).activeNotifications.any { it.id == chat && (it.notification.flags and Notification.FLAG_BUBBLE) != 0 } } catch (_: Exception) { false }
+        if (!enBurbuja) try { nm(c).cancel(chat) } catch (_: Exception) { }
+        resumen(c)
+    }
 
     /** Después de responder desde la notificación: se agrega "Tú: …" y se actualiza sin sonar. */
     fun agregarMio(c: Context, chat: Int, texto: String) {
-        historial.getOrPut(chat) { mutableListOf() }.add(Triple("Tú", texto, System.currentTimeMillis()))
+        historial.getOrPut(chat) { mutableListOf() }.add(Msj("Tú", texto, System.currentTimeMillis()))
         pintarMensajes(c, chat, sonar = false)
     }
 

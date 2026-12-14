@@ -101,17 +101,46 @@ object Musica {
     // ---------- ▶️ Reproductor (uno solo para toda la app) ----------
     private var jugador: MediaPlayer? = null
     var sonando: String? = null; private set
-    fun sonar(audio: String, alEmpezar: () -> Unit = {}) {
-        parar()
-        sonando = audio
-        jugador = MediaPlayer().apply {
-            setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-            isLooping = true
-            setOnPreparedListener { if (sonando == audio) { it.start(); alEmpezar() } }
-            setOnErrorListener { _, _, _ -> sonando = null; true }
-            try { setDataSource(audio); prepareAsync() } catch (_: Exception) { sonando = null }
-        }
+    var carpeta: java.io.File? = null
+
+    /** ⬇️ Archivo de la canción ya descargada en el celular (se baja completa una sola vez). */
+    private fun archivo(audio: String) = carpeta?.let { java.io.File(it, "m" + audio.hashCode().toUInt().toString() + ".m4a") }
+    fun descargada(audio: String) = archivo(audio)?.let { it.exists() && it.length() > 1000 } == true
+    /** Baja la canción completa (en otro hilo). true = ya está en el celular. */
+    fun descargar(audio: String): Boolean {
+        val f = archivo(audio) ?: return false
+        if (f.exists() && f.length() > 1000) return true
+        return try {
+            val tmp = java.io.File(f.path + ".tmp")
+            (URL(audio).openConnection() as HttpURLConnection).run { connectTimeout = 8000; readTimeout = 15000
+                if (responseCode != 200) return false
+                inputStream.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } } }
+            tmp.renameTo(f)
+        } catch (_: Exception) { false }
     }
+
+    /** ▶️ Suena la canción SOLO cuando ya está descargada completa (no se corta a medias). */
+    fun sonar(c: Context, audio: String, alEmpezar: () -> Unit = {}, alFallar: () -> Unit = {}) {
+        parar()
+        if (carpeta == null) carpeta = java.io.File(c.cacheDir, "musica").apply { mkdirs() }
+        sonando = audio
+        Thread {
+            val ok = descargar(audio)
+            principal.post {
+                if (sonando != audio) return@post
+                if (!ok) { sonando = null; alFallar(); return@post }
+                jugador = MediaPlayer().apply {
+                    setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    isLooping = true
+                    setOnPreparedListener { if (sonando == audio) { it.start(); alEmpezar() } }
+                    setOnErrorListener { _, _, _ -> sonando = null; alFallar(); true }
+                    try { setDataSource(archivo(audio)!!.path); prepareAsync() } catch (_: Exception) { sonando = null; alFallar() }
+                }
+            }
+        }.start()
+    }
+    /** Baja de una vez la canción del siguiente estado, para que no haya que esperar. */
+    fun precargar(c: Context, audio: String) { if (carpeta == null) carpeta = java.io.File(c.cacheDir, "musica").apply { mkdirs() }; Thread { descargar(audio) }.start() }
     fun posicion(): Int = try { jugador?.takeIf { it.isPlaying }?.currentPosition ?: -1 } catch (_: Exception) { -1 }
     fun pausar(si: Boolean) { try { if (si) jugador?.pause() else jugador?.start() } catch (_: Exception) { } }
     fun parar() { sonando = null; try { jugador?.release() } catch (_: Exception) { }; jugador = null }
@@ -165,7 +194,7 @@ object Musica {
             addView(boton, FrameLayout.LayoutParams(Ui.dp(a, 20), Ui.dp(a, 20), Gravity.CENTER))
             setOnClickListener {
                 if (sonando == m.optString("audio")) { parar(); boton.setImageResource(R.drawable.ic_play) }
-                else { sonar(m.optString("audio")); boton.setImageResource(R.drawable.ic_pausa) }
+                else { boton.setImageResource(R.drawable.ic_pausa); sonar(a, m.optString("audio"), alFallar = { boton.setImageResource(R.drawable.ic_play) }) }
             } }, LinearLayout.LayoutParams(Ui.dp(a, 38), Ui.dp(a, 38)))
         setOnClickListener { elegida(m) }
     }
@@ -240,7 +269,11 @@ class TarjetaMusica(c: Context, private val m: JSONObject, conLetra: Boolean = t
         }
     }
 
-    fun iniciar() { activa = true; Musica.sonar(m.optString("audio")); h.removeCallbacks(tic); h.post(tic) }
+    /** Empieza cuando la canción ya está descargada: [listo] avisa (true = suena, false = no se pudo). */
+    fun iniciar(listo: (Boolean) -> Unit = {}) {
+        activa = true; h.removeCallbacks(tic)
+        Musica.sonar(context, m.optString("audio"), alEmpezar = { if (activa) { h.post(tic); listo(true) } }, alFallar = { listo(false) })
+    }
     fun pausar(si: Boolean) = Musica.pausar(si)
     fun parar() { activa = false; h.removeCallbacks(tic); if (Musica.sonando == m.optString("audio")) Musica.parar() }
     override fun onDetachedFromWindow() { super.onDetachedFromWindow(); parar() }
