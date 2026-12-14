@@ -178,7 +178,7 @@ class PanelOwnerActivity : Activity() {
         val c = Ui.columna(this)
         val estado = when { st.optBoolean("conectado") -> "🟢 Conectado: el bot responde en AsunaChat"; st.optBoolean("vinculado") -> "🟡 Vinculado, pero el bot no está conectado ahora"; else -> "⚪ Sin vincular" }
         c.addView(Ui.texto(this, estado, 15f, Color.WHITE, true).apply { setPadding(0, 0, 0, Ui.dp(context, 10)) })
-        c.addView(Ui.texto(this, "Con el bot vinculado, la gente le escribe a @asunabot (o lo agregas a un grupo) y usa todos los comandos igual que en WhatsApp: #menu, #s, stickers con sonido, juegos y dinero (con su mismo número).", 13f, Ui.GRIS))
+        c.addView(Ui.texto(this, "Con el bot vinculado, la gente le escribe al bot (o lo agregas a un grupo) y usa todos los comandos igual que en WhatsApp: #menu, #s, stickers con sonido, juegos y dinero (con su mismo número).", 13f, Ui.GRIS))
         var d: android.app.Dialog? = null
         c.addView(botonPanel("🔗 Vincular con código") { d?.dismiss(); pedirCodigoBot() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 14) })
         if (st.optBoolean("vinculado")) c.addView(botonPanel("⛔ Desvincular") { d?.dismiss()
