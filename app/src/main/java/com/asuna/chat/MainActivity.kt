@@ -50,6 +50,15 @@ class MainActivity : Activity() {
         Api.iniciar(this)
         if (!Api.hayCuenta()) { startActivity(Intent(this, EntrarActivity::class.java)); finish(); return }
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        // 📞 Android 14+: para que la llamada salga en pantalla completa con el celular bloqueado hay que dar este permiso (se pide una vez)
+        if (Build.VERSION.SDK_INT >= 34 && !getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent()
+            && !Api.prefs.getBoolean("pidioPantallaLlamadas", false)) {
+            Api.prefs.edit().putBoolean("pidioPantallaLlamadas", true).apply()
+            Ui.dialogo(this, "📞 Llamadas con el celular bloqueado", Ui.texto(this, "Activa el permiso para que las llamadas de AsunaChat se vean en pantalla completa y puedas contestar aunque el celular esté bloqueado.", 15f),
+                "Activar", "Ahora no", alPrimario = {
+                    try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:$packageName"))) } catch (_: Exception) { }
+                })
+        }
 
         // Fondo oscuro con manchas suaves (estilo vidrio)
         raiz = FrameLayout(this).apply { background = resources.getDrawable(R.drawable.fondo_inicio, theme) }
