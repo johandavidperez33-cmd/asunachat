@@ -24,6 +24,7 @@ class ChatActivity : Activity() {
     private var chat = JSONObject()
     private lateinit var titulo: TextView
     private lateinit var subtitulo: TextView
+    private lateinit var fotoBarra: FrameLayout
     private lateinit var lista: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var campo: android.widget.EditText
@@ -63,6 +64,9 @@ class ChatActivity : Activity() {
         textos.addView(t, LinearLayout.LayoutParams(-1, -2))
         subtitulo = Ui.texto(this, "", 12f, Ui.GRIS)
         textos.addView(subtitulo)
+        fotoBarra = FrameLayout(this).apply { setOnClickListener { startActivity(Intent(this@ChatActivity, InfoChatActivity::class.java).putExtra("chat", chatId)) } }
+        barra.addView(fotoBarra, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@ChatActivity, 10) })
+        textos.setOnClickListener { startActivity(Intent(this@ChatActivity, InfoChatActivity::class.java).putExtra("chat", chatId)) }
         barra.addView(textos, LinearLayout.LayoutParams(0, -2, 1f))
         fun iconoBarra(ic: Int, hacer: (View) -> Unit) = barra.addView(Ui.icono(this, ic, Ui.TEXTO, 22).apply {
             setPadding(Ui.dp(context, 9), Ui.dp(context, 8), Ui.dp(context, 9), Ui.dp(context, 8)); setOnClickListener { hacer(it) }
@@ -197,6 +201,12 @@ class ChatActivity : Activity() {
     private fun cargarInfo(): Unit = enFondo({ Api.get("/api/chats/$chatId") }) { r ->
         chat = r.getJSONObject("chat")
         titulo.text = chat.optString("nombre")
+        fotoBarra.removeAllViews()
+        fotoBarra.addView(Ui.avatar(this, 40, chat.optString("nombre"), chat.optString("foto").ifEmpty { null }))
+        chat.optJSONObject("otro")?.takeIf { chat.optString("tipo") != "grupo" }?.let { o ->
+            fotoBarra.addView(View(this).apply { background = Ui.fondo(if (o.optBoolean("enLinea")) 0xFF2ECC71.toInt() else 0xFFFF453A.toInt(), Ui.dp(context, 6).toFloat()).apply { setStroke(Ui.dp(context, 2), Ui.PANEL) } },
+                FrameLayout.LayoutParams(Ui.dp(this, 12), Ui.dp(this, 12), Gravity.BOTTOM or Gravity.END))
+        }
         subtituloBase = if (chat.optString("tipo") == "grupo") {
             val ms = r.getJSONArray("miembros")
             (0 until ms.length()).joinToString(", ") { ms.getJSONObject(it).optString("nombre") }
@@ -450,12 +460,12 @@ class ChatActivity : Activity() {
         // Acciones: círculos blancos con nombre
         val acciones = Ui.fila(this).apply { visibility = View.GONE; setPadding(0, Ui.dp(context, 10), 0, 0) }
         fun accion(icono: Int, nombre: String, hacer: () -> Unit) = acciones.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(Ui.dp(context, 7), 0, Ui.dp(context, 7), 0)
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(Ui.dp(context, 4), 0, Ui.dp(context, 4), 0)
             addView(FrameLayout(context).apply {
-                background = Ui.fondo(0xFFF2F2F2.toInt(), Ui.dp(context, 25).toFloat())
-                addView(Ui.icono(context, icono, Ui.NEGRO, 22), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-            }, LinearLayout.LayoutParams(Ui.dp(context, 50), Ui.dp(context, 50)))
-            addView(Ui.texto(context, nombre, 11f, Color.WHITE).apply { setPadding(0, Ui.dp(context, 4), 0, 0) })
+                background = Ui.fondo(0xFFF2F2F2.toInt(), Ui.dp(context, 23).toFloat())
+                addView(Ui.icono(context, icono, Ui.NEGRO, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            }, LinearLayout.LayoutParams(Ui.dp(context, 46), Ui.dp(context, 46)))
+            addView(Ui.texto(context, nombre, 10.5f, Color.WHITE).apply { gravity = Gravity.CENTER; maxLines = 1; setPadding(0, Ui.dp(context, 4), 0, 0) }, LinearLayout.LayoutParams(Ui.dp(context, 58), -2))
             setOnClickListener { cerrarMenu(); hacer() }
         })
         accion(R.drawable.ic_responder, "Responder") { responder(m) }
@@ -475,7 +485,10 @@ class ChatActivity : Activity() {
                 .setPositiveButton("Borrar") { _, _ -> enFondo({ Api.post("/api/mensajes/${m.optInt("id")}/borrar") }) }
                 .setNegativeButton("Cancelar", null).show()
         }
-        pila.addView(acciones)
+        pila.addView(android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; clipToPadding = false
+            addView(acciones)
+        }, LinearLayout.LayoutParams(-2, -2))
 
         capa.addView(pila, FrameLayout.LayoutParams(-2, -2, lado or Gravity.TOP))
         raiz.addView(capa, FrameLayout.LayoutParams(-1, -1))
@@ -822,7 +835,7 @@ class ChatActivity : Activity() {
                 setOutputFile(f.absolutePath); prepare(); start()
             }
             archivoVoz = f; inicioVoz = System.currentTimeMillis()
-            botonEnviar.animate().scaleX(1.35f).scaleY(1.35f).setDuration(120).start()
+            botonEnviar.animate().scaleX(1.1f).scaleY(1.1f).setDuration(120).start()
             cajaCampo.visibility = View.GONE; botonMas.visibility = View.GONE; cajaGrabando.visibility = View.VISIBLE
             reloj.post(tic)
             (getSystemService(VIBRATOR_SERVICE) as? android.os.Vibrator)?.vibrate(android.os.VibrationEffect.createOneShot(30, 80))

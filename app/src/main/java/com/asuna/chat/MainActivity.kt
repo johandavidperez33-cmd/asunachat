@@ -205,19 +205,26 @@ class MainActivity : Activity() {
     }
 
     /** Tarjeta de vidrio de una fila (chat o estado). */
-    private fun tarjeta(nombre: String, foto: String?, titulo: String, sub: String, hora: String, sinLeer: Int, accion: () -> Unit): View {
+    private fun tarjeta(nombre: String, foto: String?, titulo: String, sub: String, hora: String, sinLeer: Int, enLinea: Boolean? = null, accion: () -> Unit): View {
         val f = Ui.fila(this).apply {
             background = vidrio(Ui.dp(context, 22).toFloat()); setPadding(Ui.dp(context, 12), Ui.dp(context, 11), Ui.dp(context, 14), Ui.dp(context, 11))
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(context, 8) }
             setOnClickListener { accion() }
         }
-        f.addView(Ui.avatar(this, 48, nombre, foto))
+        // Foto con puntito: verde = en línea, rojo = desconectado
+        f.addView(FrameLayout(this).apply {
+            addView(Ui.avatar(context, 48, nombre, foto))
+            if (enLinea != null) addView(View(context).apply {
+                background = Ui.fondo(if (enLinea) 0xFF2ECC71.toInt() else 0xFFFF453A.toInt(), Ui.dp(context, 7).toFloat()).apply { setStroke(Ui.dp(context, 2), 0xFF141416.toInt()) }
+            }, FrameLayout.LayoutParams(Ui.dp(context, 14), Ui.dp(context, 14), Gravity.BOTTOM or Gravity.END))
+        })
         val medio = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 8), 0) }
         medio.addView(Ui.texto(this, titulo, 15.5f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         medio.addView(Ui.texto(this, sub, 13.5f, 0xFFC8C8C8.toInt()).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         f.addView(medio, LinearLayout.LayoutParams(0, -2, 1f))
         val der = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
         der.addView(Ui.texto(this, hora, 12f, 0xFFDDDDDD.toInt()))
+        if (enLinea == true) der.addView(Ui.texto(this, "en línea", 11.5f, 0xFF2ECC71.toInt()))
         if (sinLeer > 0) der.addView(Ui.texto(this, "$sinLeer", 12f, Ui.NEGRO, true).apply {
             gravity = Gravity.CENTER; minWidth = Ui.dp(context, 22); background = Ui.fondo(Color.WHITE, Ui.dp(context, 11).toFloat())
             setPadding(Ui.dp(context, 6), Ui.dp(context, 1), Ui.dp(context, 6), Ui.dp(context, 1))
@@ -366,7 +373,8 @@ class MainActivity : Activity() {
             val id = c.optInt("id")
             val marcas = (if (id.toString() in fijados) "📌 " else "") + (if (id.toString() in callados) "🔕 " else "")
             val t = tarjeta(c.optString("nombre"), c.optString("foto").ifEmpty { null }, c.optString("nombre"), vista,
-                marcas + (u?.let { Ui.horaCorta(it.optLong("creado")) } ?: ""), c.optInt("sinLeer")) {
+                marcas + (u?.let { Ui.horaCorta(it.optLong("creado")) } ?: ""), c.optInt("sinLeer"),
+                c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }?.optBoolean("enLinea")) {
                 if (seleccion.isNotEmpty()) alternarSeleccion(id)
                 else startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id)) }
             t.setOnLongClickListener { alternarSeleccion(id); true }
