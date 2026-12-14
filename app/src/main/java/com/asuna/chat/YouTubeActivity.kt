@@ -1,123 +1,111 @@
 package com.asuna.chat
 
 import android.app.Activity
-import android.content.Intent
-import android.net.Uri
-import android.os.Bundle
-import android.view.Gravity
 import android.view.View
 import android.webkit.*
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 
-/** Página oficial en primer plano. No se extraen resultados ni audio. */
-class YouTubeActivity : Activity() {
-    private var web: WebView? = null
-    private lateinit var consulta: String
-    private var musica = false
+/** Buscador oficial y reproductor visible dentro de la pestaña Música. */
+internal class PanelYouTube(
+    private val a: Activity, consulta: String, musica: Boolean, cerrar: () -> Unit
+) : LinearLayout(a) {
+    private val web = WebView(a)
+    private val busqueda = BusquedaYouTube.url(consulta, musica)
+    private val progreso = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal)
+    private val aviso = Ui.texto(a, "No se pudo cargar YouTube. Toca para reintentar.", 14f)
+    private var actual: String? = null
+    private var liberado = false
 
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
-        consulta = intent.getStringExtra("consulta").orEmpty().trim()
-        if (consulta.isEmpty()) { finish(); return }
-        musica = state?.getBoolean("musica") ?: intent.getBooleanExtra("musica", false)
-        val panel = Ui.columna(this, 0).apply { setBackgroundColor(Ui.FONDO) }
-        val barra = Ui.fila(this)
-        fun boton(t: String, accion: () -> Unit) = Ui.texto(this, t, 14f, Ui.TEXTO, true).apply {
-            gravity = Gravity.CENTER
-            setOnClickListener { accion() }
-            barra.addView(this, LinearLayout.LayoutParams(0, Ui.dp(context, 52), 1f))
-        }
-        boton("‹ Asuna") { finish() }
-        fun alternativo() = if (musica) "YouTube" else "YT Music"
-        val cambiar = boton(alternativo()) {
-            musica = !musica
-            cargar()
-        }
-        boton("Abrir app ↗") { externo(direccion()) }
-        panel.addView(barra)
-        val progreso = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
-        panel.addView(progreso, LinearLayout.LayoutParams(-1, Ui.dp(this, 3)))
-        val aviso = Ui.texto(this, "No se pudo cargar la página. Toca para reintentar o usa Abrir app.", 15f).apply {
-            gravity = Gravity.CENTER
-            setPadding(18, 24, 18, 24)
-            visibility = View.GONE
-            setOnClickListener { cargar() }
-        }
-        panel.addView(aviso)
-        setContentView(panel)
-        val vista = runCatching { WebView(this) }.getOrNull()
-        if (vista == null) { externo(direccion()); finish(); return }
-        web = vista
-        panel.addView(vista, LinearLayout.LayoutParams(-1, 0, 1f))
-        vista.settings.apply {
+    init {
+        orientation = VERTICAL
+        addView(Ui.fila(a).apply {
+            addView(Ui.boton(a, "‹ Resultados", false) { resultados() }, LayoutParams(0, -2, 1f))
+            addView(Ui.boton(a, "Cerrar", false) { cerrar() }, LayoutParams(-2, -2))
+        })
+        addView(progreso, LayoutParams(-1, Ui.dp(a, 3)))
+        aviso.visibility = GONE
+        aviso.setOnClickListener { actual?.let { reproducir(it) } ?: resultados() }
+        addView(aviso)
+        addView(web, LayoutParams(-1, 0, 1f))
+        web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             mediaPlaybackRequiresUserGesture = true
+            javaScriptCanOpenWindowsAutomatically = false
         }
-        vista.webChromeClient = object : WebChromeClient() {
+        web.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, n: Int) {
                 progreso.progress = n
                 progreso.visibility = if (n == 100) View.INVISIBLE else View.VISIBLE
             }
         }
-        vista.webViewClient = object : WebViewClient() {
-            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                cambiar.text = alternativo()
-                aviso.visibility = View.GONE
-            }
+        web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                 val u = req.url
                 if (!req.isForMainFrame) return u.scheme != "https"
-                if (BusquedaYouTube.integrada(u.scheme, u.host)) return false
-                if (req.hasGesture() && u.scheme == "https") externo(u.toString())
-                else aviso.visibility = View.VISIBLE
+                val id = BusquedaYouTube.videoId(u.toString())
+                if (id != null) {
+                    if (id != actual) reproducir(id)
+                    return true
+                }
+                if (actual == null && BusquedaYouTube.integrada(u.scheme, u.host)) return false
+                if (req.hasGesture()) Ui.aviso(a, "Este enlace no está disponible dentro de Asuna Music")
                 return true
             }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String, reload: Boolean) {
+                // YouTube también cambia el vídeo sin recargar la página.
+                if (actual != null) return
+                val id = BusquedaYouTube.videoId(url) ?: return
+                view.post { if (!liberado && actual == null && web.url == url) reproducir(id) }
+            }
+
             override fun onReceivedError(view: WebView, req: WebResourceRequest, error: WebResourceError) {
-                if (req.isForMainFrame) aviso.visibility = View.VISIBLE
+                if (req.isForMainFrame) aviso.visibility = VISIBLE
             }
             override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, response: WebResourceResponse) {
-                if (req.isForMainFrame) aviso.visibility = View.VISIBLE
+                if (req.isForMainFrame) aviso.visibility = VISIBLE
             }
         }
-        cargar()
+        BusquedaYouTube.videoId(consulta)?.let { reproducir(it) } ?: resultados()
     }
 
-    private fun direccion() = BusquedaYouTube.url(consulta, musica)
-    private fun cargar() { web?.loadUrl(direccion()) }
-
-    private fun externo(url: String) {
-        val enlace = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        if (url == direccion()) {
-            val paquete = if (musica) "com.google.android.apps.youtube.music" else "com.google.android.youtube"
-            if (runCatching { startActivity(Intent(enlace).setPackage(paquete)) }.isSuccess) return
-        }
-        runCatching { startActivity(enlace) }.onFailure { Ui.aviso(this, "No hay navegador disponible") }
+    private fun resultados() {
+        actual = null
+        aviso.visibility = GONE
+        web.loadUrl(busqueda)
     }
 
-    override fun onSaveInstanceState(out: Bundle) {
-        out.putBoolean("musica", musica)
-        super.onSaveInstanceState(out)
+    private fun reproducir(id: String) {
+        if (liberado || ServicioMusica.enLlamada) return
+        actual = id
+        aviso.visibility = GONE
+        // Identidad de la aplicación para el Referer del reproductor de YouTube.
+        val base = "https://${a.packageName}/"
+        val html = """
+            <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+            <meta name="referrer" content="strict-origin-when-cross-origin">
+            <style>body{margin:0;background:#101010}iframe{border:0;width:100%;height:100vh;min-height:200px}</style>
+            <iframe title="YouTube" src="https://www.youtube.com/embed/$id?playsinline=1&amp;fs=0"
+                allow="encrypted-media; picture-in-picture"></iframe>
+        """.trimIndent()
+        web.loadDataWithBaseURL(base, html, "text/html", "UTF-8", null)
     }
 
-    override fun onBackPressed() {
-        val vista = web
-        if (vista != null && vista.canGoBack()) vista.goBack() else finish()
+    fun atras(): Boolean {
+        if (actual == null) return false
+        resultados()
+        return true
     }
 
-    override fun onPause() { web?.onPause(); super.onPause() }
-    override fun onResume() { super.onResume(); web?.onResume() }
-    override fun onDestroy() {
-        web?.let {
-            (it.parent as? android.view.ViewGroup)?.removeView(it)
-            it.stopLoading()
-            it.destroy()
-        }
-        web = null
-        super.onDestroy()
+    fun liberar() {
+        liberado = true
+        web.stopLoading()
+        removeView(web)
+        web.destroy()
     }
 }

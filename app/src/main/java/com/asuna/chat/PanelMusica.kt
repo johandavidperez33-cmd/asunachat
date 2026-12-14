@@ -49,11 +49,13 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     override fun onDetachedFromWindow() {
         generacion++
         removeCallbacks(consultar)
+        cerrarVideo()
         ejecutor.shutdownNow()
         super.onDetachedFromWindow()
     }
 
     private fun actualizar() {
+        cerrarVideo()
         removeCallbacks(consultar)
         solicitud?.cancel(true)
         generacion++
@@ -102,13 +104,37 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         }
     }
 
+    private var video: PanelYouTube? = null
+
+    fun cerrarVideo(): Boolean {
+        val panel = video ?: return false
+        video = null
+        panel.liberar()
+        removeView(panel)
+        scroll.visibility = VISIBLE
+        return true
+    }
+
+    fun volverVideo(): Boolean = video?.atras() == true || cerrarVideo()
+
     private fun youtube(nombre: String) {
         val q = buscar.text.toString().trim()
         if (q.isEmpty()) return
         if (ServicioMusica.enLlamada) return Ui.aviso(a, "Termina la llamada para escuchar música")
+        cerrarVideo()
+        a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            .hideSoftInputFromWindow(buscar.windowToken, 0)
+        buscar.clearFocus()
+        val panel = runCatching {
+            PanelYouTube(a, q, nombre == BusquedaYouTube.MUSICA) { cerrarVideo() }
+        }.getOrElse {
+            Ui.aviso(a, "Actualiza Android System WebView para reproducir YouTube aquí")
+            return
+        }
         ServicioMusica.interrumpir()
-        a.startActivity(Intent(a, YouTubeActivity::class.java)
-            .putExtra("consulta", q).putExtra("musica", nombre == BusquedaYouTube.MUSICA))
+        video = panel
+        scroll.visibility = GONE
+        addView(panel, LayoutParams(-1, 0, 1f))
     }
 
     private fun externo(url: String) {

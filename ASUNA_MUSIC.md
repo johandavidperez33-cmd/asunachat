@@ -15,9 +15,11 @@ Toca una pista para reproducir los resultados actuales. La portada del minirrepr
 - [Apple iTunes Search](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/), resultados con enlaces al servicio oficial. La reproducción externa puede requerir cuenta o suscripción.
 - JSON-java 20240303, solo para pruebas JVM.
 
-**Explorar** muestra tendencias de Audius cuando el campo está vacío. Al escribir, las tendencias se ocultan. Al pulsar Buscar se abre la página oficial de resultados de YouTube en una vista web de AsunaChat. La pestaña YouTube Music permite buscar directamente en ese servicio. **Abrir app** envía la búsqueda a la aplicación oficial o al navegador. El servicio puede exigir inicio de sesión o limitar la reproducción. El audio de YouTube se reproduce en su propia página y no se incorpora al minirreproductor, a las listas ni a la reproducción en segundo plano.
+**Explorar** muestra tendencias de Audius cuando el campo está vacío. Al pulsar Buscar, el panel de Música carga los resultados oficiales de YouTube o YouTube Music. Al seleccionar un vídeo compatible aparece el reproductor oficial en esa misma pestaña. También puedes pegar un enlace de vídeo en el buscador. Pulsa el botón de reproducción del vídeo para empezar.
 
-La búsqueda integrada requiere Android System WebView y conexión a Internet. Al abrirla, Asuna pausa su reproductor. Para regresar, pulsa **‹ Asuna**. Desliza la fila de filtros para elegir un proveedor. **Más** amplía los resultados de Audius y radio. La cola contiene hasta 50 pistas alrededor de la seleccionada para limitar el uso de memoria.
+La búsqueda requiere Android System WebView y conexión a Internet. Se pausa el reproductor nativo al entrar en el panel. YouTube se cierra al salir de Música o al pasar la app a segundo plano. El audio de YouTube no se incorpora al minirreproductor ni se extrae del vídeo. El proveedor puede restringir la reproducción integrada. El panel no abre aplicaciones externas automáticamente.
+
+Desliza la fila de filtros para elegir un proveedor. **Más** amplía los resultados de Audius y radio. La cola contiene hasta 50 pistas alrededor de la seleccionada para limitar el uso de memoria.
 
 Al buscar en Audius, Radio o Apple Music, la consulta se envía directamente al proveedor correspondiente tras una breve pausa. Los botones ↗ abren búsquedas externas en el servicio elegido. Mi música, Incompetech, favoritos y listas filtran localmente. No se añadieron rutas al servidor ni se modificó la música de estados y notas.
 

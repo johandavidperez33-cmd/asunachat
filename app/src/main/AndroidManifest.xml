@@ -32,7 +32,6 @@
             </intent-filter>
         </activity>
         <activity android:name=".AsunaBrowserActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".YouTubeActivity" android:exported="false" />
         <activity android:name=".EntrarActivity" />
         <activity android:name=".ChatActivity" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".BurbujaActivity" android:windowSoftInputMode="adjustResize" android:allowEmbedded="true"

@@ -229,7 +229,7 @@ class MainActivity : Activity() {
         Actualizador.revisar(this)
     }
 
-    override fun onPause() { super.onPause(); reintento.removeCallbacks(reintentar) }
+    override fun onPause() { if (::musica.isInitialized) musica.cerrarVideo(); super.onPause(); reintento.removeCallbacks(reintentar) }
     override fun onResume() { super.onResume(); if (Api.hayCuenta()) {
         if (ultimosChats.length() == 0) try {
             cache.getString("chats", null)?.let { ultimosChats = JSONArray(it) }
@@ -339,7 +339,7 @@ class MainActivity : Activity() {
     private fun elegirPestana(i: Int, cargarAhora: Boolean = true) {
         pestana = i; verArchivados = false
         musica.visibility = if (i == 4) View.VISIBLE else View.GONE
-        if (i == 4) musica.abrir()
+        if (i == 4) musica.abrir() else musica.cerrarVideo()
         secciones.visibility = if (i == 4) View.GONE else View.VISIBLE
         botonMas.visibility = secciones.visibility
         botonIA?.visibility = secciones.visibility
@@ -662,7 +662,7 @@ class MainActivity : Activity() {
         return (c.optJSONObject("ultimo")?.optLong("creado") ?: 0) <= desde
     }
 
-    override fun onBackPressed() { when { seleccion.isNotEmpty() -> salirSeleccion(); pestana == 4 -> elegirPestana(0); abanico != null -> cerrarAbanico(); verArchivados -> { verArchivados = false; pintarLista() }; else -> super.onBackPressed() } }
+    override fun onBackPressed() { when { seleccion.isNotEmpty() -> salirSeleccion(); pestana == 4 -> if (!musica.volverVideo()) elegirPestana(0); abanico != null -> cerrarAbanico(); verArchivados -> { verArchivados = false; pintarLista() }; else -> super.onBackPressed() } }
 
     private fun pintarChats(chats0: JSONArray, siVacio: String = "Todavía no tienes chats.\nToca + para escribirle a alguien o crear un grupo.") {
         lista.removeAllViews()
