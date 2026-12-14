@@ -509,11 +509,19 @@ const BOT_ID = (() => {
     let nombre = viejo ? 'botcamaleon' : 'asunabot';
     for (let i = 2; q('SELECT 1 FROM usuarios WHERE usuario = ?').get(nombre); i++) nombre = 'botcamaleon' + i;
     const id = Number(q('INSERT INTO usuarios (usuario, nombre, clave, creado, info) VALUES (?,?,?,?,?)')
-        .run(nombre, 'Bot Camaleón 🤖', cifrarClave(aleatorio(24)), ahora(), 'Escribe #menu para ver todo lo que sé hacer').lastInsertRowid);
+        .run(nombre, 'Asuna Bot 🤖', cifrarClave(aleatorio(24)), ahora(), 'Escribe #menu para ver todo lo que sé hacer').lastInsertRowid);
     guardarAjuste('bot_id', id);
     return id;
 })();
 const BOT_USUARIO = q('SELECT usuario FROM usuarios WHERE id = ?').get(BOT_ID).usuario;
+// El bot se llama "Asuna Bot" (antes salía "Bot Camaleón"); el owner lo puede cambiar en el panel 👑
+q("UPDATE usuarios SET nombre = 'Asuna Bot 🤖' WHERE id = ? AND nombre = 'Bot Camaleón 🤖'").run(BOT_ID);
+ruta('POST', '/api/owner/bot/nombre', ({ yo, cuerpo }) => {
+    soloOwner(yo);
+    const nombre = texto(cuerpo.nombre, 1, 40, 'Nombre');
+    q('UPDATE usuarios SET nombre = ? WHERE id = ?').run(nombre, BOT_ID);
+    return { ok: true, nombre };
+});
 const codigosBot = new Map();   // código → vence (ms)
 ruta('POST', '/api/owner/bot/codigo', ({ yo }) => {
     soloOwner(yo);
@@ -523,7 +531,8 @@ ruta('POST', '/api/owner/bot/codigo', ({ yo }) => {
 });
 ruta('GET', '/api/owner/bot', ({ yo }) => {
     soloOwner(yo);
-    return { vinculado: !!q('SELECT 1 FROM sesiones WHERE usuario_id = ?').get(BOT_ID), conectado: conexiones.has(BOT_ID), usuario: BOT_USUARIO };
+    return { vinculado: !!q('SELECT 1 FROM sesiones WHERE usuario_id = ?').get(BOT_ID), conectado: conexiones.has(BOT_ID), usuario: BOT_USUARIO,
+        nombre: q('SELECT nombre FROM usuarios WHERE id = ?').get(BOT_ID)?.nombre };
 });
 ruta('POST', '/api/owner/bot/desvincular', ({ yo }) => {
     soloOwner(yo);
