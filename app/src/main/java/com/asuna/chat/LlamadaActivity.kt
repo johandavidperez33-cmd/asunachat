@@ -369,10 +369,19 @@ class LlamadaActivity : Activity() {
                 val fuente = f.createVideoSource(false)
                 fuente.setVideoProcessor(filtro)
                 camara!!.initialize(ayudante, applicationContext, fuente.capturerObserver)
-                camara!!.startCapture(1280, 720, 30)
+                // 🎥 Máxima calidad fluida: la mejor resolución de la cámara hasta Full HD (1080p) a 30 cuadros.
+                // (4K se traba en datos móviles y calienta el celular; 1080p se ve nítido y va rápido)
+                val formatos = try { enum.getSupportedFormats(nombre) } catch (_: Exception) { null }
+                val mejor = formatos?.filter { it.width <= 1920 && it.height <= 1080 && it.framerate.max >= 30000 }?.maxByOrNull { it.width * it.height }
+                camara!!.startCapture(mejor?.width ?: 1280, mejor?.height ?: 720, 30)
                 pistaVideo = f.createVideoTrack("video0", fuente)
                 ponerVistas()
-                pc?.addTrack(pistaVideo, listOf("asuna"))
+                val emisor = pc?.addTrack(pistaVideo, listOf("asuna"))
+                // Más datos para el video (hasta 6 Mbps) y, si la red se pone lenta, baja la nitidez antes que congelarse
+                try { emisor?.let { e -> val p = e.parameters
+                    p.encodings.forEach { it.maxBitrateBps = 6_000_000; it.minBitrateBps = 600_000; it.maxFramerate = 30 }
+                    p.degradationPreference = org.webrtc.RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
+                    e.parameters = p } } catch (_: Exception) { }
                 cerca.visibility = View.VISIBLE
             }
         }
