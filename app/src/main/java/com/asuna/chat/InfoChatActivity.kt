@@ -28,7 +28,7 @@ class InfoChatActivity : Activity() {
         cargar()
     }
 
-    private fun cargar() = enFondo({ Api.get("/api/chats/$chatId") }) { r -> pintar(r) }
+    private fun cargar(): Unit = enFondo({ Api.get("/api/chats/$chatId") }) { r -> pintar(r) }
 
     private fun pintar(r: JSONObject) {
         col.removeAllViews()

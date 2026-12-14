@@ -99,7 +99,7 @@ class ChatActivity : Activity() {
     override fun onPause() { super.onPause(); if (Eventos.chatAbierto == chatId) Eventos.chatAbierto = 0 }
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente) }
 
-    private fun cargarInfo() = enFondo({ Api.get("/api/chats/$chatId") }) { r ->
+    private fun cargarInfo(): Unit = enFondo({ Api.get("/api/chats/$chatId") }) { r ->
         chat = r.getJSONObject("chat")
         titulo.text = chat.optString("nombre")
         subtituloBase = if (chat.optString("tipo") == "grupo") {
@@ -117,7 +117,7 @@ class ChatActivity : Activity() {
         else -> "@" + o.optString("usuario")
     }
 
-    private fun cargarMensajes(antes: Int = 0) = enFondo({ Api.get("/api/chats/$chatId/mensajes" + if (antes > 0) "?antes=$antes" else "").getJSONArray("mensajes") }) { ms ->
+    private fun cargarMensajes(antes: Int = 0): Unit = enFondo({ Api.get("/api/chats/$chatId/mensajes" + if (antes > 0) "?antes=$antes" else "").getJSONArray("mensajes") }) { ms ->
         val alto = lista.height
         val nuevos = (0 until ms.length()).map { ms.getJSONObject(it) }
         if (antes == 0) { lista.removeAllViews(); vistas.clear(); mensajes.clear() }
