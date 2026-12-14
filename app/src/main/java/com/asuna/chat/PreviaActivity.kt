@@ -25,7 +25,18 @@ class PreviaActivity : Activity() {
     private lateinit var lienzo: Dibujo
     private lateinit var campo: android.widget.EditText
     private var veces = 0
-    private var hd = true
+    private var calidad = 1          // 📸 0 Estándar · 1 HD · 2 4K
+    private var calidadVideo = 0     // 🎬 0 Original · 1 1080p · 2 720p · 3 480p
+    private val nombresCalidad = listOf("Estándar", "HD", "4K")
+    private val nombresVideo = listOf("Original", "1080p", "720p", "480p")
+
+    /** Botón tipo píldora para elegir la calidad. */
+    private fun pildora(t: String, hacer: (android.widget.TextView) -> Unit) = Ui.texto(this, t, 13f, Color.WHITE, true).apply {
+        gravity = Gravity.CENTER; background = Ui.fondo(0x80000000.toInt(), Ui.dp(context, 21).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x88FFFFFF.toInt()) }
+        setPadding(Ui.dp(context, 14), 0, Ui.dp(context, 14), 0)
+        layoutParams = LinearLayout.LayoutParams(-2, Ui.dp(context, 42)).apply { leftMargin = Ui.dp(context, 6) }
+        setOnClickListener { hacer(this) }
+    }
     private var editorVideo: EditorVideo? = null
     private var recorte = 0          // 0 original · 1 cuadrado · 2 4:5 · 3 9:16
     private var original: Bitmap? = null
@@ -89,11 +100,14 @@ class PreviaActivity : Activity() {
             giro.background = Ui.fondo(0x80000000.toInt(), Ui.dp(this, 21).toFloat())
             giro.setOnClickListener { ed.girar() }
             arriba.addView(giro, LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42)).apply { leftMargin = Ui.dp(this@PreviaActivity, 10) })
+            // 🎬 Calidad del video: Original (hasta 4K, sin perder nada) o más liviano
+            arriba.addView(pildora("⚙ Original") { v -> calidadVideo = (calidadVideo + 1) % 4; v.text = "⚙ " + nombresVideo[calidadVideo]
+                Ui.aviso(this, if (calidadVideo == 0) "Calidad original (como se grabó, hasta 4K)" else "Se enviará en ${nombresVideo[calidadVideo]} (pesa menos)") })
         }
         if (!esVideo) {
-            val hdBtn = herramienta("HD") { }
-            hdBtn.setOnClickListener { hd = !hd; hdBtn.alpha = if (hd) 1f else 0.45f; Ui.aviso(this, if (hd) "Alta calidad" else "Calidad normal (pesa menos)") }
-            arriba.addView(hdBtn)
+            // 📸 Calidad de la foto: Estándar · HD · 4K
+            arriba.addView(pildora("HD") { v -> calidad = (calidad + 1) % 3; v.text = nombresCalidad[calidad]
+                Ui.aviso(this, when (calidad) { 0 -> "Estándar (pesa menos)"; 1 -> "HD (alta calidad)"; else -> "4K (máxima calidad)" }) })
             val recBtn = herramienta("⛶") { }
             recBtn.setOnClickListener { recorte = (recorte + 1) % 4; aplicarRecorte(); Ui.aviso(this, "Recorte: " + nombresRecorte[recorte]) }
             arriba.addView(recBtn)
@@ -198,7 +212,10 @@ class PreviaActivity : Activity() {
         if (esVideo) {
             val ed = editorVideo ?: return
             Ui.aviso(this, if (ed.cambiado()) "Preparando video…" else "Enviando…")
-            enFondo({ ed.exportar() }) { u -> setResult(RESULT_OK, res.setData(u).putExtra("video", true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish() }
+            enFondo({ ed.exportar() }) { u ->
+                val fin = { v: android.net.Uri -> setResult(RESULT_OK, res.setData(v).putExtra("video", true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish() }
+                if (calidadVideo == 0) fin(u) else Convertidor.convertir(this, u, listOf(0, 1080, 720, 480)[calidadVideo], fin)
+            }
             return
         }
         val b = base ?: return
@@ -213,10 +230,12 @@ class PreviaActivity : Activity() {
                 val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = grosor * esc; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
                 for ((path, col) in trazos) { p.color = col; cv.drawPath(Path(path).apply { transform(inversa) }, p) }
             }
-            if (!hd) { val e = minOf(1f, 1600f / maxOf(final.width, final.height)); if (e < 1f) final = Bitmap.createScaledBitmap(final, (final.width * e).toInt(), (final.height * e).toInt(), true) }
+            val lado = listOf(1600f, 2560f, 3840f)[calidad]
+            val e = minOf(1f, lado / maxOf(final.width, final.height)); if (e < 1f) final = Bitmap.createScaledBitmap(final, (final.width * e).toInt(), (final.height * e).toInt(), true)
             val f = java.io.File(cacheDir, "previa_${System.currentTimeMillis()}.jpg")
-            var calidad = if (hd) 95 else 85
-            do { f.outputStream().use { final.compress(Bitmap.CompressFormat.JPEG, calidad, it) }; calidad -= 7 } while (f.length() > 11L * 1024 * 1024 && calidad > 50)
+            val tope = if (Api.esLocal) 11L * 1024 * 1024 else 38L * 1024 * 1024
+            var q = listOf(85, 93, 97)[calidad]
+            do { f.outputStream().use { final.compress(Bitmap.CompressFormat.JPEG, q, it) }; q -= 6 } while (f.length() > tope && q > 50)
             f.absolutePath
         }) { ruta -> setResult(RESULT_OK, res.putExtra("archivo", ruta).putExtra("veces", veces)); finish() }
     }

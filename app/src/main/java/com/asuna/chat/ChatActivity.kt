@@ -620,7 +620,7 @@ class ChatActivity : Activity() {
         // ⚡ El texto sale al instante con 🕓 mientras el servidor lo recibe
         val temporal = if (foto == null && archivo == null) burbuja(JSONObject().put("id", -1).put("texto", texto).put("de", Api.yo)
             .put("creado", System.currentTimeMillis()).put("foto", JSONObject.NULL)).also { v ->
-            v.findViewWithTag<TextView>("pie")?.append(" 🕓"); lista.addView(v); bajar() } else if (foto != null) mediaEnviando(foto, texto, archivo?.tipo == "video") else null
+            v.findViewWithTag<TextView>("pie")?.append(" 🕓"); lista.addView(v); bajar() } else if (foto != null) mediaEnviando(miniDeB64(foto), texto, archivo?.tipo == "video") else null
         Thread {
             try {
                 val r = Api.post("/api/chats/$chatId/mensajes", "texto" to texto, "foto" to foto, "responde_a" to (if (resp > 0) resp else null),
@@ -637,12 +637,21 @@ class ChatActivity : Activity() {
     }
 
     /** 📤 Foto o video saliendo: se ve de una vez, borrosa con el circulito de carga, como WhatsApp. */
-    private fun mediaEnviando(b64: String, texto: String, video: Boolean): View? = try {
+    private fun miniDeB64(b64: String): android.graphics.Bitmap? = try {
         val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
         val op = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, op)
         op.inSampleSize = maxOf(1, maxOf(op.outWidth, op.outHeight) / 900); op.inJustDecodeBounds = false
-        val bm = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, op)
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, op)
+    } catch (_: Throwable) { null }
+    private fun miniDeArchivo(f: java.io.File): android.graphics.Bitmap? = try {
+        val op = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(f.path, op)
+        op.inSampleSize = maxOf(1, maxOf(op.outWidth, op.outHeight) / 900); op.inJustDecodeBounds = false
+        android.graphics.BitmapFactory.decodeFile(f.path, op)
+    } catch (_: Throwable) { null }
+
+    private fun mediaEnviando(bm: android.graphics.Bitmap?, texto: String, video: Boolean): View? = try {
         val envoltura = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, 4) } }
         val b = Ui.dp(this, 3)
@@ -656,7 +665,9 @@ class ChatActivity : Activity() {
                 addView(ProgressBar(context).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE) },
                     FrameLayout.LayoutParams(Ui.dp(context, 34), Ui.dp(context, 34), Gravity.CENTER)) },
                 FrameLayout.LayoutParams(Ui.dp(context, 52), Ui.dp(context, 52), Gravity.CENTER))
-            if (video) addView(Ui.texto(context, "🎥 Enviando…", 11f, Color.WHITE), FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(Ui.dp(context, 8), 0, 0, Ui.dp(context, 6)) })
+            addView(Ui.texto(context, if (video) "🎥 Enviando…" else "Enviando…", 11f, Color.WHITE).apply { tag = "pct"; setShadowLayer(3f, 0f, 1f, Color.BLACK) },
+                FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(Ui.dp(context, 8), 0, 0, Ui.dp(context, 6)) })
+            if (bm == null) minimumHeight = Ui.dp(context, 180)
         }, LinearLayout.LayoutParams(Ui.dp(this, 250), -2))
         if (texto.isNotEmpty()) caja.addView(Ui.texto(this, texto, tamLetra, estiloMio.texto).apply { setPadding(Ui.dp(context, 6), Ui.dp(context, 5), Ui.dp(context, 6), Ui.dp(context, 3)); maxWidth = Ui.dp(context, 244) })
         caja.addView(Ui.texto(this, "🕓", 11f, estiloMio.texto).apply { gravity = Gravity.END; tag = "pie"; setPadding(0, 0, Ui.dp(context, 6), Ui.dp(context, 2)) }, LinearLayout.LayoutParams(-1, -2))
@@ -806,16 +817,59 @@ class ChatActivity : Activity() {
         enviarArchivo(uri, req, campo.text.toString().trim().also { campo.setText("") })
     }
 
+    /**
+     * 📤 Envío de fotos y archivos subiéndolos tal cual (por partes, sin base64), con el % en la burbuja.
+     * Así llegan fotos 4K y videos grandes sin errores de conexión ni gastar memoria.
+     */
+    private fun enviarSubiendo(texto: String, veces: Int, fotoArchivo: java.io.File?, uri: android.net.Uri?, nombre: String, mime: String, tipo: String,
+                               tam: Long, miniB64: String?, vista: android.graphics.Bitmap?, borrarAlFinal: Boolean = false) {
+        val temporal = mediaEnviando(vista, texto, tipo == "video")
+        val pct = temporal?.findViewWithTag<TextView>("pct")
+        val aviso = { p: Int, que: String -> runOnUiThread { pct?.text = "$que $p%" } }
+        Thread {
+            try {
+                val fotoId = fotoArchivo?.let { f -> Api.subir("foto", { f.inputStream() }, f.length(), "foto.jpg", "image/jpeg") { aviso(it, "📤") } }
+                val archId = uri?.let { u -> Api.subir("archivo", { contentResolver.openInputStream(u) ?: throw Api.Error(0, "No pude leer el archivo") }, tam, nombre, mime) { aviso(it, if (tipo == "video") "🎥" else "📤") } }
+                val r = Api.post("/api/chats/$chatId/mensajes", "texto" to texto, "foto_subida" to fotoId, "archivo_subida" to archId, "tipo" to tipo,
+                    "foto" to (if (fotoId == null) miniB64 else null), "una_vez" to (if (veces > 0) veces else null))
+                if (borrarAlFinal) fotoArchivo?.delete()
+                runOnUiThread { temporal?.let { lista.removeView(it) }; agregar(r.getJSONObject("mensaje")); pintarChecks(); bajar() }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    pct?.text = "⚠️ " + ((e as? Api.Error)?.message ?: "No se pudo enviar") + " · toca para reintentar"
+                    temporal?.setOnClickListener { lista.removeView(temporal); enviarSubiendo(texto, veces, fotoArchivo, uri, nombre, mime, tipo, tam, miniB64, vista, borrarAlFinal) }
+                }
+            }
+        }.start()
+    }
+
     private fun desdePrevia(d: Intent) {
         val texto = d.getStringExtra("texto") ?: ""; campo.setText("")
         if (d.getBooleanExtra("video", false)) { d.data?.let { enviarArchivo(it, 11, texto) }; return }
         val ruta = d.getStringExtra("archivo") ?: return
         val veces = d.getIntExtra("veces", 0)
+        if (!Api.esLocal) { val f = java.io.File(ruta); enviarSubiendo(texto, veces, f, null, "foto.jpg", "image/jpeg", "foto", 0, null, miniDeArchivo(f), true); return }
         Ui.aviso(this, if (veces > 0) "Enviando foto de $veces vez/veces…" else "Enviando foto…")
         enFondo({ java.io.File(ruta).let { f -> android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP).also { f.delete() } } }) { enviar(texto, it, veces = veces) }
     }
 
     private fun enviarArchivo(uri: android.net.Uri, req: Int, texto: String) {
+        val tipo = when (req) { 11 -> "video"; 12 -> "audio"; else -> "documento" }
+        if (!Api.esLocal) {
+            enFondo({
+                var nombre = "archivo"; var tam = 0L
+                contentResolver.query(uri, null, null, null, null)?.use { c -> if (c.moveToFirst()) {
+                    c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { nombre = c.getString(it) ?: nombre }
+                    c.getColumnIndex(android.provider.OpenableColumns.SIZE).takeIf { it >= 0 }?.let { tam = c.getLong(it) } } }
+                if (tam <= 0) tam = contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
+                if (tam <= 0) throw Api.Error(0, "No pude leer el archivo")
+                if (tam > 500L * 1024 * 1024) throw Api.Error(0, "El archivo pesa más de 500 MB")
+                Triple(nombre, tam, if (req == 11) miniaturaVideo(uri) else null)
+            }) { (nombre, tam, mini) ->
+                enviarSubiendo(texto, 0, null, uri, nombre, contentResolver.getType(uri) ?: "", tipo, tam, mini, mini?.let { miniDeB64(it) })
+            }
+            return
+        }
         Ui.aviso(this, "Enviando…")
         enFondo({
             var nombre = "archivo"; var tam = 0L

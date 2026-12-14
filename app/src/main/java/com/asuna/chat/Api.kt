@@ -74,7 +74,43 @@ object Api {
             if (codigo !in 200..299) throw Error(codigo, json.optString("error", "Error $codigo"))
             return json
         } catch (e: Error) { throw e
-        } catch (e: Exception) { throw Error(0, "No hay conexión con el servidor")
+        } catch (e: Exception) { throw Error(0, motivo(e))
+        } finally { con.disconnect() }
+    }
+
+    /** Explica en palabras simples por qué falló la conexión. */
+    fun motivo(e: Exception): String = when (e) {
+        is java.net.UnknownHostException -> "Sin internet (revisa tus datos o el wifi)"
+        is java.net.SocketTimeoutException -> "El servidor tardó mucho en responder. Intenta de nuevo"
+        is java.net.ConnectException -> "El servidor no responde (puede estar apagado o reiniciándose)"
+        is javax.net.ssl.SSLException -> "Error de seguridad con el servidor (certificado)"
+        else -> "No hay conexión con el servidor"
+    }
+
+    /**
+     * 📤 Sube una foto o archivo tal cual (sin base64), por partes: sirve para fotos 4K y videos grandes.
+     * Devuelve el id de la subida para mandarlo en el mensaje.
+     */
+    fun subir(tipo: String, entrada: () -> java.io.InputStream, largo: Long, nombre: String = "archivo", mime: String = "", progreso: ((Int) -> Unit)? = null): String {
+        val ruta = "/api/subir?tipo=$tipo&nombre=" + java.net.URLEncoder.encode(nombre, "UTF-8") + "&mime=" + java.net.URLEncoder.encode(mime, "UTF-8")
+        val con = abrir(ruta, "POST").apply {
+            doOutput = true; connectTimeout = 15000; readTimeout = 180000
+            setRequestProperty("Content-Type", "application/octet-stream")
+            setFixedLengthStreamingMode(largo)
+        }
+        try {
+            entrada().use { inp -> con.outputStream.use { out ->
+                val buf = ByteArray(64 * 1024); var enviado = 0L; var ultimo = -1
+                while (true) { val n = inp.read(buf); if (n < 0) break; out.write(buf, 0, n); enviado += n
+                    val pct = (enviado * 100 / maxOf(1, largo)).toInt(); if (pct != ultimo) { ultimo = pct; progreso?.invoke(pct) } }
+            } }
+            val codigo = con.responseCode
+            val texto = (if (codigo in 200..299) con.inputStream else con.errorStream)?.bufferedReader()?.use { it.readText() } ?: "{}"
+            val json = try { JSONObject(texto) } catch (_: Exception) { JSONObject() }
+            if (codigo !in 200..299) throw Error(codigo, json.optString("error", "Error $codigo al subir"))
+            return json.getString("subida")
+        } catch (e: Error) { throw e
+        } catch (e: Exception) { throw Error(0, motivo(e))
         } finally { con.disconnect() }
     }
     fun get(ruta: String) = pedir("GET", ruta)

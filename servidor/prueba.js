@@ -149,6 +149,17 @@ servidor.listen(0, async () => {
         revisar((await api('GET', '/api/estados', null, d.token)).estados.length === 0, 'un desconocido no ve los estados');
         revisar((await api('POST', `/api/estados/${eb[0].estados[0].id}/visto`, {}, d.token)).codigo === 404, 'un desconocido no puede abrir un estado');
         revisar((await api('POST', '/api/estados', { texto: '' }, a.token)).codigo === 400, 'estado vacío se rechaza');
+        // 📤 Subida directa (sin base64)
+        const sube = async (tipo, datos, tok, extra = '') => (await fetch(`${base}/api/subir?tipo=${tipo}${extra}`, { method: 'POST', body: datos,
+            headers: { 'Content-Type': 'application/octet-stream', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) } })).json();
+        const sf = await sube('foto', png, a.token);
+        revisar(typeof sf.subida === 'string', 'subir foto directa');
+        const sv = await sube('archivo', Buffer.alloc(300000, 7), a.token, '&nombre=video.mp4&mime=video/mp4');
+        const mv = await api('POST', `/api/chats/${p.chat.id}/mensajes`, { foto_subida: sf.subida, archivo_subida: sv.subida, tipo: 'video' }, a.token);
+        revisar(mv.mensaje?.foto && mv.mensaje?.archivo?.tipo === 'video' && mv.mensaje.archivo.tam === 300000, 'mensaje con video subido directo');
+        revisar((await api('POST', `/api/chats/${p.chat.id}/mensajes`, { foto_subida: sf.subida }, a.token)).codigo === 400, 'una subida no se usa dos veces');
+        revisar((await sube('foto', Buffer.from('no es foto'), a.token)).error, 'subida de foto falsa se rechaza');
+        revisar((await sube('foto', png, null)).error, 'subir sin sesión se rechaza');
         // ❤️ Reaccionar y responder a estados
         const ra = await api('POST', `/api/estados/${eb[0].estados[0].id}/reaccion`, { emoji: '❤️' }, b.token);
         revisar(ra.ok && ra.chat, 'reaccionar a un estado');

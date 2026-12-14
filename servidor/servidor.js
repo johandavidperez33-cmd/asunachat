@@ -16,6 +16,8 @@ const FOTOS = path.join(DATOS, 'fotos');
 const MAX_FOTO = 12 * 1024 * 1024;     // 12 MB por foto (alta calidad)
 const MAX_TEXTO = 4000;                // letras por mensaje
 const MAX_ARCHIVO = 50 * 1024 * 1024;  // 50 MB por video, audio o documento (sin comprimir)
+const MAX_SUBIDA_FOTO = 40 * 1024 * 1024;     // 📤 subida directa: fotos 4K
+const MAX_SUBIDA_ARCHIVO = 500 * 1024 * 1024; // 📤 subida directa: videos 4K y archivos grandes
 const MAX_CUERPO = 75 * 1024 * 1024;   // tamaño máximo de una petición (el archivo llega en base64)
 const ARCHIVOS = path.join(DATOS, 'archivos');
 fs.mkdirSync(FOTOS, { recursive: true });
@@ -344,11 +346,17 @@ ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
             falla(403, 'No se puede enviar: hay un bloqueo en este chat');
     }
     const t = String(cuerpo.texto ?? '').trim().slice(0, MAX_TEXTO);
-    if (!t && !cuerpo.foto && !cuerpo.archivo) falla(400, 'El mensaje está vacío');
-    const foto = cuerpo.foto ? guardarFoto(cuerpo.foto) : null;
+    if (!t && !cuerpo.foto && !cuerpo.archivo && !cuerpo.foto_subida && !cuerpo.archivo_subida) falla(400, 'El mensaje está vacío');
+    // 📤 Fotos y archivos que ya se subieron por /api/subir (sin base64: rápido y sin gastar memoria)
+    const fotoSub = cuerpo.foto_subida ? tomarSubida(cuerpo.foto_subida, yo, 'foto') : null;
+    const archSub = cuerpo.archivo_subida ? tomarSubida(cuerpo.archivo_subida, yo, 'archivo') : null;
+    const foto = fotoSub ? fotoSub.url : (cuerpo.foto ? guardarFoto(cuerpo.foto) : null);
     // 📎 Video, audio o documento
     let arch = null;
-    if (cuerpo.archivo) {
+    if (archSub) {
+        const tipo = ['video', 'audio', 'voz', 'documento'].includes(cuerpo.tipo) ? cuerpo.tipo : 'documento';
+        arch = { url: archSub.url, nombre: archSub.nombre, mime: archSub.mime, tipo, tam: archSub.tam };
+    } else if (cuerpo.archivo) {
         const datos = Buffer.from(String(cuerpo.archivo), 'base64');
         if (!datos.length) falla(400, 'El archivo está vacío');
         if (datos.length > MAX_ARCHIVO) falla(400, 'El archivo es muy pesado (máximo 50 MB)');
@@ -809,6 +817,54 @@ function responder(res, codigo, datos) {
     res.writeHead(codigo, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(datos));
 }
+// 📤 Subidas directas: el archivo llega tal cual (sin base64) y se va guardando en el disco mientras llega
+const subidas = new Map();   // id → { uid, tipo, url, nombre, mime, tam, creado }
+function tomarSubida(id, yo, tipo) {
+    const s = subidas.get(String(id));
+    if (!s || s.uid !== yo.id || s.tipo !== tipo) falla(400, 'Esa subida no existe o ya se usó');
+    subidas.delete(String(id));
+    return s;
+}
+setInterval(() => {   // subidas que nadie usó en 2 h: se borran
+    for (const [id, s] of subidas) if (s.creado < ahora() - 2 * 60 * 60 * 1000) {
+        subidas.delete(id); fs.rm(path.join(s.tipo === 'foto' ? FOTOS : ARCHIVOS, s.url), { force: true }, () => {}); }
+}, 10 * 60 * 1000).unref();
+function recibirSubida(req, res, url, yo) {
+    const tipo = url.searchParams.get('tipo') === 'foto' ? 'foto' : 'archivo';
+    const limite = tipo === 'foto' ? MAX_SUBIDA_FOTO : MAX_SUBIDA_ARCHIVO;
+    const nombre = String(url.searchParams.get('nombre') || 'archivo').replace(/[\\/\0]/g, '_').slice(0, 120);
+    const ext = tipo === 'foto' ? 'tmp' : (nombre.match(/\.([A-Za-z0-9]{1,8})$/) || [, 'bin'])[1].toLowerCase();
+    const dir = tipo === 'foto' ? FOTOS : ARCHIVOS;
+    const temporal = aleatorio(18) + '.' + ext;
+    const destino = path.join(dir, temporal);
+    const salida = fs.createWriteStream(destino);
+    let total = 0, roto = false, primeros = null;
+    const fallar = (cod, msg) => { if (roto) return; roto = true; salida.destroy(); fs.rm(destino, { force: true }, () => {}); responder(res, cod, { error: msg }); req.destroy(); };
+    req.on('data', (c) => {
+        if (roto) return;
+        if (!primeros) primeros = c.subarray(0, 4);
+        total += c.length;
+        if (total > limite) return fallar(413, tipo === 'foto' ? 'La foto pesa más de 40 MB' : 'El archivo pesa más de 500 MB');
+        if (!salida.write(c)) { req.pause(); salida.once('drain', () => req.resume()); }
+    });
+    req.on('error', () => fallar(400, 'Se cortó la subida'));
+    req.on('end', () => {
+        if (roto) return;
+        salida.end(() => {
+            if (!total) return fallar(400, 'Llegó vacío');
+            let final = temporal;
+            if (tipo === 'foto') {
+                const jpg = primeros[0] === 0xff && primeros[1] === 0xd8, png = primeros[0] === 0x89 && primeros[1] === 0x50;
+                if (!jpg && !png) { fs.rm(destino, { force: true }, () => {}); return responder(res, 400, { error: 'Solo fotos JPG o PNG' }); }
+                final = temporal.replace(/\.tmp$/, jpg ? '.jpg' : '.png');
+                fs.renameSync(destino, path.join(dir, final));
+            }
+            const id = aleatorio(24);
+            subidas.set(id, { uid: yo.id, tipo, url: final, nombre, mime: String(url.searchParams.get('mime') || '').slice(0, 100), tam: total, creado: ahora() });
+            responder(res, 200, { subida: id, tam: total });
+        });
+    });
+}
 function leerCuerpo(req) {
     return new Promise((ok, mal) => {
         let total = 0; const partes = [];
@@ -844,6 +900,11 @@ const servidor = http.createServer(async (req, res) => {
             return fs.createReadStream(archivo).pipe(res);
         }
         const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || url.searchParams.get('token') || '';
+        if (req.method === 'POST' && url.pathname === '/api/subir') {
+            const yo = usuarioDelToken(token);
+            if (!yo) return responder(res, 401, { error: 'Sesión vencida, vuelve a entrar' });
+            return recibirSubida(req, res, url, yo);
+        }
         // 📡 Eventos en tiempo real
         if (req.method === 'GET' && url.pathname === '/eventos') {
             const yo = usuarioDelToken(token);
@@ -886,6 +947,7 @@ const servidor = http.createServer(async (req, res) => {
 });
 
 if (require.main === module) {
+    servidor.requestTimeout = 30 * 60 * 1000;   // subidas grandes (videos 4K) con internet lento
     servidor.listen(PUERTO, () => console.log(`💬 AsunaChat escuchando en el puerto ${PUERTO} (datos en ${DATOS})`));
     const apagar = () => { servidor.close(); try { db.close(); } catch {} process.exit(0); };
     process.on('SIGTERM', apagar); process.on('SIGINT', apagar);
