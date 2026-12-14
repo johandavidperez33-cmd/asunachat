@@ -81,14 +81,16 @@ class MainActivity : Activity() {
             clipChildren = false
             addView(Ui.avatar(context, 40, yo.optString("nombre"), yo.optString("foto").ifEmpty { null }).apply {
                 setOnClickListener { startActivity(Intent(this@MainActivity, PerfilActivity::class.java)) }
-            }, FrameLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)))
+            }, FrameLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40), Gravity.TOP or Gravity.START))
             insigniaYo = android.widget.ImageView(context).apply {
                 setImageResource(R.drawable.ic_verificado); visibility = if (yo.optBoolean("verificado")) View.VISIBLE else View.GONE
                 setOnClickListener { Ui.aviso(this@MainActivity, "✔️ Cuenta verificada · 👑 Creador de AsunaChat") }
             }
-            addView(insigniaYo, FrameLayout.LayoutParams(Ui.dp(context, 18), Ui.dp(context, 18), Gravity.BOTTOM or Gravity.END).apply {
-                rightMargin = -Ui.dp(context, 3); bottomMargin = -Ui.dp(context, 3) })
-        }, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)))
+            // Sello completo y redondo: va DENTRO del recuadro (sin salirse del borde), con un aro oscuro alrededor
+            insigniaYo!!.background = Ui.fondo(0xFF141416.toInt(), Ui.dp(context, 11).toFloat())
+            insigniaYo!!.setPadding(Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2))
+            addView(insigniaYo, FrameLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22), Gravity.BOTTOM or Gravity.END))
+        }, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
         col.addView(barra)
         barraNormal = barra
         barraSel = Ui.fila(this).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 8), Ui.dp(context, 8)); visibility = View.GONE }
@@ -275,9 +277,19 @@ class MainActivity : Activity() {
     }
     private fun servidorVolvio() { bandaCaida?.visibility = android.view.View.GONE; reintento.removeCallbacks(reintentar) }
 
-    private fun cargarChats(): Unit = enFondo({ Api.get("/api/chats").getJSONArray("chats") }, ::servidorCaido) {
-        servidorVolvio(); cache.edit().putString("chats", it.toString()).apply()
-        ultimosChats = it; pintarLista(); pintarHistorias()
+    // ⚡ Muchos avisos seguidos (mensajes, "en línea"…) se juntan en UNA sola recarga: la app no se traba
+    private val pausaRecarga = android.os.Handler(android.os.Looper.getMainLooper())
+    private val recargaChats = Runnable { cargarChatsYa() }
+    private var cargandoChats = false
+    private var otraVezChats = false
+    private fun cargarChats() { pausaRecarga.removeCallbacks(recargaChats); pausaRecarga.postDelayed(recargaChats, 250) }
+    private fun cargarChatsYa() {
+        if (cargandoChats) { otraVezChats = true; return }   // ya va una en camino: al terminar se hace otra
+        cargandoChats = true
+        enFondo({ try { Api.get("/api/chats").getJSONArray("chats") } finally { runOnUiThread { cargandoChats = false; if (otraVezChats) { otraVezChats = false; cargarChats() } } } }, ::servidorCaido) {
+            servidorVolvio(); cache.edit().putString("chats", it.toString()).apply()
+            ultimosChats = it; pintarLista(); pintarHistorias()
+        }
     }
     private fun cargarHistorias(): Unit = enFondo({ Api.get("/api/estados").getJSONArray("estados") }, ::servidorCaido) {
         servidorVolvio(); cache.edit().putString("estados", it.toString()).apply()

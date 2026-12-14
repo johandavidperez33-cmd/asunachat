@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Frente del ícono: burbuja de chat con la "A" de Asuna y un destello, en oro rosa -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M41,33 H67 A10,10 0 0 1 77,43 V59 A10,10 0 0 1 67,69 H49 L39.5,76.5 V68.6 A10,10 0 0 1 31,59 V43 A10,10 0 0 1 41,33 Z"
+        android:fillColor="#00000000" android:strokeWidth="2.6" android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="31" android:startY="33" android:endX="77" android:endY="77">
+                <item android:offset="0" android:color="#FFFFE3C4"/><item android:offset="0.5" android:color="#FFE8B48A"/><item android:offset="1" android:color="#FFC98A6B"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M46.5,61.5 L54,40.5 L61.5,61.5 M49.4,54 H58.6"
+        android:fillColor="#00000000" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="46" android:startY="40" android:endX="62" android:endY="62">
+                <item android:offset="0" android:color="#FFFFE3C4"/><item android:offset="1" android:color="#FFD89A76"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M74,24.5 Q74.6,28.4 78.5,29 Q74.6,29.6 74,33.5 Q73.4,29.6 69.5,29 Q73.4,28.4 74,24.5 Z" android:fillColor="#FFF3CBA5"/>
+</vector>
