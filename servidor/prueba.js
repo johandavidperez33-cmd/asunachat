@@ -355,6 +355,13 @@ servidor.listen(0, async () => {
             const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 '), Buffer.alloc(20)]).toString('base64');
             revisar((await api('POST', `/api/chats/${pvb.id}/mensajes`, { foto: webp, sticker: true }, vb.token)).mensaje?.sticker, 'el bot manda stickers WEBP');
             revisar(pvb.otro?.bot === true, 'el bot sale marcado como bot');
+            // 👑 El bot fija el owner por su número; luego lo devuelve a Ana
+            const benId = (await api('GET', '/api/yo', null, b.token)).yo.id;
+            revisar((await api('POST', '/api/bot/owner', { usuario_id: benId }, b.token)).codigo === 403, 'una persona normal no puede cambiar el owner');
+            revisar((await api('POST', '/api/bot/owner', { usuario_id: benId }, vb.token)).ok, 'el bot fija el owner');
+            revisar((await api('GET', '/api/yo', null, b.token)).yo.creador === true && (await api('GET', '/api/yo', null, a.token)).yo.creador === false, 'la corona pasa a la cuenta que dijo el bot');
+            await api('POST', '/api/bot/owner', { usuario_id: anaId }, vb.token);
+            revisar((await api('GET', '/api/yo', null, a.token)).yo.verificado === true, 'el owner vuelve a tener el chulito');
         }
         // ✏️ Editar y ocultar estados
         {

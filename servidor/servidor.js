@@ -139,11 +139,22 @@ setInterval(() => { for (const s of conexiones.values()) for (const res of s) re
 // ---------- 🧩 Ayudantes ----------
 const enLinea = (uid) => conexiones.has(uid) || uid === IA_ID;
 // ✔️ El creador de AsunaChat (la primera cuenta que se creó, sin contar a Asuna IA): chulito azul y etiqueta "Creador"
+// 👑 Quién es el dueño: 1) el que dejó guardado el bot (su número de Owner), 2) el número de OWNER_TELEFONO,
+//    3) la primera cuenta creada. Se recuerda en "ajustes" para que no cambie solo.
+db.exec('CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT)');
+const ajuste = (k) => q('SELECT valor FROM ajustes WHERE clave = ?').get(k)?.valor;
+const guardarAjuste = (k, v) => q('INSERT INTO ajustes (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor').run(k, String(v));
 let idCreador;
-function esCreador(id) {
-    if (!idCreador) idCreador = q("SELECT MIN(id) id FROM usuarios WHERE usuario NOT IN ('asunaia', 'asunabot')").get()?.id;
-    return !!id && id === idCreador;
+function idDueno() {
+    if (idCreador) return idCreador;
+    const valido = (id) => id && q("SELECT id FROM usuarios WHERE id = ? AND usuario NOT IN ('asunaia', 'asunabot') AND usuario NOT LIKE 'eliminada_%'").get(id)?.id;
+    const tel = String(process.env.OWNER_TELEFONO || '').replace(/\D/g, '');
+    idCreador = valido(parseInt(ajuste('owner_id'), 10))
+        || (tel && q('SELECT id FROM usuarios WHERE telefono = ?').get(tel)?.id)
+        || q("SELECT MIN(id) id FROM usuarios WHERE usuario NOT IN ('asunaia', 'asunabot') AND usuario NOT LIKE 'eliminada_%'").get()?.id;
+    return idCreador;
 }
+function esCreador(id) { return !!id && id === idDueno(); }
 const insignias = (id) => ({ ...(esCreador(id) ? { verificado: true, creador: true } : { verificado: false, creador: false }), ...(id && id === idBot() ? { bot: true } : {}) });
 let _botId = 0;
 const idBot = () => _botId || (_botId = q("SELECT id FROM usuarios WHERE usuario = 'asunabot'").get()?.id || 0);
@@ -520,6 +531,15 @@ ruta('POST', '/api/bot/vincular', ({ cuerpo, ip }) => {
     return { token, bot: { id: BOT_ID, usuario: 'asunabot' } };
 }, true);
 function soloBot(yo) { if (yo.id !== BOT_ID) falla(403, 'Solo para el bot'); }
+// 👑 El bot avisa cuál cuenta es la del Owner (por su número de WhatsApp): esa queda con la corona y el chulito
+ruta('POST', '/api/bot/owner', ({ yo, cuerpo }) => {
+    soloBot(yo);
+    const id = parseInt(cuerpo.usuario_id, 10) || 0;
+    const u = q("SELECT id FROM usuarios WHERE id = ? AND usuario NOT IN ('asunaia', 'asunabot')").get(id);
+    if (!u) falla(404, 'Esa cuenta no existe');
+    guardarAjuste('owner_id', id); idCreador = id;
+    return { ok: true };
+});
 // El bot necesita el número de cada persona: así su dinero y permisos son los mismos que en WhatsApp
 ruta('GET', '/api/bot/usuario/(\\d+)', ({ yo, params }) => {
     soloBot(yo);
@@ -727,7 +747,7 @@ ruta('POST', '/api/reportar', ({ yo, cuerpo }) => {
     } else existe = q('SELECT 1 FROM usuarios WHERE id = ?').get(id);
     if (!existe) falla(404, 'No encontré qué reportar');
     q('INSERT INTO reportes (de, tipo, objetivo, motivo, creado, chat_id) VALUES (?,?,?,?,?,?)').run(yo.id, tipo, id, String(cuerpo.motivo ?? '').slice(0, 200), ahora(), chatId);
-    const owner = q("SELECT MIN(id) id FROM usuarios WHERE usuario NOT IN ('asunaia', 'asunabot')").get()?.id;
+    const owner = idDueno();
     if (owner) avisar(owner, { tipo: 'reporte', de: publico(yo), que: tipo });
     return { ok: true };
 });
