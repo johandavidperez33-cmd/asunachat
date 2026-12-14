@@ -50,6 +50,15 @@ class PerfilActivity : Activity() {
                 .setNegativeButton("Cancelar", null).show()
         }
         col.addView(serv); Ui.margen(serv, this, arriba = 28)
+        if (Api.esLocal) {
+            val borrar = Ui.boton(this, "🧪 Reiniciar modo prueba (borra todo)", false) {
+                AlertDialog.Builder(this).setMessage("Se borran las cuentas, chats y estados del modo prueba. ¿Seguir?").setPositiveButton("Borrar") { _, _ ->
+                    ServidorLocal.reiniciar(); Api.cerrarSesion()
+                    startActivity(Intent(this, EntrarActivity::class.java)); finishAffinity()
+                }.setNegativeButton("Cancelar", null).show()
+            }
+            col.addView(borrar); Ui.margen(borrar, this, arriba = 10)
+        }
         val act = Ui.boton(this, "🔄 Buscar actualización (v${BuildConfig.VERSION_NAME})", false) { Actualizador.revisar(this, true) }
         col.addView(act); Ui.margen(act, this, arriba = 10)
         val salir = Ui.boton(this, "Cerrar sesión", false) {

@@ -11,10 +11,17 @@ import java.net.URL
 
 /** Conversación con el servidor de AsunaChat. */
 object Api {
-    const val SERVIDOR_POR_DEFECTO = "http://192.168.1.10:8200"
+    /** "local" = modo prueba: el servidor vive dentro del celular (sin internet). */
+    const val SERVIDOR_POR_DEFECTO = "local"
     lateinit var prefs: SharedPreferences
 
-    fun iniciar(c: Context) { if (!::prefs.isInitialized) prefs = c.applicationContext.getSharedPreferences("asunachat", Context.MODE_PRIVATE) }
+    fun iniciar(c: Context) {
+        if (!::prefs.isInitialized) prefs = c.applicationContext.getSharedPreferences("asunachat", Context.MODE_PRIVATE)
+        ServidorLocal.iniciar(c.applicationContext)
+        // La versión 1 traía una dirección de ejemplo que no existe: pasa al modo prueba
+        if (prefs.getString("servidor", "") == "http://192.168.1.10:8200") prefs.edit().putString("servidor", "local").apply()
+    }
+    val esLocal get() = servidor.equals("local", true)
 
     var servidor: String
         get() = prefs.getString("servidor", SERVIDOR_POR_DEFECTO)!!.trimEnd('/')
@@ -38,6 +45,7 @@ object Api {
 
     /** Hace una petición. Llamar SIEMPRE fuera del hilo de la pantalla. */
     fun pedir(metodo: String, ruta: String, cuerpo: JSONObject? = null): JSONObject {
+        if (esLocal) return try { ServidorLocal.pedir(metodo, ruta, cuerpo) } catch (e: Error) { throw e } catch (e: Exception) { throw Error(0, e.message ?: "Error") }
         val con = abrir(ruta, metodo)
         try {
             if (cuerpo != null) {
@@ -58,6 +66,7 @@ object Api {
     fun post(ruta: String, vararg datos: Pair<String, Any?>) = pedir("POST", ruta, JSONObject().apply { datos.forEach { (k, v) -> put(k, v) } })
 
     fun bytes(ruta: String): ByteArray {
+        if (esLocal) return ServidorLocal.foto(ruta)
         val con = abrir(ruta, "GET")
         try { return con.inputStream.use { it.readBytes() } } finally { con.disconnect() }
     }

@@ -1,0 +1,358 @@
+package com.asuna.chat
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * 🧪 Modo prueba: un servidor de AsunaChat DENTRO del celular (cuando el servidor es "local").
+ * Responde igual que el servidor de verdad, guarda todo en el celular y trae gente de prueba
+ * (Asuna, Kirito, Yui) que contesta sola, con estados y un grupo, para probar la app sin internet.
+ */
+object ServidorLocal {
+    private lateinit var archivo: File
+    private lateinit var carpetaFotos: File
+    private var d = JSONObject()
+    private val principal = Handler(Looper.getMainLooper())
+    private const val DIA = 24 * 60 * 60 * 1000L
+    private val respuestas = listOf(
+        "¡Jaja, sí! 😄", "Qué bien 🌸", "Cuéntame más", "Estoy de acuerdo", "Hmm… déjame pensarlo 🤔",
+        "¡Me encanta!", "Ok, perfecto 👍", "Jajaja no puede ser 😂", "Te leo ✨", "¿En serio? 😮")
+
+    fun iniciar(c: Context) {
+        if (::archivo.isInitialized) return
+        archivo = File(c.filesDir, "prueba.json")
+        carpetaFotos = File(c.filesDir, "fotos_prueba").apply { mkdirs() }
+        d = try { JSONObject(archivo.readText()) } catch (e: Exception) { JSONObject() }
+        if (!d.has("usuarios")) sembrar()
+    }
+
+    // ---------- 🗄️ Datos ----------
+    private fun lista(n: String): JSONArray = d.optJSONArray(n) ?: JSONArray().also { d.put(n, it) }
+    private fun nuevoId(): Int { val n = d.optInt("sig", 1); d.put("sig", n + 1); return n }
+    private fun guardar() = try { archivo.writeText(d.toString()) } catch (_: Exception) { }
+    private fun ahora() = System.currentTimeMillis()
+    private fun cada(n: String) = lista(n).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+    private fun usuario(id: Int) = cada("usuarios").firstOrNull { it.optInt("id") == id }
+    private fun usuarioPorNombre(u: String) = cada("usuarios").firstOrNull { it.optString("usuario").equals(u.trim().removePrefix("@"), true) }
+    private fun chat(id: Int) = cada("chats").firstOrNull { it.optInt("id") == id }
+    private fun miembros(chatId: Int) = cada("miembros").filter { it.optInt("chat") == chatId }
+    private fun miembro(chatId: Int, uid: Int) = miembros(chatId).firstOrNull { it.optInt("usuario") == uid }
+    private fun quitar(n: String, f: (JSONObject) -> Boolean) {
+        val viejo = lista(n); val nuevo = JSONArray()
+        for (i in 0 until viejo.length()) viejo.getJSONObject(i).let { if (!f(it)) nuevo.put(it) }
+        d.put(n, nuevo)
+    }
+    private fun esDemo(uid: Int) = usuario(uid)?.optBoolean("demo") == true
+
+    private fun crearUsuario(u: String, nombre: String, clave: String, demo: Boolean = false): JSONObject {
+        val o = JSONObject().put("id", nuevoId()).put("usuario", u).put("nombre", nombre).put("clave", clave).put("info", if (demo) "Usuario de prueba 🧪" else "")
+            .put("demo", demo)
+        lista("usuarios").put(o); return o
+    }
+    private fun crearChat(tipo: String, nombre: String?, creador: Int, gente: List<Int>, admin: Int? = null): JSONObject {
+        val c = JSONObject().put("id", nuevoId()).put("tipo", tipo).put("nombre", nombre ?: JSONObject.NULL).put("invitacion", if (tipo == "grupo") codigo() else "")
+            .put("creado", ahora()).put("clave", if (tipo == "privado") gente.sorted().joinToString("-") else "")
+        lista("chats").put(c)
+        for (g in gente) lista("miembros").put(JSONObject().put("chat", c.optInt("id")).put("usuario", g).put("rol", if (g == admin) "admin" else "miembro").put("leido", 0).put("unido", ahora()))
+        return c
+    }
+    private fun codigo() = (1..10).map { "abcdefghjkmnpqrstuvwxyz23456789".random() }.joinToString("")
+
+    private fun sembrar() {
+        d = JSONObject()
+        val asuna = crearUsuario("asuna", "Asuna 🌸", "", true)
+        val kirito = crearUsuario("kirito", "Kirito ⚔️", "", true)
+        val yui = crearUsuario("yui", "Yui 💗", "", true)
+        val g = crearChat("grupo", "Grupo de prueba 🧪", asuna.optInt("id"), listOf(asuna, kirito, yui).map { it.optInt("id") }, asuna.optInt("id"))
+        mensaje(g.optInt("id"), null, "Asuna 🌸 creó el grupo \"Grupo de prueba 🧪\"", sistema = true)
+        mensaje(g.optInt("id"), kirito.optInt("id"), "¡Bienvenidos al grupo de prueba!")
+        val hace = ahora() - 3 * 60 * 60 * 1000L
+        lista("estados").put(JSONObject().put("id", nuevoId()).put("usuario", asuna.optInt("id")).put("texto", "¡Hola! Así se ven las instantáneas ✨").put("color", "#E0457B").put("creado", hace).put("vistas", JSONArray()))
+        lista("estados").put(JSONObject().put("id", nuevoId()).put("usuario", asuna.optInt("id")).put("texto", "Toca a la derecha para pasar 👉").put("color", "#8E5BD6").put("creado", hace + 60000).put("vistas", JSONArray()))
+        lista("estados").put(JSONObject().put("id", nuevoId()).put("usuario", yui.optInt("id")).put("texto", "Buenos días 💗").put("color", "#2E9CCA").put("creado", ahora() - 40 * 60000).put("vistas", JSONArray()))
+        guardar()
+    }
+
+    /** Borra todo lo del modo prueba y empieza de cero. */
+    fun reiniciar() { carpetaFotos.listFiles()?.forEach { it.delete() }; sembrar() }
+
+    // ---------- 🧩 Forma de los datos (igual que el servidor real) ----------
+    private fun enLinea(uid: Int) = esDemo(uid) || uid == Api.miId
+    private fun publico(u: JSONObject?): Any = u?.let {
+        JSONObject().put("id", it.optInt("id")).put("usuario", it.optString("usuario")).put("nombre", it.optString("nombre"))
+            .put("foto", it.optString("foto").ifEmpty { null } ?: JSONObject.NULL).put("info", it.optString("info"))
+            .put("enLinea", enLinea(it.optInt("id"))).put("ultimaVez", JSONObject.NULL)
+    } ?: JSONObject.NULL
+
+    private fun mensajeApp(m: JSONObject?): Any {
+        if (m == null) return JSONObject.NULL
+        val u = usuario(m.optInt("usuario"))
+        val o = JSONObject().put("id", m.optInt("id")).put("chat", m.optInt("chat")).put("de", if (u == null) JSONObject.NULL else publico(u))
+            .put("texto", if (m.optBoolean("borrado")) "" else m.optString("texto")).put("foto", if (m.optBoolean("borrado") || m.optString("foto").isEmpty()) JSONObject.NULL else m.optString("foto"))
+            .put("borrado", m.optBoolean("borrado")).put("sistema", m.optBoolean("sistema")).put("creado", m.optLong("creado")).put("responde", JSONObject.NULL)
+        val r = m.optInt("responde_a")
+        if (r > 0) cada("mensajes").firstOrNull { it.optInt("id") == r }?.let { x ->
+            o.put("responde", JSONObject().put("id", r).put("nombre", usuario(x.optInt("usuario"))?.optString("nombre") ?: "")
+                .put("texto", if (x.optBoolean("borrado")) "🚫 Mensaje eliminado" else x.optString("texto").ifEmpty { if (x.optString("foto").isNotEmpty()) "📷 Foto" else "" }))
+        }
+        return o
+    }
+
+    private fun chatApp(c: JSONObject, uid: Int): JSONObject {
+        val id = c.optInt("id")
+        val ms = cada("mensajes").filter { it.optInt("chat") == id }
+        val yo = miembro(id, uid)
+        val sinLeer = ms.count { it.optInt("id") > (yo?.optInt("leido") ?: 0) && it.optInt("usuario") != uid }
+        var nombre = c.optString("nombre"); var otro: Any = JSONObject.NULL; var foto: Any = c.optString("foto").ifEmpty { null } ?: JSONObject.NULL
+        if (c.optString("tipo") == "privado") {
+            val o = miembros(id).map { usuario(it.optInt("usuario")) }.firstOrNull { it?.optInt("id") != uid }
+            otro = publico(o); nombre = o?.optString("nombre") ?: "Chat"; foto = o?.optString("foto")?.ifEmpty { null } ?: JSONObject.NULL
+        }
+        val leidoTodos = miembros(id).filter { it.optInt("usuario") != uid }.minOfOrNull { it.optInt("leido") } ?: 0
+        return JSONObject().put("id", id).put("tipo", c.optString("tipo")).put("nombre", nombre).put("foto", foto).put("otro", otro)
+            .put("miembros", miembros(id).size).put("rol", yo?.optString("rol") ?: JSONObject.NULL).put("ultimo", mensajeApp(ms.lastOrNull()))
+            .put("sinLeer", sinLeer).put("leidoPorTodos", leidoTodos)
+    }
+
+    private fun mensaje(chatId: Int, uid: Int?, texto: String, foto: String? = null, sistema: Boolean = false, respondeA: Int = 0): JSONObject {
+        val m = JSONObject().put("id", nuevoId()).put("chat", chatId).put("usuario", uid ?: 0).put("texto", texto).put("foto", foto ?: "")
+            .put("sistema", sistema).put("borrado", false).put("responde_a", respondeA).put("creado", ahora())
+        lista("mensajes").put(m)
+        avisar(JSONObject().put("tipo", "mensaje").put("mensaje", mensajeApp(m)))
+        return m
+    }
+    private fun sistema(chatId: Int, t: String) = mensaje(chatId, null, t, sistema = true)
+
+    private fun avisar(e: JSONObject) = principal.post { Eventos.repartirLocal(e) }
+
+    private fun guardarFoto(b64: String): String {
+        val bytes = Base64.decode(b64, Base64.DEFAULT)
+        if (bytes.size > 3 * 1024 * 1024) throw Api.Error(400, "La foto es muy pesada (máximo 3 MB)")
+        val n = codigo() + codigo() + ".jpg"
+        File(carpetaFotos, n).writeBytes(bytes); return n
+    }
+    fun foto(ruta: String): ByteArray = File(carpetaFotos, ruta.substringAfterLast('/')).takeIf { it.exists() }?.readBytes() ?: throw Api.Error(404, "No existe")
+
+    /** 🤖 La gente de prueba lee, escribe "escribiendo…" y responde sola. */
+    private fun responderDemo(chatId: Int, ultimo: JSONObject) {
+        val demos = miembros(chatId).map { it.optInt("usuario") }.filter { esDemo(it) }
+        if (demos.isEmpty()) return
+        principal.postDelayed({
+            synchronized(this) {
+                for (m in miembros(chatId)) if (esDemo(m.optInt("usuario"))) m.put("leido", ultimo.optInt("id"))
+                guardar()
+            }
+            avisar(JSONObject().put("tipo", "leido").put("chat", chatId).put("usuario", demos[0]).put("hasta", ultimo.optInt("id")))
+            val quien = demos.random()
+            avisar(JSONObject().put("tipo", "escribiendo").put("chat", chatId).put("usuario", quien).put("nombre", usuario(quien)?.optString("nombre")))
+            principal.postDelayed({
+                synchronized(this) {
+                    val t = ultimo.optString("texto").lowercase()
+                    val r = when {
+                        ultimo.optString("foto").isNotEmpty() -> "¡Qué buena foto! 📸"
+                        Regex("hola|buenas|hey").containsMatchIn(t) -> "¡Hola! 👋 ¿Cómo estás?"
+                        "?" in t -> "Buena pregunta… creo que sí 🤔"
+                        else -> respuestas.random()
+                    }
+                    mensaje(chatId, quien, r, respondeA = if (Math.random() < 0.3) ultimo.optInt("id") else 0)
+                    guardar()
+                }
+            }, 1800)
+        }, 900)
+    }
+
+    // ---------- 🛣️ Rutas ----------
+    @Synchronized
+    fun pedir(metodo: String, ruta: String, cuerpo: JSONObject?): JSONObject {
+        val b = cuerpo ?: JSONObject()
+        val camino = ruta.substringBefore('?')
+        val consulta = ruta.substringAfter('?', "")
+        fun param(n: String) = consulta.split('&').firstOrNull { it.startsWith("$n=") }?.substringAfter('=')?.let { java.net.URLDecoder.decode(it, "UTF-8") } ?: ""
+        val partes = camino.trim('/').split('/')
+        val r = when {
+            camino == "/api/salud" -> JSONObject().put("ok", true)
+            camino == "/api/registro" -> {
+                val u = b.optString("usuario").trim().lowercase()
+                if (u.length < 3 || !Regex("^[a-z0-9_.]+$").matches(u)) throw Api.Error(400, "Usuario: mínimo 3 (letras, números, punto o guion bajo)")
+                if (b.optString("clave").length < 6) throw Api.Error(400, "Contraseña: mínimo 6 caracteres")
+                if (usuarioPorNombre(u) != null) throw Api.Error(409, "Ese usuario ya existe")
+                val yo = crearUsuario(u, b.optString("nombre").trim().ifEmpty { u }, b.optString("clave"))
+                bienvenida(yo)
+                JSONObject().put("token", "local-" + yo.optInt("id")).put("yo", publico(yo))
+            }
+            camino == "/api/entrar" -> {
+                val yo = usuarioPorNombre(b.optString("usuario"))
+                if (yo == null || yo.optBoolean("demo") || yo.optString("clave") != b.optString("clave")) throw Api.Error(401, "Usuario o contraseña incorrectos")
+                JSONObject().put("token", "local-" + yo.optInt("id")).put("yo", publico(yo))
+            }
+            else -> conSesion(metodo, camino, partes, b, ::param)
+        }
+        guardar()
+        return r
+    }
+
+    private fun bienvenida(yo: JSONObject) {
+        val asuna = usuarioPorNombre("asuna")!!.optInt("id")
+        val c = crearChat("privado", null, asuna, listOf(asuna, yo.optInt("id")))
+        mensaje(c.optInt("id"), asuna, "¡Hola ${yo.optString("nombre")}! 🌸 Esto es el *modo prueba*: todo pasa dentro de tu celular. Escríbeme y te respondo.")
+        cada("chats").firstOrNull { it.optString("tipo") == "grupo" && it.optString("nombre") == "Grupo de prueba 🧪" }?.let { g ->
+            lista("miembros").put(JSONObject().put("chat", g.optInt("id")).put("usuario", yo.optInt("id")).put("rol", "miembro").put("leido", 0).put("unido", ahora()))
+            sistema(g.optInt("id"), "${yo.optString("nombre")} se unió al grupo")
+        }
+    }
+
+    private fun conSesion(metodo: String, camino: String, p: List<String>, b: JSONObject, param: (String) -> String): JSONObject {
+        val uid = Api.token.removePrefix("local-").toIntOrNull() ?: 0
+        val yo = usuario(uid) ?: throw Api.Error(401, "Sesión vencida, vuelve a entrar")
+        fun chatDe(id: String): JSONObject {
+            val c = chat(id.toIntOrNull() ?: 0)
+            if (c == null || miembro(c.optInt("id"), uid) == null) throw Api.Error(404, "Ese chat no existe o ya no estás en él")
+            return c
+        }
+        fun soloAdmin(c: JSONObject) {
+            if (c.optString("tipo") != "grupo") throw Api.Error(400, "Eso es solo para grupos")
+            if (miembro(c.optInt("id"), uid)?.optString("rol") != "admin") throw Api.Error(403, "Solo los admins del grupo pueden hacer eso")
+        }
+        val ok = JSONObject().put("ok", true)
+        return when {
+            camino == "/api/salir" -> ok
+            camino == "/api/yo" && metodo == "GET" -> JSONObject().put("yo", publico(yo))
+            camino == "/api/yo" -> { yo.put("nombre", b.optString("nombre").trim().ifEmpty { yo.optString("nombre") }); JSONObject().put("yo", publico(yo)) }
+            camino == "/api/yo/info" -> { yo.put("info", b.optString("info").take(140)); JSONObject().put("yo", publico(yo)) }
+            camino == "/api/yo/foto" -> { yo.put("foto", if (b.has("foto")) guardarFoto(b.getString("foto")) else ""); JSONObject().put("yo", publico(yo)) }
+            camino == "/api/buscar" -> {
+                val t = param("q").lowercase()
+                JSONObject().put("usuarios", JSONArray(if (t.length < 2) emptyList() else cada("usuarios").filter {
+                    it.optInt("id") != uid && (t in it.optString("usuario").lowercase() || t in it.optString("nombre").lowercase())
+                }.map { publico(it) }))
+            }
+            camino == "/api/chats" -> JSONObject().put("chats", JSONArray(cada("miembros").filter { it.optInt("usuario") == uid }
+                .mapNotNull { chat(it.optInt("chat")) }.map { chatApp(it, uid) }
+                .sortedByDescending { it.optJSONObject("ultimo")?.optLong("creado") ?: 0L }))
+            camino == "/api/privado" -> {
+                val otro = usuarioPorNombre(b.optString("usuario")) ?: throw Api.Error(404, "No existe ese usuario")
+                if (otro.optInt("id") == uid) throw Api.Error(400, "No puedes abrir un chat contigo mismo")
+                val clave = listOf(uid, otro.optInt("id")).sorted().joinToString("-")
+                val c = cada("chats").firstOrNull { it.optString("clave") == clave } ?: crearChat("privado", null, uid, listOf(uid, otro.optInt("id")))
+                JSONObject().put("chat", chatApp(c, uid))
+            }
+            camino == "/api/grupos" -> {
+                val n = b.optString("nombre").trim().ifEmpty { throw Api.Error(400, "Nombre del grupo: muy corto") }
+                val c = crearChat("grupo", n, uid, listOf(uid), uid)
+                sistema(c.optInt("id"), "${yo.optString("nombre")} creó el grupo \"$n\"")
+                JSONObject().put("chat", chatApp(c, uid))
+            }
+            camino == "/api/unirse" -> {
+                val cod = b.optString("codigo").trim().substringAfterLast('/')
+                val c = cada("chats").firstOrNull { it.optString("tipo") == "grupo" && it.optString("invitacion") == cod } ?: throw Api.Error(404, "Ese enlace de invitación no existe o ya cambió")
+                if (miembro(c.optInt("id"), uid) == null) {
+                    lista("miembros").put(JSONObject().put("chat", c.optInt("id")).put("usuario", uid).put("rol", "miembro").put("leido", 0).put("unido", ahora()))
+                    sistema(c.optInt("id"), "${yo.optString("nombre")} se unió con el enlace")
+                }
+                JSONObject().put("chat", chatApp(c, uid))
+            }
+            camino == "/api/estados" && metodo == "POST" -> {
+                if (b.optString("texto").isBlank() && !b.has("foto")) throw Api.Error(400, "El estado está vacío")
+                val e = JSONObject().put("id", nuevoId()).put("usuario", uid).put("texto", b.optString("texto").take(300)).put("color", b.optString("color", "#E0457B"))
+                    .put("foto", if (b.has("foto")) guardarFoto(b.getString("foto")) else "").put("creado", ahora()).put("vistas", JSONArray())
+                lista("estados").put(e)
+                // La gente de prueba lo ve al rato
+                principal.postDelayed({ synchronized(this) { listOf("asuna", "yui").forEach { n -> usuarioPorNombre(n)?.let { e.getJSONArray("vistas").put(it.optInt("id")) } }; guardar() } }, 4000)
+                JSONObject().put("id", e.optInt("id"))
+            }
+            camino == "/api/estados" -> {
+                quitar("estados") { ahora() - it.optLong("creado") > DIA }
+                val grupos = cada("estados").groupBy { it.optInt("usuario") }.map { (u, est) ->
+                    val mio = u == uid
+                    JSONObject().put("usuario", publico(usuario(u))).put("mio", mio).put("estados", JSONArray(est.sortedBy { it.optLong("creado") }.map { e ->
+                        val vistas = e.optJSONArray("vistas") ?: JSONArray()
+                        val ids = (0 until vistas.length()).map { vistas.getInt(it) }
+                        JSONObject().put("id", e.optInt("id")).put("texto", e.optString("texto")).put("color", e.optString("color"))
+                            .put("foto", e.optString("foto").ifEmpty { null } ?: JSONObject.NULL).put("creado", e.optLong("creado"))
+                            .put("visto", uid in ids).apply { if (mio) put("vistas", JSONArray(ids.mapNotNull { usuario(it)?.optString("nombre") })) }
+                    }))
+                }.sortedWith(compareByDescending<JSONObject> { it.optBoolean("mio") }
+                    .thenByDescending { g -> g.getJSONArray("estados").let { a -> (0 until a.length()).any { !a.getJSONObject(it).optBoolean("visto") } } })
+                JSONObject().put("estados", JSONArray(grupos))
+            }
+            p.size == 4 && p[1] == "estados" && p[3] == "visto" -> {
+                cada("estados").firstOrNull { it.optInt("id") == p[2].toIntOrNull() }?.let { e ->
+                    val v = e.optJSONArray("vistas") ?: JSONArray().also { e.put("vistas", it) }
+                    if (e.optInt("usuario") != uid && (0 until v.length()).none { v.getInt(it) == uid }) v.put(uid)
+                }; ok
+            }
+            p.size == 4 && p[1] == "estados" && p[3] == "borrar" -> { quitar("estados") { it.optInt("id") == p[2].toIntOrNull() && it.optInt("usuario") == uid }; ok }
+            p.size == 4 && p[1] == "mensajes" && p[3] == "borrar" -> {
+                val m = cada("mensajes").firstOrNull { it.optInt("id") == p[2].toIntOrNull() } ?: throw Api.Error(404, "Ese mensaje no existe")
+                if (m.optInt("usuario") != uid && miembro(m.optInt("chat"), uid)?.optString("rol") != "admin") throw Api.Error(403, "Solo puedes borrar tus mensajes")
+                m.put("borrado", true).put("texto", "").put("foto", "")
+                avisar(JSONObject().put("tipo", "borrado").put("chat", m.optInt("chat")).put("id", m.optInt("id"))); ok
+            }
+            p.size >= 3 && p[1] == "chats" -> {
+                val c = chatDe(p[2]); val id = c.optInt("id")
+                when (if (p.size == 3) "" else p[3]) {
+                    "" -> {
+                        val ms = miembros(id).map { m -> (publico(usuario(m.optInt("usuario"))) as JSONObject).put("rol", m.optString("rol")) }.sortedBy { it.optString("rol") }
+                        JSONObject().put("chat", chatApp(c, uid)).put("miembros", JSONArray(ms))
+                            .put("invitacion", if (miembro(id, uid)?.optString("rol") == "admin") c.optString("invitacion") else JSONObject.NULL)
+                    }
+                    "mensajes" -> if (metodo == "GET") {
+                        val antes = param("antes").toIntOrNull() ?: 0
+                        val ms = cada("mensajes").filter { it.optInt("chat") == id && (antes == 0 || it.optInt("id") < antes) }.takeLast(50)
+                        JSONObject().put("mensajes", JSONArray(ms.map { mensajeApp(it) }))
+                    } else {
+                        val t = b.optString("texto").trim().take(4000)
+                        if (t.isEmpty() && !b.has("foto")) throw Api.Error(400, "El mensaje está vacío")
+                        val m = mensaje(id, uid, t, if (b.has("foto")) guardarFoto(b.getString("foto")) else null, respondeA = b.optInt("responde_a"))
+                        miembro(id, uid)?.put("leido", m.optInt("id"))
+                        responderDemo(id, m)
+                        JSONObject().put("mensaje", mensajeApp(m))
+                    }
+                    "leido" -> {
+                        val ult = cada("mensajes").filter { it.optInt("chat") == id }.maxOfOrNull { it.optInt("id") } ?: 0
+                        miembro(id, uid)?.put("leido", ult); ok
+                    }
+                    "escribiendo" -> ok
+                    "nombre" -> { soloAdmin(c); c.put("nombre", b.optString("nombre").trim()); sistema(id, "${yo.optString("nombre")} cambió el nombre del grupo a \"${b.optString("nombre").trim()}\""); ok }
+                    "foto" -> { soloAdmin(c); c.put("foto", if (b.has("foto")) guardarFoto(b.getString("foto")) else ""); sistema(id, "${yo.optString("nombre")} cambió la foto del grupo"); ok }
+                    "invitacion" -> { soloAdmin(c); c.put("invitacion", codigo()); JSONObject().put("invitacion", c.optString("invitacion")) }
+                    "agregar" -> {
+                        soloAdmin(c)
+                        val u = usuarioPorNombre(b.optString("usuario")) ?: throw Api.Error(404, "No existe ese usuario")
+                        if (miembro(id, u.optInt("id")) != null) throw Api.Error(409, "${u.optString("nombre")} ya está en el grupo")
+                        lista("miembros").put(JSONObject().put("chat", id).put("usuario", u.optInt("id")).put("rol", "miembro").put("leido", 0).put("unido", ahora()))
+                        sistema(id, "${yo.optString("nombre")} agregó a ${u.optString("nombre")}"); ok
+                    }
+                    "expulsar" -> {
+                        soloAdmin(c)
+                        val u = usuario(b.optInt("usuario_id")) ?: throw Api.Error(404, "Esa persona no está en el grupo")
+                        sistema(id, "${yo.optString("nombre")} expulsó a ${u.optString("nombre")}")
+                        quitar("miembros") { it.optInt("chat") == id && it.optInt("usuario") == u.optInt("id") }; ok
+                    }
+                    "admin" -> {
+                        soloAdmin(c)
+                        val m = miembro(id, b.optInt("usuario_id")) ?: throw Api.Error(404, "Esa persona no está en el grupo")
+                        val hacer = b.optBoolean("admin")
+                        if (!hacer && miembros(id).count { it.optString("rol") == "admin" } <= 1) throw Api.Error(400, "El grupo necesita al menos un admin")
+                        m.put("rol", if (hacer) "admin" else "miembro")
+                        sistema(id, "${usuario(m.optInt("usuario"))?.optString("nombre")} " + if (hacer) "ahora es admin" else "ya no es admin"); ok
+                    }
+                    "salir" -> {
+                        if (c.optString("tipo") != "grupo") throw Api.Error(400, "Solo se puede salir de grupos")
+                        sistema(id, "${yo.optString("nombre")} salió del grupo")
+                        quitar("miembros") { it.optInt("chat") == id && it.optInt("usuario") == uid }
+                        val quedan = miembros(id)
+                        if (quedan.isNotEmpty() && quedan.none { it.optString("rol") == "admin" }) quedan[0].put("rol", "admin"); ok
+                    }
+                    else -> throw Api.Error(404, "No existe")
+                }
+            }
+            else -> throw Api.Error(404, "No existe")
+        }
+    }
+}

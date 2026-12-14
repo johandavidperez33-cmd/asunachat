@@ -30,7 +30,7 @@ object Eventos {
 
     fun iniciar(c: Context) {
         app = c.applicationContext
-        if (activo || !Api.hayCuenta()) return
+        if (activo || !Api.hayCuenta() || Api.esLocal) return  // en modo prueba los eventos llegan directo (repartirLocal)
         activo = true
         hilo = Thread {
             var espera = 1000L
@@ -54,6 +54,9 @@ object Eventos {
     }
 
     fun parar() { activo = false; try { con?.disconnect() } catch (_: Exception) { }; hilo?.interrupt() }
+
+    /** Modo prueba: el servidor interno entrega aquí sus eventos. */
+    fun repartirLocal(e: JSONObject) { if (::app.isInitialized) repartir(e) else oyentes.toList().forEach { it(e) } }
 
     private fun repartir(e: JSONObject) {
         oyentes.toList().forEach { it(e) }

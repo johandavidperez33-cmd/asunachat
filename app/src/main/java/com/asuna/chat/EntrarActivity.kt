@@ -48,7 +48,7 @@ class EntrarActivity : Activity() {
             cambiar.text = if (registro) "¿Ya tienes cuenta? Entrar" else "¿No tienes cuenta? Crear una"
         }
         col.addView(cambiar)
-        col.addView(Ui.texto(this, "Servidor", 12f, Ui.GRIS)); col.addView(servidor)
+        col.addView(Ui.texto(this, "Servidor  (\"local\" = modo prueba dentro del celular, sin internet)", 12f, Ui.GRIS)); col.addView(servidor)
         setContentView(ScrollView(this).apply { addView(col) })
     }
 }
