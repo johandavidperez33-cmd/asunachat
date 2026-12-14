@@ -238,6 +238,40 @@ open class ChatActivity : Activity() {
         if (Notificaciones.abrirBurbuja(this, chatId, nombre)) moveTaskToBack(true) else Ui.aviso(this, "No se pudo abrir la burbuja")
     }
 
+    private fun abrirMenuAsuna(url: String) {
+        val web = runCatching { android.webkit.WebView(this) }.getOrNull()
+            ?: return Ui.aviso(this, "Actualiza Android System WebView")
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            javaScriptCanOpenWindowsAutomatically = false
+        }
+        web.webViewClient = object : android.webkit.WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: android.webkit.WebView, req: android.webkit.WebResourceRequest): Boolean {
+                val u = req.url
+                return u.scheme != "https" || u.host != "johandavidperez33-cmd.github.io" ||
+                    u.port != -1 || u.userInfo != null || !(u.path ?: "").startsWith("/asuna-menu/")
+            }
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Menú de Asuna")
+            .setView(web)
+            .setPositiveButton("Cerrar", null)
+            .create()
+        dialog.setOnDismissListener {
+            web.stopLoading()
+            (web.parent as? android.view.ViewGroup)?.removeView(web)
+            web.destroy()
+        }
+        dialog.show()
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.94f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.82f).toInt())
+        web.loadUrl(url)
+    }
+
     private fun menuChat(ancla: View) {
         val grupo = chat.optString("tipo") == "grupo"
         val ops = mutableListOf(
@@ -511,6 +545,15 @@ open class ChatActivity : Activity() {
             if (cita?.third == true) caja.addView(Ui.texto(this, textoVisible, 34f, tinta).apply { setPadding(Ui.dp(context, 2), 0, 0, 0) })
             else if (textoVisible.isNotEmpty()) caja.addView(Ui.texto(this, textoVisible, tamLetra, tinta).apply { typeface = letra; tag = "texto"; setLineSpacing(0f, 1.05f)
                 if (esMedia) { maxWidth = Ui.dp(context, 244); setPadding(Ui.dp(context, 6), Ui.dp(context, 5), Ui.dp(context, 6), 0) } })
+            // Menú del bot: solo el catálogo HTTPS conocido, nunca HTML arbitrario del chat.
+            val catalogo = "https://johandavidperez33-cmd.github.io/asuna-menu/"
+            if (!mio && de?.optBoolean("bot") == true &&
+                (textoVisible.contains(catalogo) || Regex("(?i)(click|clic|toca|pulsa)\\\\s+(aqu[ií]|ak[ií])").containsMatchIn(textoVisible))) {
+                caja.addView(Ui.texto(this, "Abrir menú de Asuna", 16f, 0xFFB388FF.toInt(), true).apply {
+                    setPadding(Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12))
+                    setOnClickListener { abrirMenuAsuna(catalogo) }
+                })
+            }
             Traductor.hechas[m.optInt("id")]?.let { tr ->
                 caja.addView(Ui.texto(this, "🌐 $tr", tamLetra - 2f, (tinta and 0x00FFFFFF) or 0xCC000000.toInt()).apply {
                     setTypeface(letra, android.graphics.Typeface.ITALIC); setPadding(0, Ui.dp(context, 4), 0, 0) })
