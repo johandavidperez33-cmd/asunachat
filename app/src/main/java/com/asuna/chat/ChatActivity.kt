@@ -328,6 +328,7 @@ open class ChatActivity : Activity() {
         val wa = est.forma == 0
         // ↩️ Deslizar el mensaje a la derecha o a la izquierda = responderlo (como WhatsApp)
         val envoltura = FilaDeslizable(this) { if (!m.optBoolean("borrado")) responder(m) }.apply {
+            clipChildren = false; clipToPadding = false   // la reacción redonda no se corta
             orientation = LinearLayout.VERTICAL; gravity = if (mio) Gravity.END else Gravity.START
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, if (conCola) 7 else 2) }
         }
@@ -436,7 +437,7 @@ open class ChatActivity : Activity() {
                             removeView(capa); img.minimumHeight = Ui.dp(context, 150); Imagenes.poner(img, foto, 900) }
                     }
                 }
-                setOnClickListener { if (mio || Imagenes.descargada(foto)) startActivity(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto)) }
+                setOnClickListener { if (mio || Imagenes.descargada(foto)) startActivityForResult(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto).putExtra("mensaje", m.optInt("id")), 60) }
             }, LinearLayout.LayoutParams(Ui.dp(this, 250), -2))
             if (!m.optBoolean("sticker")) m.optJSONObject("archivo")?.let { a ->
                 when {
@@ -564,7 +565,7 @@ open class ChatActivity : Activity() {
             setBackgroundColor(if (conBlur) 0x8C000000.toInt() else 0xE6000000.toInt()); alpha = 0f
             isClickable = true; setOnClickListener { cerrarMenu() }
         }
-        val pila = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = lado; isClickable = true; setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0) }
+        val pila = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = lado; isClickable = true; clipChildren = false; clipToPadding = false; setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0) }
 
         // Reacciones (salen al tocar el +)
         val emojis = Ui.fila(this).apply {
@@ -925,6 +926,17 @@ open class ChatActivity : Activity() {
         super.onActivityResult(req, res, data)
         if (res != RESULT_OK) return
         if (req == 50 && data != null) { desdePrevia(data); return }
+        // 🖼️ Desde la foto en grande: editar, responder o reenviar
+        if (req == 60 && data != null) {
+            val m = mensajes[data.getIntExtra("mensaje", 0)]
+            when (data.getStringExtra("accion")) {
+                "responder" -> responder(m)
+                "reenviar" -> m?.let { reenviar(it) }
+                "editar" -> data.data?.let { u -> startActivityForResult(Intent(this, PreviaActivity::class.java).setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    .putExtra("video", false).putExtra("veces", 0).putExtra("texto", ""), 50) }
+            }
+            return
+        }
         val uri = data?.data ?: (if (req == 14) fotoCamara else null) ?: return
         if (req !in 10..15) return
         if (req == 10 || req == 11 || req == 14 || req == 15) {
@@ -1443,9 +1455,63 @@ class FotoActivity : Activity() {
         super.onCreate(s)
         Api.iniciar(this)
         if (intent.getBooleanExtra("unaVez", false)) window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setBackgroundColor(Color.BLACK); setOnClickListener { finish() } }
-        Imagenes.poner(iv, intent.getStringExtra("foto") ?: "", 1600)
-        setContentView(FrameLayout(this).apply { addView(iv, FrameLayout.LayoutParams(-1, -1)) })
+        val foto = intent.getStringExtra("foto") ?: ""
+        val raiz = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        Imagenes.poner(iv, foto, 1600)
+        raiz.addView(iv, FrameLayout.LayoutParams(-1, -1))
+        // ✕ arriba y, abajo, Editar · Responder · Reenviar · Guardar (como WhatsApp). Tocar la foto = esconderlos.
+        val arriba = Ui.fila(this).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 36), Ui.dp(context, 14), Ui.dp(context, 20))
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xAA000000.toInt(), 0))
+            addView(Ui.texto(context, "✕", 22f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0); setOnClickListener { finish() } }) }
+        raiz.addView(arriba, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        val id = intent.getIntExtra("mensaje", 0)
+        val unaVez = intent.getBooleanExtra("unaVez", false)
+        val abajo = Ui.fila(this).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 26), 0, Ui.dp(context, 30))
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xCC000000.toInt(), 0)) }
+        fun boton(ic: Int, t: String, hacer: () -> Unit) = abajo.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setOnClickListener { hacer() }
+            addView(FrameLayout(context).apply { background = Ui.fondo(0x33FFFFFF, Ui.dp(context, 24).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x44FFFFFF) }
+                addView(Ui.icono(context, ic, Color.WHITE, 22), FrameLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22), Gravity.CENTER)) },
+                LinearLayout.LayoutParams(Ui.dp(context, 48), Ui.dp(context, 48)))
+            addView(Ui.texto(context, t, 11.5f, Color.WHITE).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 6), 0, 0) })
+        }, LinearLayout.LayoutParams(Ui.dp(this, 78), -2))
+        if (!unaVez && id > 0) {
+            boton(R.drawable.ic_editar, "Editar") {
+                val f = Imagenes.destino(foto)?.takeIf { it.exists() } ?: run { Ui.aviso(this, "Espera a que cargue"); return@boton }
+                val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.archivos", f)
+                setResult(RESULT_OK, Intent().putExtra("accion", "editar").putExtra("mensaje", id).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish() }
+            boton(R.drawable.ic_responder, "Responder") { setResult(RESULT_OK, Intent().putExtra("accion", "responder").putExtra("mensaje", id)); finish() }
+            boton(R.drawable.ic_reenviar, "Reenviar") { setResult(RESULT_OK, Intent().putExtra("accion", "reenviar").putExtra("mensaje", id)); finish() }
+        }
+        if (!unaVez) boton(R.drawable.ic_descargar, "Guardar") { guardar(foto) }
+        if (abajo.childCount > 0) raiz.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        var visibles = true
+        iv.setOnClickListener { visibles = !visibles; val a = if (visibles) 1f else 0f
+            arriba.animate().alpha(a).setDuration(160).start(); abajo.animate().alpha(a).setDuration(160).start() }
+        setContentView(raiz)
+    }
+
+    /** 💾 Guarda la foto en la galería (carpeta AsunaChat). */
+    private fun guardar(foto: String) {
+        val f = Imagenes.destino(foto)?.takeIf { it.exists() } ?: run { Ui.aviso(this, "Espera a que cargue"); return }
+        Thread {
+            val ok = try {
+                val nombre = "AsunaChat_${System.currentTimeMillis()}.jpg"
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    val v = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, nombre); put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                        put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/AsunaChat") }
+                    val uri = contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)!!
+                    contentResolver.openOutputStream(uri)!!.use { o -> f.inputStream().use { it.copyTo(o) } }
+                } else {
+                    val dir = java.io.File(getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES), "AsunaChat").apply { mkdirs() }
+                    f.copyTo(java.io.File(dir, nombre), true)
+                }
+                true
+            } catch (_: Exception) { false }
+            runOnUiThread { Ui.aviso(this, if (ok) "💾 Guardada en Galería › AsunaChat" else "No se pudo guardar") }
+        }.start()
     }
 }
 

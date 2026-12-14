@@ -115,7 +115,8 @@ object Notificaciones {
         when {
             m.optBoolean("sticker") -> "💟 Sticker"
             !m.isNull("foto") && m.optString("foto").isNotEmpty() -> "📷 Foto"
-            m.optJSONObject("archivo")?.optString("tipo") == "audio" -> "🎤 Nota de voz"
+            m.optJSONObject("archivo")?.optString("tipo") == "voz" -> "🎤 Nota de voz"
+            m.optJSONObject("archivo")?.optString("tipo") == "audio" || m.optJSONObject("archivo")?.optString("mime")?.startsWith("audio") == true -> "🎵 Audio"
             m.optJSONObject("archivo")?.optString("tipo") == "video" -> "🎥 Video"
             m.optJSONObject("archivo") != null -> "📄 Archivo"
             else -> "Mensaje"

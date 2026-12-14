@@ -881,7 +881,7 @@ class MainActivity : Activity() {
             m.optBoolean("unaVez") -> "① Foto de una vez"
             !m.isNull("foto") && m.optString("foto").isNotEmpty() -> "📷 " + m.optString("texto").ifEmpty { "Foto" }
             m.optJSONObject("archivo") != null -> m.getJSONObject("archivo").let { a ->
-                (when (a.optString("tipo")) { "video" -> "🎬 "; "audio" -> "🎵 "; else -> "📄 " }) + m.optString("texto").ifEmpty { a.optString("nombre") } }
+                (when { a.optString("tipo") == "video" -> "🎬 "; a.optString("tipo") == "audio" || a.optString("mime").startsWith("audio") -> "🎵 "; else -> "📄 " }) + m.optString("texto").ifEmpty { a.optString("nombre") } }
             else -> m.optString("texto")
         }
     }
