@@ -570,15 +570,18 @@ class MainActivity : Activity() {
         val buscar = Ui.campo(this, "Buscar por usuario o nombre")
         val res = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(buscar); col.addView(res)
-        val d = AlertDialog.Builder(this).setTitle("Nuevo chat").setView(col).setNegativeButton("Cerrar", null).show()
-        buscar.addTextChangedListener(object : android.text.TextWatcher {
+        val d = AlertDialog.Builder(this).setTitle("Nuevo chat").setView(col).setNegativeButton("Cerrar", null)
+            .setNeutralButton("Invitar amigos") { _, _ -> invitar() }.show()
+        val vigia = object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) {
                 val t = s.toString().trim()
-                if (t.length < 2) { res.removeAllViews(); return }
+                // Vacío = la gente de AsunaChat para elegir; 1 letra = espera a la segunda
+                if (t.length == 1) { res.removeAllViews(); return }
                 enFondo({ Api.get("/api/buscar?q=" + java.net.URLEncoder.encode(t, "UTF-8")).getJSONArray("usuarios") }) { us ->
                     if (buscar.text.toString().trim() != t) return@enFondo
                     res.removeAllViews()
-                    if (us.length() == 0) res.addView(Ui.texto(this@MainActivity, "Nadie con ese nombre", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
+                    if (t.isEmpty()) res.addView(Ui.texto(this@MainActivity, if (us.length() == 0) "Todavía no hay más gente. Toca \"Invitar amigos\"." else "Personas en AsunaChat", 13f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
+                    else if (us.length() == 0) res.addView(Ui.texto(this@MainActivity, "Nadie con ese nombre", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
                     for (i in 0 until us.length()) {
                         val u = us.getJSONObject(i)
                         val f = Ui.fila(this@MainActivity).apply { setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 4)) }
@@ -596,7 +599,15 @@ class MainActivity : Activity() {
             }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-        })
+        }
+        buscar.addTextChangedListener(vigia)
+        vigia.afterTextChanged(buscar.text)
+    }
+
+    /** 📨 Comparte el enlace de la app y mi usuario para que me escriban. */
+    private fun invitar() {
+        val t = "¡Háblame por AsunaChat! 💬 Mi usuario es @${Api.yo.optString("usuario")}\nDescarga la app: https://github.com/johandavidperez33-cmd/asunachat/releases/download/apk/asunachat.apk"
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), "Invitar a AsunaChat"))
     }
 
     private fun nuevoGrupo() {

@@ -216,6 +216,8 @@ ruta('POST', '/api/yo', ({ yo, cuerpo }) => {
 
 ruta('GET', '/api/buscar', ({ yo, url }) => {
     const t = String(url.searchParams.get('q') || '').trim().toLowerCase().replace(/[%_]/g, '');
+    // Sin texto: la gente más nueva de AsunaChat (para encontrar con quién hablar)
+    if (!t) return { usuarios: q('SELECT * FROM usuarios WHERE id != ? AND id != ? ORDER BY id DESC LIMIT 30').all(yo.id, IA_ID).map(publico), mensajes: [] };
     if (t.length < 2) return { usuarios: [], mensajes: [] };
     // 🔎 También busca en los mensajes de mis chats (para el buscador de la app)
     const mensajes = q(`SELECT m.* FROM mensajes m JOIN miembros mi ON mi.chat_id = m.chat_id AND mi.usuario_id = ?
@@ -352,7 +354,7 @@ const PROVEEDORES_IA = [
 ];
 async function preguntarIA(historial) {
     const mensajes = [{ role: 'system', content: instruccionesIA() }, ...historial];
-    for (const p of PROVEEDORES_IA) {
+    for (const p of PROVEEDORES_IA) for (let intento = 0; intento < (p.clave ? 1 : 3); intento++) {
         const clave = p.clave && process.env[p.clave];
         if (p.clave && !clave) continue;
         try {
@@ -368,11 +370,40 @@ async function preguntarIA(historial) {
             const r = await fetch(p.url, { method: 'POST', signal: AbortSignal.timeout(45000),
                 headers: { 'Content-Type': 'application/json', ...(clave ? { Authorization: `Bearer ${clave}` } : {}) },
                 body: JSON.stringify({ model: p.modelo, messages: mensajes, max_tokens: 900 }) });
-            const t = (await r.json())?.choices?.[0]?.message?.content?.trim();
+            const t = (await r.json().catch(() => null))?.choices?.[0]?.message?.content?.trim();
             if (r.ok && t) return t;
         } catch { /* se prueba el siguiente */ }
+        // Pollinations sin clave deja ~1 pregunta cada 15 s: espera y reintenta
+        if (!p.clave) await new Promise(r => setTimeout(r, 16000));
     }
     return null;
+}
+
+// 🎤 Notas de voz → texto (Groq Whisper o Gemini). Se recuerda para no transcribir dos veces.
+const transcripciones = new Map();
+async function transcribir(f) {
+    if (transcripciones.has(f.id)) return transcripciones.get(f.id);
+    let t = null;
+    const datos = fs.readFileSync(path.join(ARCHIVOS, f.archivo));
+    try {
+        if (process.env.GROQ_API_KEY) {
+            const fd = new FormData();
+            fd.append('file', new Blob([datos], { type: f.archivo_mime || 'audio/mp4' }), f.archivo_nombre || 'voz.m4a');
+            fd.append('model', 'whisper-large-v3-turbo');
+            const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', { method: 'POST', body: fd,
+                headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}` }, signal: AbortSignal.timeout(60000) });
+            t = (await r.json().catch(() => null))?.text?.trim() || null;
+        }
+        if (!t && process.env.GEMINI_API_KEY) {
+            const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(60000),
+                body: JSON.stringify({ contents: [{ parts: [{ text: 'Transcribe exactamente este audio. Responde solo con el texto dicho.' },
+                    { inline_data: { mime_type: f.archivo_mime || 'audio/mp4', data: datos.toString('base64') } }] }] }) });
+            t = (await r.json().catch(() => null))?.candidates?.[0]?.content?.parts?.map(x => x.text).join('').trim() || null;
+        }
+    } catch { /* sin transcripción */ }
+    if (t) transcripciones.set(f.id, t);
+    return t;
 }
 const iaOcupada = new Set();
 async function responderIA(chatId) {
@@ -386,8 +417,20 @@ async function responderIA(chatId) {
         q('UPDATE miembros SET leido = ? WHERE chat_id = ? AND usuario_id = ?').run(ult, chatId, IA_ID);
         avisarChat(chatId, { tipo: 'leido', chat: chatId, usuario: IA_ID, hasta: ult });
         const filas = q('SELECT * FROM mensajes WHERE chat_id = ? AND borrado = 0 ORDER BY id DESC LIMIT 16').all(chatId).reverse();
-        const historial = filas.map(f => ({ role: f.usuario_id === IA_ID ? 'assistant' : 'user',
-            content: f.texto || (f.foto ? '[Mandó una foto]' : f.archivo ? '[Mandó un archivo]' : '') })).filter(m => m.content);
+        const historial = [];
+        for (const f of filas) {
+            let c = f.texto || '';
+            if (f.archivo && ['voz', 'audio'].includes(f.archivo_tipo)) {
+                const dicho = await transcribir(f);
+                c = dicho ? `[Nota de voz] ${dicho}` + (c ? `\n${c}` : '') : (c || '[Mandó una nota de voz que no se pudo escuchar]');
+            } else if (!c) c = f.foto ? '[Mandó una foto]' : f.archivo ? '[Mandó un archivo]' : '';
+            if (c) historial.push({ role: f.usuario_id === IA_ID ? 'assistant' : 'user', content: c });
+        }
+        const ultimo = filas.at(-1);
+        if (ultimo && ultimo.usuario_id !== IA_ID && ultimo.archivo && ['voz', 'audio'].includes(ultimo.archivo_tipo) && !transcripciones.has(ultimo.id)) {
+            guardarMensaje(chatId, IA_ID, '🎤 Todavía no puedo escuchar audios: falta poner una clave de Groq o Gemini en el servidor. Mientras tanto, escríbeme 😊', null);
+            return;
+        }
         const t = await preguntarIA(historial);
         guardarMensaje(chatId, IA_ID, (t || 'Uy, ahora mismo no puedo pensar 😵‍💫 Inténtalo en un momento.').slice(0, MAX_TEXTO), null);
     } catch (e) { console.log('Asuna IA:', e.message); }
