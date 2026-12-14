@@ -133,7 +133,8 @@ class CamaraActivity : ComponentActivity() {
         else requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
     }
 
-    override fun onRequestPermissionsResult(r: Int, p: Array<out String>, g: IntArray) {
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(r: Int, p: Array<String>, g: IntArray) {
         super.onRequestPermissionsResult(r, p, g)
         if (g.firstOrNull() == PackageManager.PERMISSION_GRANTED) iniciar() else { Ui.aviso(this, "Permite la cámara para tomar fotos"); finish() }
     }
