@@ -25,6 +25,7 @@
         <activity android:name=".ChatActivity" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".InfoChatActivity" />
         <activity android:name=".PerfilActivity" />
+        <activity android:name=".BuscarActivity" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".PersonalizarActivity" />
         <activity android:name=".EstadoActivity" android:theme="@style/TemaNegro" />
         <activity android:name=".NuevoEstadoActivity" android:windowSoftInputMode="adjustResize" />

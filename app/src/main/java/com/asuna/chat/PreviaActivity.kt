@@ -26,6 +26,7 @@ class PreviaActivity : Activity() {
     private lateinit var campo: android.widget.EditText
     private var veces = 0
     private var hd = true
+    private var editorVideo: EditorVideo? = null
     private var recorte = 0          // 0 original · 1 cuadrado · 2 4:5 · 3 9:16
     private var original: Bitmap? = null
     private val nombresRecorte = listOf("Original", "1:1", "4:5", "9:16")
@@ -57,10 +58,8 @@ class PreviaActivity : Activity() {
         val raiz = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
         if (esVideo) {
-            val v = android.widget.VideoView(this)
-            raiz.addView(v, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
-            v.setVideoURI(uri); v.setOnPreparedListener { it.isLooping = true; v.start() }
-            v.setOnErrorListener { _, _, _ -> Ui.aviso(this, "No pude mostrar este video"); true }
+            editorVideo = EditorVideo(this, uri)
+            raiz.addView(editorVideo!!.vista, FrameLayout.LayoutParams(-1, -1))
         } else {
             imagen = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
             raiz.addView(imagen, FrameLayout.LayoutParams(-1, -1))
@@ -77,6 +76,20 @@ class PreviaActivity : Activity() {
         arriba.addView(herramienta("✕") { setResult(RESULT_CANCELED); finish() })
         arriba.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         val colores = Ui.fila(this).apply { visibility = View.GONE; gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 6), 0, 0) }
+        editorVideo?.let { ed ->
+            // 🎬 Herramientas de video: silenciar y girar (recortar va abajo, en la tira de cuadros)
+            val mudo = Ui.icono(this, R.drawable.ic_sonido, Color.WHITE, 22)
+            mudo.setPadding(Ui.dp(this, 9), Ui.dp(this, 9), Ui.dp(this, 9), Ui.dp(this, 9))
+            mudo.background = Ui.fondo(0x80000000.toInt(), Ui.dp(this, 21).toFloat())
+            mudo.setOnClickListener { ed.mudo = !ed.mudo; mudo.setImageResource(if (ed.mudo) R.drawable.ic_mudo else R.drawable.ic_sonido)
+                Ui.aviso(this, if (ed.mudo) "🔇 Sin sonido" else "🔊 Con sonido") }
+            arriba.addView(mudo, LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42)).apply { leftMargin = Ui.dp(this@PreviaActivity, 10) })
+            val giro = Ui.icono(this, R.drawable.ic_girar, Color.WHITE, 22)
+            giro.setPadding(Ui.dp(this, 9), Ui.dp(this, 9), Ui.dp(this, 9), Ui.dp(this, 9))
+            giro.background = Ui.fondo(0x80000000.toInt(), Ui.dp(this, 21).toFloat())
+            giro.setOnClickListener { ed.girar() }
+            arriba.addView(giro, LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42)).apply { leftMargin = Ui.dp(this@PreviaActivity, 10) })
+        }
         if (!esVideo) {
             val hdBtn = herramienta("HD") { }
             hdBtn.setOnClickListener { hd = !hd; hdBtn.alpha = if (hd) 1f else 0.45f; Ui.aviso(this, if (hd) "Alta calidad" else "Calidad normal (pesa menos)") }
@@ -134,7 +147,10 @@ class PreviaActivity : Activity() {
             setOnClickListener { listo(esVideo) }
         }
         abajo.addView(enviar, LinearLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 50)).apply { leftMargin = Ui.dp(this@PreviaActivity, 8) })
-        raiz.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        val pie = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        editorVideo?.let { pie.addView(it.tira, LinearLayout.LayoutParams(-1, -2)) }
+        pie.addView(abajo, LinearLayout.LayoutParams(-1, -2))
+        raiz.addView(pie, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         setContentView(raiz)
         abajo.translationY = Ui.dp(this, 80).toFloat(); abajo.animate().translationY(0f).setDuration(260).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
     }
@@ -179,7 +195,12 @@ class PreviaActivity : Activity() {
 
     private fun listo(esVideo: Boolean) {
         val res = Intent().putExtra("texto", campo.text.toString().trim())
-        if (esVideo) { setResult(RESULT_OK, res.setData(intent.data).putExtra("video", true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish(); return }
+        if (esVideo) {
+            val ed = editorVideo ?: return
+            Ui.aviso(this, if (ed.cambiado()) "Preparando video…" else "Enviando…")
+            enFondo({ ed.exportar() }) { u -> setResult(RESULT_OK, res.setData(u).putExtra("video", true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish() }
+            return
+        }
         val b = base ?: return
         Ui.aviso(this, "Preparando…")
         val trazos = lienzo.trazos.toList(); val grosor = lienzo.grosor()
@@ -199,6 +220,10 @@ class PreviaActivity : Activity() {
             f.absolutePath
         }) { ruta -> setResult(RESULT_OK, res.putExtra("archivo", ruta).putExtra("veces", veces)); finish() }
     }
+
+    override fun onDestroy() { editorVideo?.soltar(); super.onDestroy() }
+    override fun onPause() { editorVideo?.pausar(); super.onPause() }
+    override fun onResume() { editorVideo?.seguir(); super.onResume() }
 
     override fun finish() { super.finish(); overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out) }
 }

@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS vistas (
   PRIMARY KEY (estado_id, usuario_id));
 `);
 // Columnas nuevas (si la base ya existía, se agregan sin borrar nada)
-for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez INTEGER'], ['usuarios', 'info TEXT'],
+for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez INTEGER'], ['usuarios', 'info TEXT'], ['usuarios', 'nota TEXT'], ['usuarios', 'nota_creado INTEGER'],
     ['chats', 'foto TEXT'], ['mensajes', 'responde_a INTEGER'], ['mensajes', 'una_vez INTEGER NOT NULL DEFAULT 0'], ['mensajes', 'borrado INTEGER NOT NULL DEFAULT 0'],
     ['mensajes', 'archivo TEXT'], ['mensajes', 'archivo_nombre TEXT'], ['mensajes', 'archivo_mime TEXT'], ['mensajes', 'archivo_tipo TEXT'], ['mensajes', 'archivo_tam INTEGER'], ['mensajes', 'sticker INTEGER']]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
@@ -104,7 +104,9 @@ setInterval(() => { for (const s of conexiones.values()) for (const res of s) re
 // ---------- 🧩 Ayudantes ----------
 const enLinea = (uid) => conexiones.has(uid);
 const publico = (u) => u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null, info: u.info || '',
-    enLinea: enLinea(u.id), ultimaVez: u.ultima_vez || null };
+    enLinea: enLinea(u.id), ultimaVez: u.ultima_vez || null,
+    // 💭 Nota (como Instagram): dura 24 h, sale encima de la foto en la lista de chats
+    nota: u.nota && u.nota_creado > Date.now() - DIA ? u.nota : null };
 const DIA = 24 * 60 * 60 * 1000;
 
 // 🖼️ Guarda una foto que llega en base64 (JPG o PNG, máx. 3 MB) y devuelve su nombre
@@ -214,9 +216,12 @@ ruta('POST', '/api/yo', ({ yo, cuerpo }) => {
 
 ruta('GET', '/api/buscar', ({ yo, url }) => {
     const t = String(url.searchParams.get('q') || '').trim().toLowerCase().replace(/[%_]/g, '');
-    if (t.length < 2) return { usuarios: [] };
-    return { usuarios: q('SELECT id, usuario, nombre FROM usuarios WHERE (usuario LIKE ? OR nombre LIKE ?) AND id != ? LIMIT 20')
-        .all(`%${t}%`, `%${t}%`, yo.id).map(publico) };
+    if (t.length < 2) return { usuarios: [], mensajes: [] };
+    // 🔎 También busca en los mensajes de mis chats (para el buscador de la app)
+    const mensajes = q(`SELECT m.* FROM mensajes m JOIN miembros mi ON mi.chat_id = m.chat_id AND mi.usuario_id = ?
+        WHERE m.borrado = 0 AND m.texto LIKE ? ORDER BY m.id DESC LIMIT 30`).all(yo.id, `%${t}%`).map(mensajeParaApp);
+    return { usuarios: q('SELECT * FROM usuarios WHERE (usuario LIKE ? OR nombre LIKE ?) AND id != ? LIMIT 20')
+        .all(`%${t}%`, `%${t}%`, yo.id).map(publico), mensajes };
 });
 
 ruta('GET', '/api/chats', ({ yo }) => {
@@ -456,6 +461,11 @@ ruta('POST', '/api/yo/foto', ({ yo, cuerpo }) => {
 });
 ruta('POST', '/api/yo/info', ({ yo, cuerpo }) => {
     q('UPDATE usuarios SET info = ? WHERE id = ?').run(String(cuerpo.info ?? '').trim().slice(0, 140), yo.id);
+    return { yo: publico(q('SELECT * FROM usuarios WHERE id = ?').get(yo.id)) };
+});
+ruta('POST', '/api/yo/nota', ({ yo, cuerpo }) => {
+    const nota = String(cuerpo.nota ?? '').trim().slice(0, 60);
+    q('UPDATE usuarios SET nota = ?, nota_creado = ? WHERE id = ?').run(nota || null, ahora(), yo.id);
     return { yo: publico(q('SELECT * FROM usuarios WHERE id = ?').get(yo.id)) };
 });
 ruta('POST', '/api/chats/(\\d+)/foto', ({ yo, params, cuerpo }) => {

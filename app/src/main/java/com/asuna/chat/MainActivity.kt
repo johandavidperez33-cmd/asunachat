@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private var verArchivados = false
     private val prefs by lazy { getSharedPreferences("asunachat", MODE_PRIVATE) }
     private var pestana = 0
+    private lateinit var botonesEstado: LinearLayout
     private var ultimosChats = JSONArray()
     private var ultimasHistorias = JSONArray()
     private val oyente: (JSONObject) -> Unit = { e ->
@@ -57,7 +58,7 @@ class MainActivity : Activity() {
         barra.addView(FrameLayout(this).apply {
             background = vidrio(Ui.dp(context, 20).toFloat())
             addView(Ui.icono(context, R.drawable.ic_buscar, Color.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-            setOnClickListener { nuevoChat() }
+            setOnClickListener { BuscarActivity.chats = ultimosChats; startActivity(Intent(this@MainActivity, BuscarActivity::class.java)) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
         val yo = Api.yo
         barra.addView(Ui.avatar(this, 40, yo.optString("nombre"), yo.optString("foto").ifEmpty { null }).apply {
@@ -137,6 +138,22 @@ class MainActivity : Activity() {
         }
         raiz.addView(ia, FrameLayout.LayoutParams(-2, Ui.dp(this, 52), Gravity.BOTTOM or Gravity.END).apply {
             rightMargin = Ui.dp(this@MainActivity, 10); bottomMargin = Ui.dp(this@MainActivity, 76) })
+        // ✎ y 📷 flotantes de la pestaña Estados (como WhatsApp)
+        botonesEstado = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; visibility = View.GONE
+            addView(FrameLayout(context).apply {
+                background = Ui.fondo(0xFF2C2C2E.toInt(), Ui.dp(context, 14).toFloat()); elevation = 8f
+                addView(Ui.icono(context, R.drawable.ic_editar, Color.WHITE, 20), FrameLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20), Gravity.CENTER))
+                setOnClickListener { startActivity(Intent(this@MainActivity, NuevoEstadoActivity::class.java)) }
+            }, LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 46), Ui.dp(this@MainActivity, 46)).apply { bottomMargin = Ui.dp(this@MainActivity, 12) })
+            addView(FrameLayout(context).apply {
+                background = Ui.fondo(Color.WHITE, Ui.dp(context, 18).toFloat()); elevation = 8f
+                addView(Ui.icono(context, R.drawable.ic_cam, Ui.NEGRO, 24), FrameLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24), Gravity.CENTER))
+                setOnClickListener { startActivity(Intent(this@MainActivity, NuevoEstadoActivity::class.java).putExtra("camara", true)) }
+            }, LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 58), Ui.dp(this@MainActivity, 58)))
+        }
+        raiz.addView(botonesEstado, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+            rightMargin = Ui.dp(this@MainActivity, 18); bottomMargin = Ui.dp(this@MainActivity, 140) })
         elegirPestana(0, cargarAhora = false)
         setContentView(raiz)
         Eventos.iniciar(this)
@@ -164,6 +181,7 @@ class MainActivity : Activity() {
             (v.getChildAt(1) as TextView).apply { setTextColor(color); setTypeface(null, if (k == i) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL) }
         }
         filaHistorias.visibility = if (i == 0) View.VISIBLE else View.GONE
+        botonesEstado.visibility = if (i == 1) View.VISIBLE else View.GONE
         if (cargarAhora) pintarLista()
     }
 
@@ -210,33 +228,65 @@ class MainActivity : Activity() {
         return super.dispatchTouchEvent(ev)
     }
 
-    /** Pestaña Estados: una tarjeta por persona. */
+    /** Pestaña Estados, como WhatsApp: anillo partido por cada estado, Recientes y Vistos. */
     private fun pintarEstados() {
         lista.removeAllViews()
         val todos = (0 until ultimasHistorias.length()).map { ultimasHistorias.getJSONObject(it) }
         val mio = todos.firstOrNull { it.optBoolean("mio") }
-        lista.addView(tarjeta(Api.yo.optString("nombre"), Api.yo.optString("foto").ifEmpty { null }, "Mi estado",
-            if (mio == null) "Toca para publicar" else "${mio.getJSONArray("estados").length()} publicado(s)", "", 0) {
+        val yo = Api.yo
+        lista.addView(filaEstado(yo.optString("nombre"), yo.optString("foto").ifEmpty { null }, "Mi estado",
+            if (mio == null) "Toca para añadir una actualización" else Ui.haceCuanto(mio.getJSONArray("estados").let { it.getJSONObject(it.length() - 1).optLong("creado") }),
+            mio?.getJSONArray("estados")?.length() ?: 0, 0, conMas = mio == null) {
             if (mio != null) abrirHistoria(mio) else startActivity(Intent(this, NuevoEstadoActivity::class.java)) })
-        for (g in todos.filter { !it.optBoolean("mio") }) {
-            val u = g.getJSONObject("usuario"); val est = g.getJSONArray("estados")
-            val ult = est.getJSONObject(est.length() - 1)
-            val sinVer = (0 until est.length()).count { !est.getJSONObject(it).optBoolean("visto") }
-            lista.addView(tarjeta(u.optString("nombre"), u.optString("foto").ifEmpty { null }, u.optString("nombre"),
-                Ui.haceCuanto(ult.optLong("creado")), "", sinVer) { abrirHistoria(g) })
+        val otros = todos.filter { !it.optBoolean("mio") && !Silenciados.esta(this, it.getJSONObject("usuario").optInt("id")) }
+        fun vistos(g: JSONObject) = g.getJSONArray("estados").let { e -> (0 until e.length()).count { e.getJSONObject(it).optBoolean("visto") } }
+        val (recientes, ya) = otros.partition { vistos(it) < it.getJSONArray("estados").length() }
+        val callados = todos.filter { !it.optBoolean("mio") && Silenciados.esta(this, it.getJSONObject("usuario").optInt("id")) }
+        for ((titulo, grupo) in listOf("RECIENTES" to recientes, "VISTOS" to ya, "SILENCIADOS" to callados)) {
+            if (grupo.isEmpty()) continue
+            lista.addView(Ui.texto(this, titulo, 12f, 0xFF9A9A9A.toInt(), true).apply { letterSpacing = 0.08f; setPadding(Ui.dp(context, 8), Ui.dp(context, 16), 0, Ui.dp(context, 6)) })
+            for (g in grupo) {
+                val u = g.getJSONObject("usuario"); val est = g.getJSONArray("estados")
+                lista.addView(filaEstado(u.optString("nombre"), u.optString("foto").ifEmpty { null }, u.optString("nombre"),
+                    Ui.haceCuanto(est.getJSONObject(est.length() - 1).optLong("creado")), est.length(), vistos(g)) { abrirHistoria(g) }.apply {
+                    if (titulo == "SILENCIADOS") alpha = 0.5f
+                    setOnLongClickListener {
+                        val callado = Silenciados.esta(this@MainActivity, u.optInt("id"))
+                        Silenciados.poner(this@MainActivity, u.optInt("id"), !callado); pintarHistorias(ultimasHistorias); pintarLista(); true }
+                })
+            }
         }
         if (todos.none { !it.optBoolean("mio") }) lista.addView(vacio("Nadie ha publicado estados hoy."))
     }
 
+    private fun filaEstado(nombre: String, foto: String?, titulo: String, sub: String, total: Int, vistos: Int, conMas: Boolean = false, accion: () -> Unit): View {
+        val f = Ui.fila(this).apply { setPadding(Ui.dp(context, 8), Ui.dp(context, 8), Ui.dp(context, 8), Ui.dp(context, 8)); setOnClickListener { accion() } }
+        val marco = FrameLayout(this)
+        marco.addView(AnilloEstados(this, total, vistos), FrameLayout.LayoutParams(Ui.dp(this, 58), Ui.dp(this, 58)))
+        marco.addView(Ui.avatar(this, 48, nombre, foto), FrameLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48), Gravity.CENTER))
+        if (conMas) marco.addView(Ui.texto(this, "+", 15f, Ui.NEGRO, true).apply {
+            gravity = Gravity.CENTER; background = Ui.fondo(Color.WHITE, Ui.dp(context, 11).toFloat()).apply { setStroke(Ui.dp(context, 2), 0xFF0B0B0E.toInt()) }
+        }, FrameLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22), Gravity.BOTTOM or Gravity.END))
+        f.addView(marco, LinearLayout.LayoutParams(Ui.dp(this, 58), Ui.dp(this, 58)))
+        val medio = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 14), 0, 0, 0) }
+        medio.addView(Ui.texto(this, titulo, 15.5f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        medio.addView(Ui.texto(this, sub, 13f, 0xFFAAAAAA.toInt()))
+        f.addView(medio, LinearLayout.LayoutParams(0, -2, 1f))
+        return f
+    }
+
     /** Tarjeta de vidrio de una fila (chat o estado). */
-    private fun tarjeta(nombre: String, foto: String?, titulo: String, sub: String, hora: String, sinLeer: Int, enLinea: Boolean? = null, accion: () -> Unit): View {
+    private fun tarjeta(nombre: String, foto: String?, titulo: String, sub: String, hora: String, sinLeer: Int, enLinea: Boolean? = null, nota: String? = null, accion: () -> Unit): View {
         val f = Ui.fila(this).apply {
             background = vidrio(Ui.dp(context, 22).toFloat()); setPadding(Ui.dp(context, 12), Ui.dp(context, 11), Ui.dp(context, 14), Ui.dp(context, 11))
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(context, 8) }
             setOnClickListener { accion() }
         }
-        // Foto con puntito: verde = en línea, rojo = desconectado
-        f.addView(FrameLayout(this).apply {
+        // Foto con puntito: verde = en línea, rojo = desconectado. 💭 La nota va encima de la foto.
+        val colFoto = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        if (nota != null) colFoto.addView(burbujaNota(nota, 9.5f, 66))
+        f.addView(colFoto, LinearLayout.LayoutParams(Ui.dp(this, 58), -2))
+        colFoto.addView(FrameLayout(this).apply {
             addView(Ui.avatar(context, 48, nombre, foto))
             if (enLinea != null) addView(View(context).apply {
                 background = Ui.fondo(if (enLinea) 0xFF2ECC71.toInt() else 0xFFFF453A.toInt(), Ui.dp(context, 7).toFloat()).apply { setStroke(Ui.dp(context, 2), 0xFF141416.toInt()) }
@@ -266,7 +316,8 @@ class MainActivity : Activity() {
         val cx = pos[0] - rp[0] + botonMas.width / 2f; val cy = pos[1] - rp[1] + botonMas.height / 2f
         val radio = Ui.dp(this, 128).toFloat(); val tam = Ui.dp(this, 62)
         val ops = listOf(Triple(R.drawable.ic_chat, "Chat") { nuevoChat() }, Triple(R.drawable.ic_grupo, "Grupo") { nuevoGrupo() },
-            Triple(R.drawable.ic_cam, "Historia") { startActivity(Intent(this, NuevoEstadoActivity::class.java)) }, Triple(R.drawable.ic_link, "Unirme") { unirse() })
+            Triple(R.drawable.ic_cam, "Historia") { startActivity(Intent(this, NuevoEstadoActivity::class.java)) },
+            Triple(R.drawable.ic_chatburbuja, "Nota") { editarNota() }, Triple(R.drawable.ic_link, "Unirme") { unirse() })
         ops.forEachIndexed { i, (ic, nombre, hacer) ->
             val ang = Math.toRadians(-160.0 + i * (140.0 / (ops.size - 1)))   // arco encima del +
             val x = cx + radio * Math.cos(ang).toFloat(); val y = cy + radio * Math.sin(ang).toFloat()
@@ -398,7 +449,8 @@ class MainActivity : Activity() {
             val marcas = (if (id.toString() in fijados) "📌 " else "") + (if (id.toString() in callados) "🔕 " else "")
             val t = tarjeta(c.optString("nombre"), c.optString("foto").ifEmpty { null }, c.optString("nombre"), vista,
                 marcas + (u?.let { Ui.horaCorta(it.optLong("creado")) } ?: ""), c.optInt("sinLeer"),
-                c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }?.optBoolean("enLinea")) {
+                c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }?.optBoolean("enLinea"),
+                c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" && !it.isNull("nota") }?.optString("nota")) {
                 if (seleccion.isNotEmpty()) alternarSeleccion(id)
                 else startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id)) }
             t.setOnLongClickListener { alternarSeleccion(id); true }
@@ -416,6 +468,12 @@ class MainActivity : Activity() {
         historias.addView(circulo(yo.optString("nombre"), yo.optString("foto").ifEmpty { null }, "Tu historia",
             if (mio != null) Ui.ROSA else 0, conMas = true, alMas = { startActivity(Intent(this, NuevoEstadoActivity::class.java)) }) {
             if (mio != null) abrirHistoria(mio) else startActivity(Intent(this, NuevoEstadoActivity::class.java))
+        }.apply {
+            // 💭 Mi nota encima de mi círculo (o "+ Nota" para ponerla)
+            val n = yo.takeIf { !it.isNull("nota") }?.optString("nota")
+            (this as LinearLayout).addView(burbujaNota(n ?: "+ Nota", 10f, 72).apply {
+                if (n == null) { setTextColor(0xFFDDDDDD.toInt()); background = Ui.fondo(0x33FFFFFF, Ui.dp(context, 10).toFloat()) }
+                setOnClickListener { editarNota() } }, 0)
         })
         // Las silenciadas van al final, apagadas. Mantener presionado = silenciar / mostrar.
         val otros = todos.filter { !it.optBoolean("mio") }.sortedBy { Silenciados.esta(this, it.getJSONObject("usuario").optInt("id")) }
@@ -458,6 +516,30 @@ class MainActivity : Activity() {
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = Ui.dp(context, 70); gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 4), 0, 0)
         })
         return col
+    }
+
+    /** 💭 Burbuja blanca de la nota (sale encima de la foto). */
+    private fun burbujaNota(t: String, tam: Float, ancho: Int) = Ui.texto(this, t, tam, Ui.NEGRO, true).apply {
+        maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = Ui.dp(context, ancho); gravity = Gravity.CENTER; elevation = 4f
+        background = Ui.fondo(Color.WHITE, Ui.dp(context, 10).toFloat()); setPadding(Ui.dp(context, 7), Ui.dp(context, 3), Ui.dp(context, 7), Ui.dp(context, 3))
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = -Ui.dp(context, 5) }
+    }
+
+    /** 💭 Poner o quitar mi nota (dura 24 h, la ven mis chats encima de mi foto). */
+    private fun editarNota() {
+        val col = Ui.columna(this)
+        val actual = Api.yo.takeIf { !it.isNull("nota") }?.optString("nota") ?: ""
+        val campo = Ui.campo(this, "¿Qué estás pensando? (máx. 60)").apply {
+            setText(actual); filters = arrayOf(android.text.InputFilter.LengthFilter(60)) }
+        col.addView(Ui.texto(this, "Sale encima de tu foto en los chats de los demás durante 24 h.", 13f, Ui.GRIS).apply { setPadding(0, 0, 0, Ui.dp(context, 10)) })
+        col.addView(campo)
+        fun guardar(t: String) = enFondo({ Api.post("/api/yo/nota", "nota" to t).getJSONObject("yo") }) {
+            Api.yo = it; Ui.aviso(this, if (t.isEmpty()) "Nota quitada" else "💭 Nota publicada"); pintarHistorias(ultimasHistorias) }
+        val d = AlertDialog.Builder(this).setTitle("💭 Tu nota").setView(col)
+            .setPositiveButton("Compartir") { _, _ -> guardar(campo.text.toString().trim()) }
+            .setNegativeButton("Cancelar", null)
+        if (actual.isNotEmpty()) d.setNeutralButton("Quitar") { _, _ -> guardar("") }
+        d.show()
     }
 
     private fun vacio(t: String) = Ui.texto(this, t, 15f, 0xFFBBBBBB.toInt()).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 30), Ui.dp(context, 60), Ui.dp(context, 30), 0) }

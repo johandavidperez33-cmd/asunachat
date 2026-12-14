@@ -167,6 +167,14 @@ servidor.listen(0, async () => {
         // 👤 Perfil
         revisar((await api('POST', '/api/yo/foto', { foto: png.toString('base64') }, a.token)).yo?.foto, 'foto de perfil');
         revisar((await api('POST', '/api/yo/info', { info: 'Disponible' }, a.token)).yo?.info === 'Disponible', 'info del perfil');
+        // 💭 Nota y 🔎 buscar mensajes
+        revisar((await api('POST', '/api/yo/nota', { nota: 'Maratón 🍿' }, a.token)).yo?.nota === 'Maratón 🍿', 'poner nota');
+        const chs = await api('GET', '/api/chats', null, b.token);
+        revisar(chs.chats.some(c => c.otro?.nota === 'Maratón 🍿'), 'la nota sale en los chats del otro');
+        revisar((await api('POST', '/api/yo/nota', { nota: '' }, a.token)).yo?.nota === null, 'quitar nota');
+        const bm = await api('GET', '/api/buscar?q=hola', null, b.token);
+        revisar(Array.isArray(bm.mensajes) && bm.mensajes.length > 0, 'buscar en mensajes');
+        revisar((await api('GET', '/api/buscar?q=hola', null, c.token)).mensajes.every(m => m.chat !== p.chat.id), 'no encuentra mensajes de chats ajenos');
         ctl.abort();
     } catch (e) { fallos++; console.log('❌ La prueba explotó:', e); }
     console.log(fallos ? `🔴 ${fallos} fallo(s), ${ok} bien` : `🟢 Todo bien (${ok} revisiones)`);

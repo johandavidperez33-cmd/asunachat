@@ -235,6 +235,7 @@ class NuevoEstadoActivity : Activity() {
         })
         raiz.addView(abajo)
         setContentView(raiz)
+        if (intent.getBooleanExtra("camara", false) && s == null) camara()
     }
 
     @Deprecated("Deprecated in Java")
@@ -270,5 +271,20 @@ object Silenciados {
     fun poner(c: android.content.Context, id: Int, si: Boolean) {
         val n = todos(c).toMutableSet(); if (si) n.add(id.toString()) else n.remove(id.toString())
         prefs(c).edit().putStringSet("silenciados", n).apply()
+    }
+}
+
+/** ⭕ Anillo partido como WhatsApp: una raya por estado; blanco = sin ver, gris = visto. */
+class AnilloEstados(c: android.content.Context, private val total: Int, private val vistos: Int) : View(c) {
+    private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE; strokeWidth = 2.5f * c.resources.displayMetrics.density; strokeCap = android.graphics.Paint.Cap.ROUND }
+    override fun onDraw(cv: android.graphics.Canvas) {
+        if (total <= 0) return
+        val m = p.strokeWidth; val r = android.graphics.RectF(m, m, width - m, height - m)
+        val hueco = if (total > 1) 6f else 0f; val tramo = 360f / total
+        for (i in 0 until total) {
+            p.color = if (i < vistos) 0xFF5A5A5A.toInt() else Color.WHITE
+            cv.drawArc(r, -90f + i * tramo + hueco / 2, tramo - hueco, false, p)
+        }
     }
 }

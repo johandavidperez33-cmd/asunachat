@@ -29,6 +29,8 @@ object ServidorLocal {
         carpetaFotos = File(c.filesDir, "fotos_prueba").apply { mkdirs() }
         d = try { JSONObject(archivo.readText()) } catch (e: Exception) { JSONObject() }
         if (!d.has("usuarios")) sembrar()
+        // 💭 Notas de prueba (nunca vencen)
+        mapOf("asuna" to "Maratón de anime 🍿", "kirito" to "Entrenando ⚔️").forEach { (u, n) -> usuarioPorNombre(u)?.let { if (!it.has("nota")) it.put("nota", n) } }
     }
 
     // ---------- 🗄️ Datos ----------
@@ -88,6 +90,7 @@ object ServidorLocal {
         JSONObject().put("id", it.optInt("id")).put("usuario", it.optString("usuario")).put("nombre", it.optString("nombre"))
             .put("foto", it.optString("foto").ifEmpty { null } ?: JSONObject.NULL).put("info", it.optString("info"))
             .put("enLinea", enLinea(it.optInt("id"))).put("ultimaVez", JSONObject.NULL)
+            .put("nota", it.optString("nota").takeIf { n -> n.isNotEmpty() && (it.optBoolean("demo") || it.optLong("notaCreado") > ahora() - DIA) } ?: JSONObject.NULL)
     } ?: JSONObject.NULL
 
     private fun mensajeApp(m: JSONObject?): Any {
@@ -234,6 +237,7 @@ object ServidorLocal {
             camino == "/api/salir" -> ok
             camino == "/api/yo" && metodo == "GET" -> JSONObject().put("yo", publico(yo))
             camino == "/api/yo" -> { yo.put("nombre", b.optString("nombre").trim().ifEmpty { yo.optString("nombre") }); JSONObject().put("yo", publico(yo)) }
+            camino == "/api/yo/nota" -> { yo.put("nota", b.optString("nota").trim().take(60)).put("notaCreado", ahora()); JSONObject().put("yo", publico(yo)) }
             camino == "/api/yo/info" -> { yo.put("info", b.optString("info").take(140)); JSONObject().put("yo", publico(yo)) }
             camino == "/api/yo/foto" -> { yo.put("foto", if (b.has("foto")) guardarFoto(b.getString("foto")) else ""); JSONObject().put("yo", publico(yo)) }
             camino == "/api/reportar" -> { lista("reportes").put(JSONObject().put("de", uid).put("tipo", b.optString("tipo")).put("id", b.optInt("id")).put("motivo", b.optString("motivo")).put("creado", ahora())); ok }
@@ -248,7 +252,9 @@ object ServidorLocal {
                 val t = param("q").lowercase()
                 JSONObject().put("usuarios", JSONArray(if (t.length < 2) emptyList() else cada("usuarios").filter {
                     it.optInt("id") != uid && (t in it.optString("usuario").lowercase() || t in it.optString("nombre").lowercase())
-                }.map { publico(it) }))
+                }.map { publico(it) })).put("mensajes", JSONArray(if (t.length < 2) emptyList() else cada("mensajes").filter { m ->
+                    !m.optBoolean("borrado") && t in m.optString("texto").lowercase() && miembro(m.optInt("chat"), uid) != null
+                }.takeLast(30).reversed().map { mensajeApp(it) }))
             }
             camino == "/api/chats" -> JSONObject().put("chats", JSONArray(cada("miembros").filter { it.optInt("usuario") == uid }
                 .mapNotNull { chat(it.optInt("chat")) }.map { chatApp(it, uid) }
