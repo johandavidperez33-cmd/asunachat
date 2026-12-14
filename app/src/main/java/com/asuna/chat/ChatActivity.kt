@@ -91,7 +91,7 @@ class ChatActivity : Activity() {
             // Tocar abre el abanico; mantener y deslizar elige sin soltar
             setOnTouchListener { _, e -> tocarAbanico(e, desdeBoton = true); true }
         }
-        abajo.addView(botonMas, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply { rightMargin = Ui.dp(this, 6) })
+        abajo.addView(botonMas, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply { rightMargin = Ui.dp(this@ChatActivity, 6) })
         campo = Ui.campo(this, "Mensaje").apply { maxLines = 5; background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 22).toFloat()) }
         campo.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) {
