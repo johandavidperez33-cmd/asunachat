@@ -106,7 +106,9 @@ servidor.listen(0, async () => {
         revisar(g2.chat?.rol === 'admin', 'si el admin se va, el siguiente queda de admin');
         const ms = (await api('GET', `/api/chats/${g.id}/mensajes`, null, b.token)).mensajes;
         revisar(ms.some(m => m.sistema && /salió/.test(m.texto)), 'aviso de "salió del grupo"');
-        revisar((await api('GET', '/api/buscar?q=car', null, a.token)).usuarios?.[0]?.usuario === 'caro', 'buscar personas');
+        revisar((await api('GET', '/api/buscar?q=car', null, a.token)).usuarios?.length === 0, 'un usuario a medias no encuentra a nadie');
+        revisar((await api('GET', '/api/buscar?q=@Caro', null, a.token)).usuarios?.[0]?.usuario === 'caro', 'el usuario completo sí lo encuentra');
+        revisar((await api('GET', '/api/buscar?q=', null, a.token)).usuarios?.length === 0, 'sin texto no muestra a nadie');
 
         // ✓✓ leído, responder, escribiendo, borrar
         const m1 = (await api('POST', `/api/chats/${p.chat.id}/mensajes`, { texto: '¿Vienes?' }, a.token)).mensaje;

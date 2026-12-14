@@ -255,7 +255,7 @@ object ServidorLocal {
             camino == "/api/buscar" -> {
                 val t = param("q").lowercase()
                 JSONObject().put("usuarios", JSONArray(if (t.length < 2) emptyList() else cada("usuarios").filter {
-                    it.optInt("id") != uid && (t in it.optString("usuario").lowercase() || t in it.optString("nombre").lowercase())
+                    it.optInt("id") != uid && it.optString("usuario").lowercase() == t.removePrefix("@")
                 }.map { publico(it) })).put("mensajes", JSONArray(if (t.length < 2) emptyList() else cada("mensajes").filter { m ->
                     !m.optBoolean("borrado") && t in m.optString("texto").lowercase() && miembro(m.optInt("chat"), uid) != null
                 }.takeLast(30).reversed().map { mensajeApp(it) }))

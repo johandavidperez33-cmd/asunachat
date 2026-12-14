@@ -675,11 +675,11 @@ class MainActivity : Activity() {
 
     private fun nuevoChat() {
         val col = Ui.columna(this)
-        val buscar = Ui.campo(this, "Buscar por usuario o nombre")
+        val buscar = Ui.campo(this, "@usuario")
         val res = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(buscar); col.addView(res)
         val d = Ui.dialogo(this, "💬 Nuevo chat", android.widget.ScrollView(this).apply { addView(col) }, "Invitar amigos", "Cerrar",
-            alPrimario = { invitar() }, subtitulo = "Busca a alguien de AsunaChat", alto = 380)
+            alPrimario = { invitar() }, subtitulo = "Escribe su usuario completo", alto = 380)
         val vigia = object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) {
                 val t = s.toString().trim()
@@ -688,8 +688,8 @@ class MainActivity : Activity() {
                 enFondo({ Api.get("/api/buscar?q=" + java.net.URLEncoder.encode(t, "UTF-8")).getJSONArray("usuarios") }) { us ->
                     if (buscar.text.toString().trim() != t) return@enFondo
                     res.removeAllViews()
-                    if (t.isEmpty()) res.addView(Ui.texto(this@MainActivity, if (us.length() == 0) "Todavía no hay más gente. Toca \"Invitar amigos\"." else "Personas en AsunaChat", 13f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
-                    else if (us.length() == 0) res.addView(Ui.texto(this@MainActivity, "Nadie con ese nombre", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
+                    if (t.isEmpty()) res.addView(Ui.texto(this@MainActivity, "🔒 Escribe el usuario COMPLETO de la persona (ej: @maria).\nPor privacidad no se muestran listas.", 13f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
+                    else if (us.length() == 0) res.addView(Ui.texto(this@MainActivity, "Nadie con ese usuario exacto", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
                     for (i in 0 until us.length()) {
                         val u = us.getJSONObject(i)
                         val f = Ui.fila(this@MainActivity).apply { setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 4)) }

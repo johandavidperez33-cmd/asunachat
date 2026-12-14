@@ -27,6 +27,8 @@ fs.mkdirSync(ARCHIVOS, { recursive: true });
 const db = new DatabaseSync(path.join(DATOS, 'asunachat.db'));
 db.exec(`
 PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA busy_timeout = 5000;
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS usuarios (
   id INTEGER PRIMARY KEY, usuario TEXT UNIQUE NOT NULL COLLATE NOCASE, nombre TEXT NOT NULL,
@@ -252,14 +254,13 @@ ruta('POST', '/api/yo', ({ yo, cuerpo }) => {
 
 ruta('GET', '/api/buscar', ({ yo, url }) => {
     const t = String(url.searchParams.get('q') || '').trim().toLowerCase().replace(/[%_]/g, '');
-    // Sin texto: la gente más nueva de AsunaChat (para encontrar con quién hablar)
-    if (!t) return { usuarios: q('SELECT * FROM usuarios WHERE id != ? AND id != ? ORDER BY id DESC LIMIT 30').all(yo.id, IA_ID).map(publico), mensajes: [] };
+    // 🔒 Privacidad: a una persona solo se la encuentra escribiendo su usuario COMPLETO (sin listas ni pistas)
     if (t.length < 2) return { usuarios: [], mensajes: [] };
+    const exacto = q('SELECT * FROM usuarios WHERE usuario = ? AND id != ?').get(t.replace(/^@/, ''), yo.id);
     // 🔎 También busca en los mensajes de mis chats (para el buscador de la app)
     const mensajes = q(`SELECT m.* FROM mensajes m JOIN miembros mi ON mi.chat_id = m.chat_id AND mi.usuario_id = ?
         WHERE m.borrado = 0 AND m.texto LIKE ? ORDER BY m.id DESC LIMIT 30`).all(yo.id, `%${t}%`).map(mensajeParaApp);
-    return { usuarios: q('SELECT * FROM usuarios WHERE (usuario LIKE ? OR nombre LIKE ?) AND id != ? LIMIT 20')
-        .all(`%${t}%`, `%${t}%`, yo.id).map(publico), mensajes };
+    return { usuarios: exacto ? [publico(exacto)] : [], mensajes };
 });
 
 ruta('GET', '/api/chats', ({ yo }) => {
@@ -953,3 +954,7 @@ if (require.main === module) {
     process.on('SIGTERM', apagar); process.on('SIGINT', apagar);
 }
 module.exports = { servidor };
+
+// 🛡️ Estabilidad: un error raro se anota y el servidor sigue vivo (no se cae para todos)
+process.on('uncaughtException', e => console.error('⚠️ Error sin atrapar:', e));
+process.on('unhandledRejection', e => console.error('⚠️ Promesa sin atrapar:', e));
