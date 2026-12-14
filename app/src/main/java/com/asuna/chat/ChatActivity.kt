@@ -29,29 +29,37 @@ open class ChatActivity : Activity() {
     private fun mencionar() {
         val gente = (0 until participantes.length()).map { participantes.getJSONObject(it) }
             .filter { it.optInt("id") != Api.miId }
-        val etiquetas = listOf("@todos · Todo el grupo") + gente.map { "${it.optString("nombre")} · @${it.optString("usuario")}" }
-        val marcas = BooleanArray(etiquetas.size)
-        AlertDialog.Builder(this).setTitle("Mencionar")
-            .setMultiChoiceItems(etiquetas.toTypedArray(), marcas) { d, i, si ->
-                if (si) {
-                    val lista = (d as AlertDialog).listView
-                    for (j in marcas.indices) if ((i == 0) != (j == 0)) {
-                        marcas[j] = false
-                        lista.setItemChecked(j, false)
-                    }
+        val opciones = Ui.columna(this, 0)
+        val filas = mutableListOf<View>()
+        val usuarios = listOf("todos") + gente.map { it.optString("usuario") }
+        usuarios.forEachIndexed { i, usuario ->
+            val persona = gente.getOrNull(i - 1)
+            val nombre = persona?.optString("nombre") ?: "Todo el grupo"
+            val fila = Ui.opcion(this, nombre, "@$usuario", if (i == 0) "@" else nombre,
+                persona?.optString("foto"), marcado = false, radio = false) { vista ->
+                if (vista.isSelected) {
+                    // @todos y la selección individual son excluyentes.
+                    if (i == 0) filas.drop(1).filter { it.isSelected }.forEach { Ui.marcarOpcion(it, false) }
+                    else Ui.marcarOpcion(filas.first(), false)
                 }
-            }.setNegativeButton("Cancelar", null).setPositiveButton("Insertar") { _, _ ->
-                val elegidos = if (marcas[0]) listOf("todos") else gente.filterIndexed { i, _ -> marcas[i + 1] }.map { it.optString("usuario") }
-                if (elegidos.isNotEmpty()) {
-                    val pos = campo.selectionStart.coerceAtLeast(0)
-                    val desde = if (pos > 0 && campo.text[pos - 1] == '@') pos - 1 else pos
-                    val t = Menciones.insertar(campo.text.toString(), pos, elegidos)
-                    campo.text.replace(desde, pos, t)
-                    campo.requestFocus()
-                    campo.setSelection(desde + t.length)
-                }
-            }.show()
+            }
+            filas.add(fila)
+            opciones.addView(fila)
+        }
+        val lista = ScrollView(this).apply { addView(opciones) }
+        Ui.dialogo(this, "Mencionar", lista, "Insertar", alPrimario = {
+            val elegidos = usuarios.filterIndexed { i, _ -> filas[i].isSelected }
+            if (elegidos.isNotEmpty()) {
+                val pos = campo.selectionStart.coerceAtLeast(0)
+                val desde = if (pos > 0 && campo.text[pos - 1] == '@') pos - 1 else pos
+                val t = Menciones.insertar(campo.text.toString(), pos, elegidos)
+                campo.text.replace(desde, pos, t)
+                campo.requestFocus()
+                campo.setSelection(desde + t.length)
+            }
+        })
     }
+
     private lateinit var titulo: TextView
     private lateinit var subtitulo: TextView
     private lateinit var fotoBarra: FrameLayout
@@ -649,8 +657,14 @@ open class ChatActivity : Activity() {
             setImageBitmap(Stickers.imagen(context, id)); setPadding(Ui.dp(context, 3), 0, Ui.dp(context, 3), 0)
             setOnClickListener { reaccionar(m, "sticker:$id"); cerrarMenu() }
         }, LinearLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 46)))
-        val stickersReac = android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false; visibility = View.GONE; elevation = 12f
+        fun carrusel() = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isHorizontalFadingEdgeEnabled = true
+            setFadingEdgeLength(Ui.dp(context, 28))
+        }
+        val stickersReac = carrusel().apply {
+            clipToOutline = true
+            visibility = View.GONE; elevation = 12f
             background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 26).toFloat()); addView(filaSt)
         }
         pila.addView(stickersReac, LinearLayout.LayoutParams(Ui.dp(this, 300), -2).apply { bottomMargin = Ui.dp(this@ChatActivity, 8) })
@@ -704,8 +718,7 @@ open class ChatActivity : Activity() {
             prefs.edit().putStringSet("destacados", n).apply(); rehacer(m.optInt("id"))
             Ui.aviso(this, if (ya) "Ya no está destacado" else "★ Destacado")
         }
-        pila.addView(android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false; clipToPadding = false
+        pila.addView(carrusel().apply {
             addView(acciones)
         }, LinearLayout.LayoutParams(-2, -2))
 

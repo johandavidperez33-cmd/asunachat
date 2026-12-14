@@ -139,7 +139,11 @@ object Ui {
             setPadding(dp(a, 22), dp(a, 22), dp(a, 22), dp(a, 18)) }
         col.addView(texto(a, titulo, 20f, android.graphics.Color.WHITE, true))
         if (subtitulo != null) col.addView(texto(a, subtitulo, 13f, GRIS).apply { setPadding(0, dp(a, 4), 0, 0) })
-        col.addView(contenido, LinearLayout.LayoutParams(-1, if (alto > 0) dp(a, alto) else -2).apply { topMargin = dp(a, 14) })
+        col.addView(contenido, LinearLayout.LayoutParams(-1, if (alto > 0) dp(a, alto) else -2).apply {
+            topMargin = dp(a, 14)
+            // Si falta altura, reducir la lista y conservar los botones visibles.
+            if (contenido is android.widget.ScrollView && alto == 0) weight = 1f
+        })
         val fila = fila(a).apply { gravity = Gravity.END; setPadding(0, dp(a, 16), 0, 0) }
         fun pildora(t: String, lleno: Boolean, hacer: () -> Unit) = texto(a, t, 15f, if (lleno) NEGRO else android.graphics.Color.WHITE, true).apply {
             gravity = Gravity.CENTER; setPadding(dp(a, 20), dp(a, 11), dp(a, 20), dp(a, 11))
@@ -196,13 +200,18 @@ object Ui {
                 addView(texto(a, titulo, 16f, android.graphics.Color.WHITE, avatarNombre != null))
                 if (sub != null) addView(texto(a, sub, 13f, GRIS)) }, LinearLayout.LayoutParams(0, -2, 1f))
             val marca = View(a)
-            fun pintar(si: Boolean) { marca.background = fondo(if (si) android.graphics.Color.WHITE else 0, dp(a, if (radio) 11 else 6).toFloat()).apply {
+            fun pintar(si: Boolean) { isSelected = si; marca.background = fondo(if (si) android.graphics.Color.WHITE else 0, dp(a, if (radio) 11 else 6).toFloat()).apply {
                 setStroke(dp(a, 2), if (si) android.graphics.Color.WHITE else 0x77FFFFFF) } }
             pintar(marcado)
             addView(marca, LinearLayout.LayoutParams(dp(a, 22), dp(a, 22)))
             setOnClickListener { v -> if (!radio) { tag = !(tag as Boolean); pintar(tag as Boolean) }; alTocar(v) }
-            if (radio) setTag(R.id.marcar_radio, { si: Boolean -> tag = si; pintar(si) })
+            setTag(R.id.marcar_radio, { si: Boolean -> tag = si; pintar(si) })
         }
+
+    @Suppress("UNCHECKED_CAST")
+    fun marcarOpcion(fila: View, marcada: Boolean) {
+        (fila.getTag(R.id.marcar_radio) as (Boolean) -> Unit)(marcada)
+    }
 
     /** Campo de búsqueda con lupa (píldora). */
     fun buscador(a: Activity, pista: String, alCambiar: (String) -> Unit) = fila(a).apply {
