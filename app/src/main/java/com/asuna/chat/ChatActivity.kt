@@ -179,10 +179,25 @@ open class ChatActivity : Activity() {
     private fun leerEstilo() { estiloMio = Estilo.mia(this); estiloOtro = Estilo.otro(this); letra = Estilo.fuente(this); tamLetra = Estilo.tamano(this) }
 
     /** ⋮ Ajustes del chat */
+    /** 🫧 Burbuja flotante como Messenger: si Android no lo permite aún, lleva a activarlo. */
+    private fun abrirEnBurbuja() {
+        if (android.os.Build.VERSION.SDK_INT < 30) { Ui.aviso(this, "Las burbujas necesitan Android 11 o más nuevo"); return }
+        val nombre = chat.optString("nombre").ifEmpty { "Chat" }
+        if (!Notificaciones.burbujasPermitidas(this)) {
+            Ui.dialogo(this, "🫧 Activa las burbujas", Ui.texto(this, "Para que tus chats floten encima de otras apps (como Messenger), activa las burbujas de AsunaChat. En la pantalla que se abre elige «Todas las conversaciones pueden mostrarse como burbuja».", 15f),
+                "Activar", "Ahora no", alPrimario = {
+                    try { startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_BUBBLE_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)) }
+                    catch (_: Exception) { startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)) } })
+            return
+        }
+        if (Notificaciones.abrirBurbuja(this, chatId, nombre)) moveTaskToBack(true) else Ui.aviso(this, "No se pudo abrir la burbuja")
+    }
+
     private fun menuChat(ancla: View) {
         val grupo = chat.optString("tipo") == "grupo"
         val ops = mutableListOf(
             AccionesChat.Op(R.drawable.ic_info, if (grupo) "Info del grupo" else "Ver contacto") { startActivity(Intent(this, InfoChatActivity::class.java).putExtra("chat", chatId)) },
+            AccionesChat.Op(R.drawable.ic_chatburbuja, "Abrir en burbuja") { abrirEnBurbuja() },
             AccionesChat.Op(R.drawable.ic_paleta, "Personalizar chat") { startActivity(Intent(this, PersonalizarActivity::class.java)) },
             AccionesChat.Op(R.drawable.ic_silenciar, if (AccionesChat.esta(this, "silenciadosChats", chatId)) "Activar notificaciones" else "Silenciar") { AccionesChat.silenciar(this, chatId) },
             AccionesChat.Op(R.drawable.ic_archivo, if (AccionesChat.esta(this, "archivados", chatId)) "Desarchivar" else "Archivar") { AccionesChat.archivar(this, chatId) },

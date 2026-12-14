@@ -82,6 +82,16 @@ class PerfilActivity : Activity() {
             setOnClickListener { Ui.aviso(this@PerfilActivity, "Buscando…"); Actualizador.revisar(this@PerfilActivity, true) }
         }
         col.addView(act, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(act, this, arriba = 10)
+        // 🔔 Que los mensajes lleguen con la app cerrada: revisa batería, inicio automático y burbujas
+        col.addView(Ui.boton(this, "🔔 Mensajes con la app cerrada", false) {
+            val pm = getSystemService(android.os.PowerManager::class.java)
+            when {
+                !pm.isIgnoringBatteryOptimizations(packageName) -> try { startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
+                    catch (_: Exception) { startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                Conexion.necesitaInicioAuto() -> Conexion.abrirInicioAuto(this)
+                else -> { Ui.aviso(this, "✅ Todo listo: te llegan los mensajes con la app cerrada"); ServicioConexion.iniciar(this) }
+            }
+        }, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PerfilActivity, 10) })
         val salir = Ui.boton(this, "Cerrar sesión", false) {
             AlertDialog.Builder(this).setMessage("¿Cerrar sesión en este celular?").setPositiveButton("Cerrar") { _, _ ->
                 Thread { try { Api.post("/api/salir") } catch (_: Exception) {} }.start()
