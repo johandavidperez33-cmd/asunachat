@@ -27,6 +27,16 @@ servidor.listen(0, async () => {
         revisar((await api('POST', '/api/registro', { usuario: 'x', clave: '1' })).codigo === 400, 'usuario/clave cortos se rechazan');
         revisar((await api('POST', '/api/entrar', { usuario: 'ana', clave: 'mala' })).codigo === 401, 'contraseña mala se rechaza');
         revisar((await api('POST', '/api/entrar', { usuario: 'Ana', clave: 'secreta1' })).token, 'entrar con mayúsculas');
+        // 🚫 Bloqueo
+        {
+            const pr = await api('POST', '/api/privado', { usuario: 'caro' }, a.token);
+            const idCaro = pr.chat.otro.id;
+            revisar((await api('POST', '/api/bloquear', { usuario_id: idCaro }, a.token)).bloqueado === true, 'bloquear');
+            revisar((await api('POST', `/api/chats/${pr.chat.id}/mensajes`, { texto: 'hola' }, c.token)).codigo === 403, 'bloqueado no puede escribir');
+            revisar((await api('GET', `/api/chats/${pr.chat.id}`, null, a.token)).chat.otro.bloqueado === true, 'se ve bloqueado');
+            await api('POST', '/api/bloquear', { usuario_id: idCaro, bloquear: false }, a.token);
+            revisar((await api('POST', `/api/chats/${pr.chat.id}/mensajes`, { texto: 'hola' }, c.token)).mensaje, 'desbloquear deja escribir');
+        }
         revisar((await api('GET', '/api/chats')).codigo === 401, 'sin sesión no se ve nada');
 
         // Tiempo real: Beto escucha

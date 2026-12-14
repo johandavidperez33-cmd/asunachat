@@ -221,7 +221,7 @@ class MainActivity : Activity() {
     // ---------- 🪭 Abanico del + (como el de adjuntar) ----------
     private fun abrirAbanico() {
         if (abanico != null) return
-        val capa = FrameLayout(this).apply { setBackgroundColor(0xA6000000.toInt()); alpha = 0f; isClickable = true; setOnClickListener { cerrarAbanico() } }
+        val capa = FrameLayout(this).apply { setBackgroundColor(0x73000000.toInt()); alpha = 0f; isClickable = true; setOnClickListener { cerrarAbanico() } }
         val pos = IntArray(2); botonMas.getLocationInWindow(pos); val rp = IntArray(2); raiz.getLocationInWindow(rp)
         val cx = pos[0] - rp[0] + botonMas.width / 2f; val cy = pos[1] - rp[1] + botonMas.height / 2f
         val radio = Ui.dp(this, 128).toFloat(); val tam = Ui.dp(this, 62)
@@ -243,16 +243,30 @@ class MainActivity : Activity() {
             item.translationX = cx - x; item.translationY = cy - y; item.scaleX = 0.3f; item.scaleY = 0.3f
             item.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(i * 30L).setDuration(220).start()
         }
-        raiz.addView(capa, raiz.indexOfChild(botonMas), FrameLayout.LayoutParams(-1, -1))
+        // Todo lo de atrás (incluido Asuna IA) queda borroso; solo el + y el abanico se ven nítidos
+        desenfocar(true)
+        raiz.addView(capa, FrameLayout.LayoutParams(-1, -1))
+        botonMas.bringToFront()
         capa.animate().alpha(1f).setDuration(150).start()
         iconoMas.animate().rotation(45f).setDuration(180).start()
         abanico = capa
+    }
+
+    private fun desenfocar(si: Boolean) {
+        for (i in 0 until raiz.childCount) {
+            val v = raiz.getChildAt(i)
+            if (v === botonMas || v === abanico) continue
+            if (android.os.Build.VERSION.SDK_INT >= 31)
+                v.setRenderEffect(if (si) android.graphics.RenderEffect.createBlurEffect(22f, 22f, android.graphics.Shader.TileMode.CLAMP) else null)
+            else v.animate().alpha(if (si) 0.15f else 1f).setDuration(150).start()
+        }
     }
 
     private fun cerrarAbanico() {
         val capa = abanico ?: return
         abanico = null
         iconoMas.animate().rotation(0f).setDuration(180).start()
+        desenfocar(false)
         capa.animate().alpha(0f).setDuration(140).withEndAction { raiz.removeView(capa) }.start()
     }
 

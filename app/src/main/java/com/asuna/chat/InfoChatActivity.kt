@@ -42,11 +42,23 @@ class InfoChatActivity : Activity() {
 
         if (!grupo) {
             val o = chat.optJSONObject("otro") ?: return
-            col.addView(Ui.texto(this, "@" + o.optString("usuario"), 15f, Ui.GRIS))
-            if (o.optString("info").isNotEmpty()) col.addView(Ui.texto(this, o.optString("info"), 15f).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 14), 0, 0) })
+            col.addView(Ui.texto(this, "@" + o.optString("usuario"), 15f, Ui.GRIS).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+            col.addView(Ui.texto(this, if (o.optBoolean("enLinea")) "en línea" else "desconectado", 13f, if (o.optBoolean("enLinea")) Ui.VERDE else Ui.GRIS).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+            botonesRapidos()
+            tarjeta().apply {
+                addView(Ui.texto(context, "Info", 13f, Ui.GRIS))
+                addView(Ui.texto(context, o.optString("info").ifEmpty { "Sin info" }, 16f).apply { setPadding(0, Ui.dp(context, 4), 0, 0) })
+            }
+            opcionesComunes()
+            tarjeta().apply {
+                addView(fila(R.drawable.ic_bloquear, if (o.optBoolean("bloqueado")) "Desbloquear a ${o.optString("nombre")}" else "Bloquear a ${o.optString("nombre")}", Ui.ROJO) { AccionesChat.bloquear(this@InfoChatActivity, o) { cargar() } })
+                addView(fila(R.drawable.ic_borrar, "Eliminar chat", Ui.ROJO) { AccionesChat.eliminar(this@InfoChatActivity, chatId) })
+            }
             return
         }
-        col.addView(Ui.texto(this, "Grupo · ${chat.optInt("miembros")} miembros", 14f, Ui.GRIS))
+        col.addView(Ui.texto(this, "Grupo · ${chat.optInt("miembros")} miembros", 14f, Ui.GRIS).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+        botonesRapidos()
+        opcionesComunes()
 
         if (admin) {
             val cambiar = Ui.boton(this, "✏️ Cambiar nombre", false) {
@@ -57,23 +69,7 @@ class InfoChatActivity : Activity() {
             }
             col.addView(cambiar); Ui.margen(cambiar, this, arriba = 16)
 
-            val enlace = "asunachat://unirse/" + r.optString("invitacion")
-            col.addView(Ui.texto(this, "🔗 Enlace de invitación", 15f, Ui.ROSA, true).apply { setPadding(0, Ui.dp(context, 20), 0, Ui.dp(context, 4)) })
-            col.addView(Ui.texto(this, enlace, 13f, Ui.GRIS).apply { setTextIsSelectable(true) })
-            val fila = Ui.fila(this).apply { gravity = Gravity.CENTER }
-            fila.addView(Ui.boton(this, "Copiar", false) {
-                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("enlace", enlace)); Ui.aviso(this, "Enlace copiado")
-            })
-            fila.addView(Ui.boton(this, "Compartir", false) {
-                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_TEXT, "Únete a mi grupo \"${chat.optString("nombre")}\" en AsunaChat:\n$enlace"), "Compartir enlace"))
-            }.also { Ui.margen(it, this, izq = 8, ancho = -2) })
-            fila.addView(Ui.boton(this, "Cambiar", false) {
-                AlertDialog.Builder(this).setMessage("El enlace viejo dejará de servir. ¿Cambiarlo?").setPositiveButton("Sí") { _, _ ->
-                    enFondo({ Api.post("/api/chats/$chatId/invitacion") }) { cargar() }
-                }.setNegativeButton("No", null).show()
-            }.also { Ui.margen(it, this, izq = 8, ancho = -2) })
-            col.addView(fila); Ui.margen(fila, this, arriba = 8)
+            compartir(chat.optString("nombre"), r.optString("invitacion"))
 
             val agregar = Ui.boton(this, "➕ Agregar persona") {
                 val c = Ui.campo(this, "Usuario (sin @)")
@@ -106,6 +102,77 @@ class InfoChatActivity : Activity() {
         }
         salir.setTextColor(Ui.ROJO)
         col.addView(salir); Ui.margen(salir, this, arriba = 24)
+    }
+
+    // ---------- Piezas de la pantalla ----------
+    private fun tarjeta(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 16), Ui.dp(context, 12), Ui.dp(context, 16), Ui.dp(context, 12))
+        background = Ui.fondo(0xFF161618.toInt(), Ui.dp(context, 16).toFloat())
+        col.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@InfoChatActivity, 14) })
+    }
+
+    private fun fila(icono: Int, texto: String, color: Int = android.graphics.Color.WHITE, hacer: () -> Unit) = Ui.fila(this).apply {
+        gravity = Gravity.CENTER_VERTICAL; setPadding(0, Ui.dp(context, 11), 0, Ui.dp(context, 11))
+        addView(Ui.icono(context, icono, color, 22).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22)) })
+        addView(Ui.texto(context, texto, 16f, color).apply { setPadding(Ui.dp(context, 16), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+        setOnClickListener { hacer() }
+    }
+
+    /** Mensaje · Llamar · Video, como en WhatsApp. */
+    private fun botonesRapidos() {
+        val f = Ui.fila(this).apply { gravity = Gravity.CENTER }
+        for ((ic, t, hacer) in listOf(Triple(R.drawable.ic_chatburbuja, "Mensaje") { finish() },
+            Triple(R.drawable.ic_llamada, "Llamar") { Ui.aviso(this, "📞 Las llamadas llegan pronto") },
+            Triple(R.drawable.ic_video, "Video") { Ui.aviso(this, "📹 Las videollamadas llegan pronto") })) {
+            f.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 10))
+                background = Ui.fondo(0xFF161618.toInt(), Ui.dp(context, 14).toFloat())
+                addView(Ui.icono(context, ic, android.graphics.Color.WHITE, 22).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22)) })
+                addView(Ui.texto(context, t, 13f).apply { setPadding(0, Ui.dp(context, 4), 0, 0) })
+                setOnClickListener { hacer() }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this@InfoChatActivity, 5), 0, Ui.dp(this@InfoChatActivity, 5), 0) })
+        }
+        col.addView(f, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@InfoChatActivity, 18) })
+    }
+
+    private fun opcionesComunes() = tarjeta().apply {
+        val callado = AccionesChat.esta(this@InfoChatActivity, "silenciadosChats", chatId)
+        val archivado = AccionesChat.esta(this@InfoChatActivity, "archivados", chatId)
+        addView(fila(R.drawable.ic_silenciar, if (callado) "Activar notificaciones" else "Silenciar notificaciones") { AccionesChat.silenciar(this@InfoChatActivity, chatId); cargar() })
+        addView(fila(R.drawable.ic_paleta, "Personalizar chat") { startActivity(Intent(this@InfoChatActivity, PersonalizarActivity::class.java)) })
+        addView(fila(R.drawable.ic_archivo, if (archivado) "Desarchivar chat" else "Archivar chat") { AccionesChat.archivar(this@InfoChatActivity, chatId); cargar() })
+        addView(fila(R.drawable.ic_vaciar, "Vaciar chat") { AccionesChat.vaciar(this@InfoChatActivity, chatId) { } })
+    }
+
+    /** 🔗 Compartir el grupo: código corto, copiar, compartir, enviar por AsunaChat y restablecer. */
+    private fun compartir(nombre: String, codigo: String) {
+        val enlace = "asunachat://g/$codigo"
+        val invitacion = "Únete a mi grupo \"$nombre\" en AsunaChat 💬\n$enlace\nCódigo: $codigo"
+        tarjeta().apply {
+            addView(Ui.texto(context, "Invitar con enlace", 13f, Ui.GRIS))
+            addView(Ui.texto(context, codigo.uppercase(), 26f, android.graphics.Color.WHITE, true).apply { letterSpacing = 0.18f; setPadding(0, Ui.dp(context, 6), 0, 0); setTextIsSelectable(true) })
+            addView(Ui.texto(context, enlace, 13f, Ui.GRIS).apply { setTextIsSelectable(true) })
+            addView(fila(R.drawable.ic_copiar, "Copiar enlace") {
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("enlace", enlace)); Ui.aviso(this@InfoChatActivity, "Enlace copiado")
+            })
+            addView(fila(R.drawable.ic_compartir, "Compartir enlace") {
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, invitacion), "Compartir enlace"))
+            })
+            addView(fila(R.drawable.ic_reenviar, "Enviar por AsunaChat") { enviarPorChat(invitacion) })
+            addView(fila(R.drawable.ic_refrescar, "Restablecer enlace", Ui.ROJO) {
+                AlertDialog.Builder(this@InfoChatActivity).setMessage("El enlace viejo dejará de servir. ¿Restablecer?").setPositiveButton("Sí") { _, _ ->
+                    enFondo({ Api.post("/api/chats/$chatId/invitacion") }) { cargar() }
+                }.setNegativeButton("No", null).show()
+            })
+        }
+    }
+
+    private fun enviarPorChat(texto: String): Unit = enFondo({ Api.get("/api/chats").getJSONArray("chats") }) { cs ->
+        val lista = (0 until cs.length()).map { cs.getJSONObject(it) }.filter { it.optInt("id") != chatId }
+        if (lista.isEmpty()) { Ui.aviso(this, "No tienes otros chats"); return@enFondo }
+        AlertDialog.Builder(this).setTitle("Enviar a…").setItems(lista.map { it.optString("nombre") }.toTypedArray()) { _, i ->
+            enFondo({ Api.post("/api/chats/${lista[i].optInt("id")}/mensajes", "texto" to texto) }) { Ui.aviso(this, "✅ Enviado a ${lista[i].optString("nombre")}") }
+        }.show()
     }
 
     private fun opcionesMiembro(m: JSONObject) {

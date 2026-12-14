@@ -46,6 +46,8 @@ CREATE INDEX IF NOT EXISTS idx_mensajes_chat ON mensajes(chat_id, id);
 CREATE TABLE IF NOT EXISTS reacciones (
   mensaje_id INTEGER NOT NULL REFERENCES mensajes(id) ON DELETE CASCADE, usuario_id INTEGER NOT NULL, emoji TEXT NOT NULL,
   PRIMARY KEY (mensaje_id, usuario_id));
+CREATE TABLE IF NOT EXISTS bloqueos (
+  usuario_id INTEGER NOT NULL, bloqueado_id INTEGER NOT NULL, PRIMARY KEY (usuario_id, bloqueado_id));
 CREATE INDEX IF NOT EXISTS idx_miembros_usuario ON miembros(usuario_id);
 CREATE TABLE IF NOT EXISTS estados (
   id INTEGER PRIMARY KEY, usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
@@ -64,6 +66,8 @@ for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez 
 const q = (sql) => db.prepare(sql);
 const ahora = () => Date.now();
 const aleatorio = (n = 24) => crypto.randomBytes(n).toString('base64url');
+// Código corto para invitar (sin letras que se confunden: 0/o, 1/l/i)
+const codigoCorto = () => Array.from(crypto.randomBytes(6), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
 
 // ---------- 🔐 Contraseñas ----------
 function cifrarClave(clave) {
@@ -150,6 +154,7 @@ function chatParaApp(chat, uid) {
     if (chat.tipo === 'privado') {
         otro = publico(q('SELECT u.* FROM miembros m JOIN usuarios u ON u.id = m.usuario_id WHERE m.chat_id = ? AND m.usuario_id != ?').get(chat.id, uid));
         nombre = otro?.nombre || 'Chat';
+        if (otro) otro.bloqueado = !!q('SELECT 1 FROM bloqueos WHERE usuario_id = ? AND bloqueado_id = ?').get(uid, otro.id);
     }
     const n = q('SELECT COUNT(*) n FROM miembros WHERE chat_id = ?').get(chat.id).n;
     // ✓✓ Hasta qué mensaje lo leyeron TODOS los demás (mis mensajes con id <= esto salen en azul)
@@ -236,7 +241,7 @@ ruta('POST', '/api/privado', ({ yo, cuerpo }) => {
 ruta('POST', '/api/grupos', ({ yo, cuerpo }) => {
     const nombre = texto(cuerpo.nombre, 1, 50, 'Nombre del grupo');
     const r = q('INSERT INTO chats (tipo, nombre, invitacion, creado_por, creado) VALUES (?,?,?,?,?)')
-        .run('grupo', nombre, aleatorio(9), yo.id, ahora());
+        .run('grupo', nombre, codigoCorto(), yo.id, ahora());
     q('INSERT INTO miembros (chat_id, usuario_id, rol, unido) VALUES (?,?,?,?)').run(r.lastInsertRowid, yo.id, 'admin', ahora());
     avisoSistema(r.lastInsertRowid, `${yo.nombre} creó el grupo "${nombre}"`);
     return { chat: chatParaApp(q('SELECT * FROM chats WHERE id = ?').get(r.lastInsertRowid), yo.id) };
@@ -244,7 +249,7 @@ ruta('POST', '/api/grupos', ({ yo, cuerpo }) => {
 
 ruta('POST', '/api/unirse', ({ yo, cuerpo }) => {
     const codigo = String(cuerpo.codigo ?? '').trim().split('/').pop();
-    const chat = codigo && q('SELECT * FROM chats WHERE invitacion = ? AND tipo = ?').get(codigo, 'grupo');
+    const chat = codigo && q('SELECT * FROM chats WHERE invitacion = ? COLLATE NOCASE AND tipo = ?').get(codigo, 'grupo');
     if (!chat) falla(404, 'Ese enlace de invitación no existe o ya cambió');
     if (!miembro(chat.id, yo.id)) {
         q('INSERT INTO miembros (chat_id, usuario_id, unido) VALUES (?,?,?)').run(chat.id, yo.id, ahora());
@@ -290,6 +295,11 @@ ruta('GET', '/api/chats/(\\d+)/mensajes', ({ yo, params, url }) => {
 
 ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
     const chat = chatDe(params, yo);
+    if (chat.tipo === 'privado') {
+        const otro = q('SELECT usuario_id u FROM miembros WHERE chat_id = ? AND usuario_id != ?').get(chat.id, yo.id);
+        if (otro && q('SELECT 1 FROM bloqueos WHERE (usuario_id = ? AND bloqueado_id = ?) OR (usuario_id = ? AND bloqueado_id = ?)').get(yo.id, otro.u, otro.u, yo.id))
+            falla(403, 'No se puede enviar: hay un bloqueo en este chat');
+    }
     const t = String(cuerpo.texto ?? '').trim().slice(0, MAX_TEXTO);
     if (!t && !cuerpo.foto && !cuerpo.archivo) falla(400, 'El mensaje está vacío');
     const foto = cuerpo.foto ? guardarFoto(cuerpo.foto) : null;
@@ -313,6 +323,15 @@ ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
     return { mensaje: m };
 });
 
+// 🚫 Bloquear / desbloquear a alguien
+ruta('POST', '/api/bloquear', ({ yo, cuerpo }) => {
+    const id = parseInt(cuerpo.usuario_id, 10) || 0;
+    if (!id || id === yo.id || !q('SELECT 1 FROM usuarios WHERE id = ?').get(id)) falla(400, 'Persona inválida');
+    if (cuerpo.bloquear === false) q('DELETE FROM bloqueos WHERE usuario_id = ? AND bloqueado_id = ?').run(yo.id, id);
+    else q('INSERT OR IGNORE INTO bloqueos (usuario_id, bloqueado_id) VALUES (?, ?)').run(yo.id, id);
+    return { bloqueado: cuerpo.bloquear !== false };
+});
+
 ruta('POST', '/api/chats/(\\d+)/leido', ({ yo, params }) => {
     const chat = chatDe(params, yo);
     const ultimo = q('SELECT MAX(id) id FROM mensajes WHERE chat_id = ?').get(chat.id).id || 0;
@@ -331,7 +350,7 @@ ruta('POST', '/api/chats/(\\d+)/nombre', ({ yo, params, cuerpo }) => {
 
 ruta('POST', '/api/chats/(\\d+)/invitacion', ({ yo, params }) => {
     const chat = chatDe(params, yo); soloAdmin(chat, yo);
-    const codigo = aleatorio(9);
+    const codigo = codigoCorto();
     q('UPDATE chats SET invitacion = ? WHERE id = ?').run(codigo, chat.id);
     return { invitacion: codigo };
 });

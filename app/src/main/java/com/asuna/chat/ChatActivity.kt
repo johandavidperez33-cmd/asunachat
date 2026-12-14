@@ -152,25 +152,17 @@ class ChatActivity : Activity() {
 
     /** ⋮ Ajustes del chat */
     private fun menuChat(ancla: View) {
-        val archivados = getSharedPreferences("asunachat", MODE_PRIVATE).getStringSet("archivados", emptySet()) ?: emptySet()
-        val archivado = chatId.toString() in archivados
-        val pm = android.widget.PopupMenu(this, ancla)
-        pm.menu.add(0, 1, 0, "🎨 Personalizar chat")
-        pm.menu.add(0, 2, 1, if (chat.optString("tipo") == "grupo") "👥 Info del grupo" else "👤 Ver contacto")
-        pm.menu.add(0, 3, 2, if (archivado) "📤 Desarchivar chat" else "🗄️ Archivar chat")
-        pm.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                1 -> startActivity(Intent(this, PersonalizarActivity::class.java))
-                2 -> startActivity(Intent(this, InfoChatActivity::class.java).putExtra("chat", chatId))
-                3 -> {
-                    val n = archivados.toMutableSet(); if (archivado) n.remove(chatId.toString()) else n.add(chatId.toString())
-                    getSharedPreferences("asunachat", MODE_PRIVATE).edit().putStringSet("archivados", n).apply()
-                    Ui.aviso(this, if (archivado) "📤 Desarchivado" else "🗄️ Chat archivado")
-                }
-            }
-            true
+        val grupo = chat.optString("tipo") == "grupo"
+        val ops = mutableListOf(
+            AccionesChat.Op(R.drawable.ic_info, if (grupo) "Info del grupo" else "Ver contacto") { startActivity(Intent(this, InfoChatActivity::class.java).putExtra("chat", chatId)) },
+            AccionesChat.Op(R.drawable.ic_paleta, "Personalizar chat") { startActivity(Intent(this, PersonalizarActivity::class.java)) },
+            AccionesChat.Op(R.drawable.ic_silenciar, if (AccionesChat.esta(this, "silenciadosChats", chatId)) "Activar notificaciones" else "Silenciar") { AccionesChat.silenciar(this, chatId) },
+            AccionesChat.Op(R.drawable.ic_archivo, if (AccionesChat.esta(this, "archivados", chatId)) "Desarchivar" else "Archivar") { AccionesChat.archivar(this, chatId) },
+            AccionesChat.Op(R.drawable.ic_vaciar, "Vaciar chat", true) { AccionesChat.vaciar(this, chatId) { cargarMensajes() } })
+        chat.optJSONObject("otro")?.takeIf { !grupo }?.let { o ->
+            ops.add(AccionesChat.Op(R.drawable.ic_bloquear, if (o.optBoolean("bloqueado")) "Desbloquear" else "Bloquear", true) { AccionesChat.bloquear(this, o) { cargarInfo() } })
         }
-        pm.show()
+        AccionesChat.menu(this, ancla, ops)
     }
     override fun onPause() { super.onPause(); if (Eventos.chatAbierto == chatId) Eventos.chatAbierto = 0 }
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente); reproductor?.release() }
@@ -211,7 +203,7 @@ class ChatActivity : Activity() {
 
     private fun agregar(m: JSONObject, alInicio: Boolean = false) {
         val id = m.optInt("id")
-        if (vistas.containsKey(id)) return
+        if (vistas.containsKey(id) || id <= AccionesChat.vaciadoHasta(this, chatId)) return
         mensajes[id] = m
         val v = burbuja(m)
         vistas[id] = v
