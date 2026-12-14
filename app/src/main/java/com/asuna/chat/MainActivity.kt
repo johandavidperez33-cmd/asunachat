@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     private lateinit var barraSel: LinearLayout
     private lateinit var cuentaSel: TextView
     private val seleccion = mutableSetOf<Int>()
+    private var verArchivados = false
     private val prefs by lazy { getSharedPreferences("asunachat", MODE_PRIVATE) }
     private var pestana = 0
     private var ultimosChats = JSONArray()
@@ -75,6 +76,7 @@ class MainActivity : Activity() {
         accionSel(R.drawable.ic_pin, "Fijar arriba") { alternar("fijados") }
         accionSel(R.drawable.ic_silenciar, "Silenciar notificaciones") { alternar("silenciadosChats") }
         accionSel(R.drawable.ic_leido, "Marcar como leído") { marcarLeidos() }
+        accionSel(R.drawable.ic_archivo, "Archivar / desarchivar") { alternar("archivados") }
         accionSel(R.drawable.ic_borrar, "Borrar / salir") { borrarSeleccion() }
         col.addView(barraSel, 0)
         // 📸 Historias arriba, en fila
@@ -155,7 +157,7 @@ class MainActivity : Activity() {
     }
 
     private fun elegirPestana(i: Int, cargarAhora: Boolean = true) {
-        pestana = i
+        pestana = i; verArchivados = false
         pestanas.forEachIndexed { k, v ->
             val color = if (k == i) Color.WHITE else Ui.GRIS
             (v.getChildAt(0) as android.widget.ImageView).setColorFilter(color)
@@ -273,7 +275,7 @@ class MainActivity : Activity() {
         val s = ids(clave); val todos = seleccion.all { it.toString() in s }
         seleccion.forEach { if (todos) s.remove(it.toString()) else s.add(it.toString()) }
         prefs.edit().putStringSet(clave, s).apply()
-        Ui.aviso(this, when (clave) { "fijados" -> if (todos) "Desfijado" else "📌 Fijado arriba"; else -> if (todos) "🔔 Notificaciones activadas" else "🔕 Silenciado" })
+        Ui.aviso(this, when (clave) { "fijados" -> if (todos) "Desfijado" else "📌 Fijado arriba"; "archivados" -> if (todos) "📤 Desarchivado" else "🗄️ Archivado"; else -> if (todos) "🔔 Notificaciones activadas" else "🔕 Silenciado" })
         salirSeleccion()
     }
 
@@ -302,14 +304,31 @@ class MainActivity : Activity() {
         return (c.optJSONObject("ultimo")?.optLong("creado") ?: 0) <= desde
     }
 
-    override fun onBackPressed() { if (seleccion.isNotEmpty()) salirSeleccion() else if (abanico != null) cerrarAbanico() else super.onBackPressed() }
+    override fun onBackPressed() { when { seleccion.isNotEmpty() -> salirSeleccion(); abanico != null -> cerrarAbanico(); verArchivados -> { verArchivados = false; pintarLista() }; else -> super.onBackPressed() } }
 
     private fun pintarChats(chats0: JSONArray, siVacio: String = "Todavía no tienes chats.\nToca + para escribirle a alguien o crear un grupo.") {
         lista.removeAllViews()
         val fijados = ids("fijados"); val callados = ids("silenciadosChats")
-        val chats = (0 until chats0.length()).map { chats0.getJSONObject(it) }.filter { !oculto(it) }
+        val archivados = ids("archivados")
+        val todos = (0 until chats0.length()).map { chats0.getJSONObject(it) }.filter { !oculto(it) }
+        val enArchivo = todos.filter { it.optInt("id").toString() in archivados }
+        val chats = todos.filter { (it.optInt("id").toString() in archivados) == verArchivados }
             .sortedByDescending { it.optInt("id").toString() in fijados }
-        if (chats.isEmpty()) lista.addView(vacio(siVacio))
+        // 🗄️ Fila de Archivados (o volver)
+        if (verArchivados) lista.addView(Ui.fila(this).apply {
+            setPadding(Ui.dp(context, 6), Ui.dp(context, 4), 0, Ui.dp(context, 12))
+            addView(Ui.icono(context, R.drawable.ic_atras, Color.WHITE, 22))
+            addView(Ui.texto(context, "Archivados", 18f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 10), 0, 0, 0) })
+            setOnClickListener { verArchivados = false; pintarLista() }
+        }) else if (enArchivo.isNotEmpty()) lista.addView(Ui.fila(this).apply {
+            setPadding(Ui.dp(context, 16), Ui.dp(context, 10), Ui.dp(context, 16), Ui.dp(context, 14))
+            addView(Ui.icono(context, R.drawable.ic_archivo, 0xFFCCCCCC.toInt(), 22))
+            addView(Ui.texto(context, "Archivados", 15f, 0xFFDDDDDD.toInt(), true).apply { setPadding(Ui.dp(context, 14), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+            val sinLeer = enArchivo.sumOf { it.optInt("sinLeer") }
+            addView(Ui.texto(context, if (sinLeer > 0) "$sinLeer" else "${enArchivo.size}", 13f, 0xFFCCCCCC.toInt()))
+            setOnClickListener { verArchivados = true; pintarLista() }
+        })
+        if (chats.isEmpty()) lista.addView(vacio(if (verArchivados) "No tienes chats archivados." else siVacio))
         for (c in chats) {
             val u = c.optJSONObject("ultimo")
             val vista = if (u == null) "" else {

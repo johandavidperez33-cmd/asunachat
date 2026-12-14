@@ -51,6 +51,7 @@ class ChatActivity : Activity() {
         super.onCreate(s)
         Api.iniciar(this)
         chatId = intent.getIntExtra("chat", 0)
+        leerEstilo(); firma = firmaEstilo()
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         // Barra de arriba
@@ -63,6 +64,12 @@ class ChatActivity : Activity() {
         subtitulo = Ui.texto(this, "", 12f, Ui.GRIS)
         textos.addView(subtitulo)
         barra.addView(textos, LinearLayout.LayoutParams(0, -2, 1f))
+        fun iconoBarra(ic: Int, hacer: (View) -> Unit) = barra.addView(Ui.icono(this, ic, Ui.TEXTO, 22).apply {
+            setPadding(Ui.dp(context, 9), Ui.dp(context, 8), Ui.dp(context, 9), Ui.dp(context, 8)); setOnClickListener { hacer(it) }
+        })
+        iconoBarra(R.drawable.ic_video) { Ui.aviso(this, "📹 Las videollamadas llegan pronto") }
+        iconoBarra(R.drawable.ic_llamada) { Ui.aviso(this, "📞 Las llamadas llegan pronto") }
+        iconoBarra(R.drawable.ic_puntos) { menuChat(it) }
         barra.setOnClickListener { startActivity(Intent(this, InfoChatActivity::class.java).putExtra("chat", chatId)) }
         col.addView(barra)
 
@@ -71,10 +78,8 @@ class ChatActivity : Activity() {
         scroll = ScrollView(this).apply {
             addView(lista); isFillViewport = true
             // Fondo propio de AsunaChat: constelación tenue en negro (repetida)
-            background = android.graphics.drawable.BitmapDrawable(resources, android.graphics.BitmapFactory.decodeResource(resources, R.drawable.fondo_chat)).apply {
-                setTileModeXY(android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT)
-            }
         }
+        Estilo.ponerFondo(scroll)
         col.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         // Barra de "respondiendo a…"
@@ -131,7 +136,42 @@ class ChatActivity : Activity() {
         cargarMensajes()
     }
 
-    override fun onResume() { super.onResume(); Eventos.chatAbierto = chatId; Eventos.iniciar(this); marcarLeido() }
+    override fun onResume() {
+        super.onResume(); Eventos.chatAbierto = chatId; Eventos.iniciar(this); marcarLeido()
+        // Si cambió la personalización, se vuelve a dibujar todo
+        val f = firmaEstilo()
+        if (f != firma) { firma = f; leerEstilo(); Estilo.ponerFondo(scroll); mensajes.keys.toList().forEach { rehacer(it) } }
+    }
+    private var firma = ""
+    private var estiloMio = Estilo.burbujas[0]
+    private var estiloOtro = Estilo.burbujas[0]
+    private var letra = android.graphics.Typeface.DEFAULT
+    private var tamLetra = 16f
+    private fun firmaEstilo() = getSharedPreferences("asunachat", MODE_PRIVATE).let { p -> listOf("burbujaMia", "burbujaOtro", "fondo", "chulito", "fuente", "tamano").joinToString { p.getInt(it, -9).toString() } } + Estilo.archivoFoto(this).lastModified()
+    private fun leerEstilo() { estiloMio = Estilo.mia(this); estiloOtro = Estilo.otro(this); letra = Estilo.fuente(this); tamLetra = Estilo.tamano(this) }
+
+    /** ⋮ Ajustes del chat */
+    private fun menuChat(ancla: View) {
+        val archivados = getSharedPreferences("asunachat", MODE_PRIVATE).getStringSet("archivados", emptySet()) ?: emptySet()
+        val archivado = chatId.toString() in archivados
+        val pm = android.widget.PopupMenu(this, ancla)
+        pm.menu.add(0, 1, 0, "🎨 Personalizar chat")
+        pm.menu.add(0, 2, 1, if (chat.optString("tipo") == "grupo") "👥 Info del grupo" else "👤 Ver contacto")
+        pm.menu.add(0, 3, 2, if (archivado) "📤 Desarchivar chat" else "🗄️ Archivar chat")
+        pm.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> startActivity(Intent(this, PersonalizarActivity::class.java))
+                2 -> startActivity(Intent(this, InfoChatActivity::class.java).putExtra("chat", chatId))
+                3 -> {
+                    val n = archivados.toMutableSet(); if (archivado) n.remove(chatId.toString()) else n.add(chatId.toString())
+                    getSharedPreferences("asunachat", MODE_PRIVATE).edit().putStringSet("archivados", n).apply()
+                    Ui.aviso(this, if (archivado) "📤 Desarchivado" else "🗄️ Chat archivado")
+                }
+            }
+            true
+        }
+        pm.show()
+    }
     override fun onPause() { super.onPause(); if (Eventos.chatAbierto == chatId) Eventos.chatAbierto = 0 }
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente); reproductor?.release() }
 
@@ -191,17 +231,13 @@ class ChatActivity : Activity() {
         }
         val caja = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            // Burbujas: la mía blanca, la del otro gris oscuro; esquina "pegada" del lado de quien habla
-            val r = Ui.dp(context, 18).toFloat(); val chico = Ui.dp(context, 4).toFloat()
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(if (mio) Ui.ROSA_OSCURO else Ui.PANEL2)
-                cornerRadii = if (mio) floatArrayOf(r, r, r, r, chico, chico, r, r) else floatArrayOf(r, r, r, r, r, r, chico, chico)
-            }
+            // Burbuja elegida en Personalizar (la mía y la de los demás)
+            background = Estilo.dibujo(context, if (mio) estiloMio else estiloOtro, mio)
             setPadding(Ui.dp(context, 10), Ui.dp(context, 6), Ui.dp(context, 10), Ui.dp(context, 5))
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { if (mio) leftMargin = Ui.dp(context, 50) else rightMargin = Ui.dp(context, 50) }
         }
         if (m.optBoolean("sticker")) caja.apply { background = null; setPadding(0, 0, 0, 0) }
-        val tinta = if (mio) Ui.NEGRO else Ui.TEXTO
+        val tinta = (if (mio) estiloMio else estiloOtro).texto
         if (!mio && chat.optString("tipo") == "grupo" && de != null) caja.addView(Ui.texto(this, de.optString("nombre"), 13f, Ui.colorNombre(de.optString("nombre")), true))
         m.optJSONObject("responde")?.let { r ->
             caja.addView(Ui.texto(this, r.optString("nombre") + "\n" + r.optString("texto"), 13f, tinta).apply {
@@ -231,9 +267,9 @@ class ChatActivity : Activity() {
                 setOnClickListener { startActivity(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto)) }
             })
             if (!m.optBoolean("sticker")) m.optJSONObject("archivo")?.let { caja.addView(vistaArchivo(it, tinta)) }
-            if (m.optString("texto").isNotEmpty()) caja.addView(Ui.texto(this, m.optString("texto"), 16f, tinta))
+            if (m.optString("texto").isNotEmpty()) caja.addView(Ui.texto(this, m.optString("texto"), tamLetra, tinta).apply { typeface = letra })
         }
-        val pie = Ui.texto(this, estrella(m) + Ui.horaCorta(m.optLong("creado")), 11f, if (m.optBoolean("sticker")) 0xFF9A9A9A.toInt() else if (mio) 0xFF6E6E6E.toInt() else 0xFF9A9A9A.toInt()).apply { gravity = Gravity.END; tag = "pie" }
+        val pie = Ui.texto(this, estrella(m) + Ui.horaCorta(m.optLong("creado")), 11f, if (m.optBoolean("sticker")) 0xFF9A9A9A.toInt() else (tinta and 0x00FFFFFF) or 0x99000000.toInt()).apply { gravity = Gravity.END; tag = "pie" }
         caja.addView(pie, LinearLayout.LayoutParams(-1, -2))
         envoltura.addView(caja)
         caja.setOnLongClickListener { menuMensaje(m); true }
@@ -269,8 +305,9 @@ class ChatActivity : Activity() {
             if (m.optJSONObject("de")?.optInt("id") != Api.miId || m.optBoolean("borrado")) continue
             val pie = vistas[id]?.findViewWithTag<TextView>("pie") ?: continue
             val leido = id <= hasta
-            pie.text = estrella(m) + Ui.horaCorta(m.optLong("creado")) + if (leido) "  ✓✓" else "  ✓"
-            pie.setTextColor(if (leido) Ui.AZUL else 0xFF6E6E6E.toInt())
+            val ch = Estilo.chulito(this)
+            pie.text = estrella(m) + Ui.horaCorta(m.optLong("creado")) + "  " + if (leido) ch.leido else ch.enviado
+            pie.setTextColor(if (leido) ch.color else (estiloMio.texto and 0x00FFFFFF) or 0x99000000.toInt())
         }
     }
 
@@ -635,11 +672,6 @@ class ChatActivity : Activity() {
     private var reproductor: android.media.MediaPlayer? = null
     private var iconoSonando: TextView? = null
     // ---------- 😀 Emojis y 🖼️ stickers ----------
-    private val listaEmojis = ("😀 😃 😄 😁 😆 🥹 😅 😂 🤣 🥲 😊 😇 🙂 😉 😌 😍 🥰 😘 😗 😙 😚 😋 😛 😝 😜 🤪 🤨 🧐 🤓 😎 🥸 🤩 🥳 😏 😒 😞 😔 😟 😕 🙁 ☹️ " +
-        "😣 😖 😫 😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 😓 🤗 🤔 🫣 🤭 🫢 🤫 🤥 😶 😐 😑 😬 🙄 😯 😦 😧 😮 😲 🥱 😴 🤤 😪 😵 🤐 🥴 🤢 🤮 🤧 😷 🤒 🤕 " +
-        "🤑 🤠 😈 👿 👻 💀 👽 🤖 🎃 😺 😸 😹 😻 😼 😽 🙀 😿 😾 👋 🤚 🖐️ ✋ 👌 🤌 🤏 ✌️ 🤞 🫰 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 🫶 👐 🤲 🤝 🙏 💪 " +
-        "❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 🔥 ✨ ⭐ 🌟 💫 💯 💢 💥 💦 💨 🎉 🎊 🎁 🌸 🌹 🌺 🌻 🌷 🍀 🌙 ☀️ 🌈 ⚡ ❄️ 🍕 🍔 🍟 🌮 🍩 🍰 ☕ 🍺 ⚽ 🏀 🎮 🎧 🎵 📱 💻 📷 ✅ ❌ ❓ ❗").split(" ")
-
     private fun abrirPanel(stickers: Boolean) {
         if (panel.visibility == View.VISIBLE && panelStickers == stickers) { cerrarPanel(); campo.requestFocus()
             getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(campo, 0); return }
@@ -658,18 +690,37 @@ class ChatActivity : Activity() {
         botonEmoji.setImageResource(R.drawable.ic_emoji); botonEmoji.setColorFilter(Ui.GRIS); botonSticker.setColorFilter(Ui.GRIS)
     }
 
+    private var grupoEmoji = -1   // -1 = recientes
+
     private fun vistaEmojis(): View {
-        val grilla = android.widget.GridLayout(this).apply { columnCount = 8; setPadding(Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6)) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val grupos = Emojis.grupos(this)
+        val pestanas = Ui.fila(this).apply { setPadding(Ui.dp(context, 4), Ui.dp(context, 4), Ui.dp(context, 4), 0) }
+        val grilla = android.widget.GridLayout(this).apply { columnCount = 8; setPadding(Ui.dp(context, 6), Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 6)) }
+        val scroll = ScrollView(this).apply { addView(grilla) }
         val celda = (resources.displayMetrics.widthPixels - Ui.dp(this, 12)) / 8
-        for (e in listaEmojis) grilla.addView(Ui.texto(this, e, 25f).apply {
-            gravity = Gravity.CENTER
-            layoutParams = android.widget.GridLayout.LayoutParams().apply { width = celda; height = Ui.dp(context, 46) }
-            setOnClickListener {
-                val i = campo.selectionStart.coerceAtLeast(0)
-                campo.text.insert(i, e)
-            }
-        })
-        return ScrollView(this).apply { addView(grilla) }
+        fun llenar() {
+            grilla.removeAllViews()
+            val lista = if (grupoEmoji < 0) Emojis.recientes(this).ifEmpty { grupos[0].emojis.take(40) } else grupos[grupoEmoji].emojis
+            for (e in lista) grilla.addView(Ui.texto(this, e, 25f).apply {
+                gravity = Gravity.CENTER
+                layoutParams = android.widget.GridLayout.LayoutParams().apply { width = celda; height = Ui.dp(context, 46) }
+                setOnClickListener { campo.text.insert(campo.selectionStart.coerceAtLeast(0), e); Emojis.usar(this@ChatActivity, e) }
+            })
+            scroll.scrollTo(0, 0)
+            for (k in 0 until pestanas.childCount) pestanas.getChildAt(k).background =
+                if (k - 1 == grupoEmoji) Ui.fondo(0x33FFFFFF, Ui.dp(this, 10).toFloat()) else null
+        }
+        (listOf("🕘" to -1) + grupos.mapIndexed { i, g -> g.icono to i }).forEach { (ic, idx) ->
+            pestanas.addView(Ui.texto(this, ic, 20f).apply {
+                gravity = Gravity.CENTER; setOnClickListener { grupoEmoji = idx; llenar() }
+            }, LinearLayout.LayoutParams(0, Ui.dp(this, 40), 1f))
+        }
+        col.addView(pestanas)
+        col.addView(View(this).apply { setBackgroundColor(0xFF262626.toInt()) }, LinearLayout.LayoutParams(-1, 1))
+        col.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        llenar()
+        return col
     }
 
     private fun vistaStickers(): View {
