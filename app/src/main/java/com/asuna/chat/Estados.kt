@@ -16,6 +16,45 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import org.json.JSONObject
 
+// Posición relativa al espacio disponible, para conservarla en otras pantallas.
+private fun colocarCancion(lienzo: FrameLayout, tarjeta: TarjetaMusica, m: JSONObject, editar: Boolean) {
+    val ancho = minOf(Ui.dp(lienzo.context, 258), (lienzo.resources.displayMetrics.widthPixels * .67f).toInt())
+    lienzo.addView(tarjeta, FrameLayout.LayoutParams(ancho, -2, Gravity.TOP or Gravity.LEFT))
+    fun ubicar() {
+        tarjeta.x = PosicionEstado.pixel(m.optDouble("x", .5).toFloat(), lienzo.width, tarjeta.width)
+        tarjeta.y = PosicionEstado.pixel(m.optDouble("y", .2).toFloat(), lienzo.height, tarjeta.height)
+    }
+    tarjeta.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> ubicar() }
+    if (!editar) return
+    m.put("x", .5).put("y", .2)
+    var dx = 0f
+    var dy = 0f
+    var moviendo = false
+    val umbral = android.view.ViewConfiguration.get(lienzo.context).scaledTouchSlop
+    tarjeta.setOnTouchListener { v, e ->
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                dx = e.rawX - v.x
+                dy = e.rawY - v.y
+                moviendo = false
+                lienzo.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val x = e.rawX - dx
+                val y = e.rawY - dy
+                if (kotlin.math.abs(x - v.x) > umbral || kotlin.math.abs(y - v.y) > umbral) moviendo = true
+                if (moviendo) {
+                    m.put("x", PosicionEstado.fraccion(x, lienzo.width, v.width).toDouble())
+                    m.put("y", PosicionEstado.fraccion(y, lienzo.height, v.height).toDouble())
+                    ubicar()
+                }
+            }
+            MotionEvent.ACTION_UP -> if (!moviendo) v.performClick()
+        }
+        true
+    }
+}
+
 /** 📸 Ver las instantáneas de una persona (tipo Instagram): barras arriba, avanzan solas, toca para pasar. */
 class EstadoActivity : Activity() {
     companion object { var grupo: JSONObject? = null; var inicio = -1 }
@@ -178,7 +217,8 @@ class EstadoActivity : Activity() {
         musicaVista?.let { it.parar(); fondo.removeView(it) }; musicaVista = null
         e.optJSONObject("musica")?.let { m ->
             musicaVista = TarjetaMusica(this, m)
-            fondo.addView(musicaVista, FrameLayout.LayoutParams(-1, -2, if (f == null && e.optString("texto").isEmpty()) Gravity.CENTER else Gravity.TOP).apply { topMargin = Ui.dp(this@EstadoActivity, 120) })
+            if (m.has("x") && m.has("y")) colocarCancion(fondo, musicaVista!!, m, false)
+            else fondo.addView(musicaVista, FrameLayout.LayoutParams(-1, -2, if (f == null && e.optString("texto").isEmpty()) Gravity.CENTER else Gravity.TOP).apply { topMargin = Ui.dp(this@EstadoActivity, 120) })
         }
         val vistas = e.optJSONArray("vistas")
         pie.text = Ui.haceCuanto(e.optLong("creado"))
@@ -392,7 +432,8 @@ class NuevoEstadoActivity : Activity() {
             setOnClickListener { Ui.confirmar(this@NuevoEstadoActivity, "🎵 Quitar canción", "¿Quitar «${m.optString("titulo")}» de la historia?", "Quitar") {
                 parar(); lienzo.removeView(this); tarjetaMusica = null; musica = null } }
         }
-        lienzo.addView(tarjetaMusica, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = Ui.dp(this@NuevoEstadoActivity, 110) })
+        colocarCancion(lienzo, tarjetaMusica!!, m, true)
+        Ui.aviso(this, "Arrastra la canción para moverla. Tócala para quitarla.")
         tarjetaMusica?.iniciar()
     }
     override fun onPause() { super.onPause(); tarjetaMusica?.pausar(true) }
@@ -410,7 +451,7 @@ class NuevoEstadoActivity : Activity() {
             val datos = android.util.Base64.decode(it, android.util.Base64.DEFAULT)
             vistaFoto.poner(android.graphics.BitmapFactory.decodeByteArray(datos, 0, datos.size))
             vistaFoto.visibility = View.VISIBLE; lienzo.setBackgroundColor(Color.BLACK)
-            Ui.aviso(this, "🤏 Pellizca para hacer zoom y arrastra para acomodar la foto")
+            Ui.aviso(this, "Pellizca y arrastra la foto. Doble toque para restablecer.")
             vistaFoto.alpha = 0f; vistaFoto.scaleX = 1.08f; vistaFoto.scaleY = 1.08f
             vistaFoto.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320).start()
         }
@@ -462,11 +503,12 @@ class FotoAjustable(c: android.content.Context) : ImageView(c) {
     private var foto: android.graphics.Bitmap? = null
     private val m = android.graphics.Matrix()
     private var escalaMin = 1f
+    private var escalaMax = 1f
     private var ultX = 0f; private var ultY = 0f
     private val zoom = android.view.ScaleGestureDetector(c, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
             val actual = escala()
-            val f = (actual * d.scaleFactor).coerceIn(escalaMin, escalaMin * 6f) / actual
+            val f = (actual * d.scaleFactor).coerceIn(escalaMin, escalaMax) / actual
             m.postScale(f, f, d.focusX, d.focusY); ajustar(); return true
         }
     })
@@ -484,27 +526,38 @@ class FotoAjustable(c: android.content.Context) : ImageView(c) {
     private fun inicial() {
         val b = foto ?: return
         if (width == 0) return
-        // Se puede achicar hasta que la foto entera quepa; empieza llenando la pantalla
+        // Desde el 5 % de la imagen completa hasta 20 veces el encuadre inicial.
         escalaMin = minOf(width / b.width.toFloat(), height / b.height.toFloat())
         val llena = maxOf(width / b.width.toFloat(), height / b.height.toFloat())
+        escalaMin *= .05f
+        escalaMax = llena * 20f
         m.reset(); m.postScale(llena, llena)
         m.postTranslate((width - b.width * llena) / 2f, (height - b.height * llena) / 2f)
         imageMatrix = m
     }
 
-    /** Si la foto es más grande que la pantalla no deja bordes vacíos; si es más pequeña queda centrada. */
     private fun ajustar() {
         val b = foto ?: return
-        val r = android.graphics.RectF(0f, 0f, b.width.toFloat(), b.height.toFloat()); m.mapRect(r)
-        var dx = 0f; var dy = 0f
-        if (r.width() <= width) dx = (width - r.width()) / 2f - r.left
-        else if (r.left > 0) dx = -r.left else if (r.right < width) dx = width - r.right
-        if (r.height() <= height) dy = (height - r.height()) / 2f - r.top
-        else if (r.top > 0) dy = -r.top else if (r.bottom < height) dy = height - r.bottom
-        m.postTranslate(dx, dy); imageMatrix = m
+        val r = android.graphics.RectF(0f, 0f, b.width.toFloat(), b.height.toFloat())
+        m.mapRect(r)
+        val borde = Ui.dp(context, 24).toFloat()
+        m.postTranslate(PosicionEstado.correccion(r.left, r.width(), width, borde),
+            PosicionEstado.correccion(r.top, r.height(), height, borde))
+        imageMatrix = m
     }
 
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); inicial() }
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        super.onSizeChanged(w, h, ow, oh)
+        if (ow == 0 || oh == 0) inicial() else {
+            m.postTranslate((w - ow) / 2f, (h - oh) / 2f)
+            ajustar()
+        }
+    }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        foto?.let { pintarFondo(canvas, it) }
+        super.onDraw(canvas)
+    }
 
     override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
         if (foto == null) return false
@@ -519,6 +572,14 @@ class FotoAjustable(c: android.content.Context) : ImageView(c) {
         return true
     }
 
+    private fun pintarFondo(cv: android.graphics.Canvas, b: android.graphics.Bitmap) {
+        // Fondo: la misma foto llenando todo y oscurecida, para que los bordes no queden vacíos
+        val llena = maxOf(width / b.width.toFloat(), height / b.height.toFloat())
+        val fondo = android.graphics.Matrix().apply { postScale(llena, llena); postTranslate((width - b.width * llena) / 2f, (height - b.height * llena) / 2f) }
+        cv.drawBitmap(b, fondo, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = android.graphics.PorterDuffColorFilter(0x99000000.toInt(), android.graphics.PorterDuff.Mode.SRC_ATOP) })
+    }
+
     /** Lo que se ve en pantalla, en buena calidad (1080 de ancho). */
     fun recorte(): android.graphics.Bitmap? {
         val b = foto ?: return null
@@ -528,11 +589,7 @@ class FotoAjustable(c: android.content.Context) : ImageView(c) {
         val cv = android.graphics.Canvas(out)
         cv.drawColor(Color.BLACK)
         cv.scale(ancho / width.toFloat(), ancho / width.toFloat())
-        // Fondo: la misma foto llenando todo y oscurecida, para que los bordes no queden vacíos
-        val llena = maxOf(width / b.width.toFloat(), height / b.height.toFloat())
-        val fondo = android.graphics.Matrix().apply { postScale(llena, llena); postTranslate((width - b.width * llena) / 2f, (height - b.height * llena) / 2f) }
-        cv.drawBitmap(b, fondo, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = android.graphics.PorterDuffColorFilter(0x99000000.toInt(), android.graphics.PorterDuff.Mode.SRC_ATOP) })
+        pintarFondo(cv, b)
         cv.drawBitmap(b, m, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG))
         return out
     }

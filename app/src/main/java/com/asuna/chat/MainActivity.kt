@@ -42,7 +42,7 @@ class MainActivity : Activity() {
     private var ultimasHistorias = JSONArray()
     private val oyente: (JSONObject) -> Unit = { e ->
         when (e.optString("tipo")) {
-            "mensaje", "leido", "fuera", "borrado", "presencia", "hola", "aprobado" -> cargarChats()
+            "mensaje", "leido", "fuera", "editado", "borrado", "presencia", "hola", "aprobado" -> cargarChats()
             "instantanea" -> cargarInstantaneas()
             "estado" -> cargarHistorias()
         }
@@ -104,9 +104,8 @@ class MainActivity : Activity() {
         // 👤 Mi foto arriba a la derecha, con el chulito azul de verificado en la esquina (si mi cuenta lo tiene)
         barra.addView(FrameLayout(this).apply {
             clipChildren = false
-            addView(Ui.avatar(context, 40, yo.optString("nombre"), yo.optString("foto").ifEmpty { null }).apply {
-                setOnClickListener { startActivity(Intent(this@MainActivity, PerfilActivity::class.java)) }
-            }, FrameLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40), Gravity.TOP or Gravity.START))
+            marcoAvatar = this
+            pintarAvatar(yo)
             insigniaYo = android.widget.ImageView(context).apply {
                 setImageResource(R.drawable.ic_verificado); visibility = if (yo.optBoolean("verificado")) View.VISIBLE else View.GONE
                 setOnClickListener { Ui.aviso(this@MainActivity, "✔️ Cuenta verificada · 👑 Creador de AsunaChat") }
@@ -240,6 +239,18 @@ class MainActivity : Activity() {
 
     // 📱 Las cuentas viejas (sin número) deben poner su teléfono, como en WhatsApp
     private var pidiendoTelefono = false
+    private var marcoAvatar: FrameLayout? = null
+    private var claveAvatar = ""
+    private fun pintarAvatar(yo: JSONObject) {
+        val marco = marcoAvatar ?: return
+        val clave = yo.optString("nombre") + "/" + yo.optString("foto")
+        if (clave == claveAvatar) return
+        if (claveAvatar.isNotEmpty()) marco.removeViewAt(0)
+        claveAvatar = clave
+        marco.addView(Ui.avatar(this, 40, yo.optString("nombre"), yo.optString("foto").takeUnless { yo.isNull("foto") || it.isBlank() }).apply {
+            setOnClickListener { startActivity(Intent(this@MainActivity, PerfilActivity::class.java)) }
+        }, 0, FrameLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40), Gravity.TOP or Gravity.START))
+    }
     private var insigniaYo: android.widget.ImageView? = null
     private var botonOwner: View? = null
     /** Trae mis datos del servidor (por si me verificaron) y muestra u oculta el chulito de arriba. */
@@ -247,7 +258,7 @@ class MainActivity : Activity() {
         val yo = try { Api.get("/api/yo").getJSONObject("yo") } catch (_: Exception) { return@Thread }
         runOnUiThread { if (isFinishing) return@runOnUiThread
             if (yo.optString("telefono").isEmpty()) Api.prefs.getString("miTelefono", null)?.let { yo.put("telefono", it) }
-            Api.yo = yo; insigniaYo?.visibility = if (yo.optBoolean("verificado")) View.VISIBLE else View.GONE
+            Api.yo = yo; pintarAvatar(yo); insigniaYo?.visibility = if (yo.optBoolean("verificado")) View.VISIBLE else View.GONE
             botonOwner?.visibility = if (yo.optBoolean("creador")) View.VISIBLE else View.GONE }
     }.start()
     private fun revisarTelefono() {

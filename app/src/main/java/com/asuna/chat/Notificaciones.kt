@@ -33,7 +33,7 @@ object Notificaciones {
 
     /** Últimos mensajes de cada chat que todavía no se han abierto (para mostrarlos juntos). */
     /** Un mensaje de la notificación: quién, texto, hora, su foto de perfil y la foto enviada (si mandó una). */
-    private data class Msj(val quien: String, val texto: String, val hora: Long, val foto: String? = null, val imagen: String? = null)
+    private data class Msj(val quien: String, val texto: String, val hora: Long, val foto: String? = null, val imagen: String? = null, val id: Int = 0)
     private val historial = mutableMapOf<Int, MutableList<Msj>>()
     /** Fotos ya listas (redondas) para las notificaciones, por nombre de archivo. */
     private val redondas = android.util.LruCache<String, Bitmap>(60)
@@ -111,7 +111,16 @@ object Notificaciones {
         (0 until lista.length()).map { lista.getJSONObject(it) }.firstOrNull { it.optInt("id") == chat }
     } catch (_: Exception) { null }
 
-    private fun textoDe(m: JSONObject): String = m.optString("texto").ifEmpty {
+    fun actualizarMensaje(c: Context, chat: Int, id: Int, m: JSONObject?) {
+        val lista = historial[chat] ?: return
+        val i = lista.indexOfFirst { it.id == id }
+        if (i < 0) return
+        if (m == null) lista.removeAt(i) else lista[i] = lista[i].copy(texto = textoDe(m))
+        if (lista.isEmpty()) limpiar(c, chat) else pintarMensajes(c, chat, sonar = false)
+    }
+
+    private fun textoDe(m: JSONObject): String =
+        (if (Menciones.paraMi(m)) "Te mencionaron · " else "") + m.optString("texto").ifEmpty {
         when {
             m.optBoolean("sticker") -> "💟 Sticker"
             !m.isNull("foto") && m.optString("foto").isNotEmpty() -> "📷 Foto"
@@ -131,7 +140,7 @@ object Notificaciones {
         val lista = historial.getOrPut(chat) { mutableListOf() }
         val imagen = m.optString("foto").takeIf { !m.isNull("foto") && it.isNotEmpty() && !m.optBoolean("unaVez") && !m.optBoolean("sticker") }
         val fotoDe = de.optString("foto").takeIf { !de.isNull("foto") && it.isNotEmpty() }
-        lista.add(Msj(de.optString("nombre", "Alguien"), textoDe(m), m.optLong("creado", System.currentTimeMillis()), fotoDe, imagen))
+        lista.add(Msj(de.optString("nombre", "Alguien"), textoDe(m), m.optLong("creado", System.currentTimeMillis()), fotoDe, imagen, m.optInt("id")))
         while (lista.size > 8) lista.removeAt(0)
         val info = infoChat(c, chat)
         val perfiles = listOfNotNull(fotoDe, Api.yo.optString("foto").takeIf { it.isNotEmpty() && it != "null" },

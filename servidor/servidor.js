@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS vistas (
 // Columnas nuevas (si la base ya existía, se agregan sin borrar nada)
 for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez INTEGER'], ['usuarios', 'info TEXT'], ['usuarios', 'nota TEXT'], ['usuarios', 'nota_creado INTEGER'], ['usuarios', 'instantanea TEXT'], ['usuarios', 'priv_estados TEXT'], ['vistas', 'reaccion TEXT'], ['usuarios', 'instantanea_creado INTEGER'],
     ['chats', 'foto TEXT'], ['mensajes', 'responde_a INTEGER'], ['mensajes', 'una_vez INTEGER NOT NULL DEFAULT 0'], ['mensajes', 'borrado INTEGER NOT NULL DEFAULT 0'],
+    ['mensajes', 'editado INTEGER'], ['mensajes', 'menciones TEXT'],
     ['mensajes', 'archivo TEXT'], ['mensajes', 'archivo_nombre TEXT'], ['mensajes', 'archivo_mime TEXT'], ['mensajes', 'archivo_tipo TEXT'], ['mensajes', 'archivo_tam INTEGER'], ['mensajes', 'sticker INTEGER'], ['instantaneas', "audiencia TEXT NOT NULL DEFAULT 'amigos'"], ['usuarios', 'telefono TEXT'],
     // ⚙️ Ajustes del grupo (como WhatsApp): quién envía, quién edita la info, quién agrega gente y si hay que aprobar a los nuevos
     ['chats', "aj_enviar TEXT NOT NULL DEFAULT 'todos'"], ['chats', "aj_editar TEXT NOT NULL DEFAULT 'todos'"],
@@ -222,6 +223,17 @@ const miembro = (chatId, uid) => q('SELECT * FROM miembros WHERE chat_id = ? AND
 // 👑 El owner tiene poderes de admin en cualquier grupo donde esté (y se muestra como "Owner")
 const esAdmin = (chatId, uid) => { const m = miembro(chatId, uid); return m?.rol === 'admin' || (!!m && esCreador(uid)); };
 
+// Los identificadores se fijan al enviar, aunque después se cambie el @usuario.
+function menciones(chat, autor, contenido) {
+    if (!contenido || !contenido.includes('@')) return null;
+    const nombres = new Set(Array.from(contenido.toLowerCase().matchAll(/(?:^|[^\p{L}\p{N}_.@])@([a-z0-9_.]+)(?![\p{L}\p{N}_])/gu),
+        m => m[1].replace(/\.+$/, '')));
+    if (!nombres.size || q('SELECT tipo FROM chats WHERE id = ?').get(chat)?.tipo !== 'grupo') return null;
+    if (nombres.has('todos')) return '["todos"]';
+    const ids = q('SELECT u.id, u.usuario FROM miembros m JOIN usuarios u ON u.id=m.usuario_id WHERE m.chat_id=? AND u.id<>?')
+        .all(chat, autor).filter(u => nombres.has(u.usuario)).map(u => u.id);
+    return ids.length ? JSON.stringify(ids) : null;
+}
 function mensajeParaApp(m) {
     if (!m) return null;
     const u = m.usuario_id ? q('SELECT * FROM usuarios WHERE id = ?').get(m.usuario_id) : null;
@@ -231,14 +243,15 @@ function mensajeParaApp(m) {
         if (r) resp = { id: r.id, usuario: r.usuario_id || null, nombre: r.nombre || '', texto: r.borrado ? '🚫 Mensaje eliminado' : (r.texto || (r.foto ? '📷 Foto' : r.archivo ? (r.archivo_tipo === 'voz' ? '🎤 Nota de voz' : '📎 ' + (r.archivo_nombre || 'Archivo')) : '')) };
     }
     return { id: m.id, chat: m.chat_id, de: u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null, ...insignias(u.id) },
+        editado: m.borrado ? 0 : (m.editado || 0), menciones: !m.borrado && m.menciones ? JSON.parse(m.menciones) : [],
         texto: m.borrado ? '' : (m.texto || ''), foto: m.borrado ? null : (m.foto || null), borrado: !!m.borrado,
         archivo: (m.archivo && !m.borrado) ? { url: m.archivo, nombre: m.archivo_nombre || 'archivo', mime: m.archivo_mime || '', tipo: m.archivo_tipo || 'documento', tam: m.archivo_tam || 0 } : null,
         responde: resp, sistema: !!m.sistema, sticker: !!m.sticker && !m.borrado, unaVez: !!m.una_vez && !m.borrado, veces: m.borrado ? 0 : (m.una_vez || 0), creado: m.creado, reacciones: reaccionesDe(m.id) };
 }
 const reaccionesDe = (id) => q('SELECT usuario_id AS usuario, emoji FROM reacciones WHERE mensaje_id = ? ORDER BY rowid').all(id);
 function guardarMensaje(chatId, usuarioId, texto, foto, sistema = 0, respondeA = null, arch = null, sticker = 0, unaVez = 0) {
-    const r = q('INSERT INTO mensajes (chat_id, usuario_id, texto, foto, sistema, responde_a, archivo, archivo_nombre, archivo_mime, archivo_tipo, archivo_tam, sticker, una_vez, creado) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-        .run(chatId, usuarioId, texto, foto, sistema, respondeA, arch?.url ?? null, arch?.nombre ?? null, arch?.mime ?? null, arch?.tipo ?? null, arch?.tam ?? null, sticker, unaVez, ahora());
+    const r = q('INSERT INTO mensajes (chat_id, usuario_id, texto, foto, sistema, responde_a, archivo, archivo_nombre, archivo_mime, archivo_tipo, archivo_tam, sticker, una_vez, creado, menciones) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(chatId, usuarioId, texto, foto, sistema, respondeA, arch?.url ?? null, arch?.nombre ?? null, arch?.mime ?? null, arch?.tipo ?? null, arch?.tam ?? null, sticker, unaVez, ahora(), sistema ? null : menciones(chatId, usuarioId, texto));
     const m = mensajeParaApp(q('SELECT * FROM mensajes WHERE id = ?').get(r.lastInsertRowid));
     avisarChat(chatId, { tipo: 'mensaje', mensaje: m });
     // ✓✓ A quien tiene la app conectada el mensaje le llegó en este instante: queda "entregado"
@@ -303,6 +316,7 @@ ruta('POST', '/api/registro', ({ cuerpo, ip }) => {
     anotarIntento(ip);
     const usuario = texto(cuerpo.usuario, 3, 20, 'Usuario').toLowerCase();
     if (!/^[a-z0-9_.]+$/.test(usuario)) falla(400, 'Usuario: solo letras, números, punto y guion bajo');
+    if (usuario === 'todos' || usuario.startsWith('eliminada_') || pareceTelefono(usuario) || usuario.endsWith('.')) falla(400, 'Usuario reservado');
     const nombre = texto(cuerpo.nombre || usuario, 1, 40, 'Nombre');
     const clave = String(cuerpo.clave ?? '');
     if (clave.length < 6) falla(400, 'Contraseña: mínimo 6 caracteres');
@@ -345,6 +359,21 @@ ruta('POST', '/api/yo', ({ yo, cuerpo }) => {
     return { yo: { ...publico(yo), nombre } };
 });
 
+ruta('POST', '/api/yo/perfil', ({ yo, cuerpo }) => {
+    const nombre = texto(cuerpo.nombre, 1, 40, 'Nombre');
+    const usuario = texto(cuerpo.usuario, 3, 20, 'Usuario').toLowerCase();
+    const info = String(cuerpo.info ?? '').trim();
+    if (info.length > 140) falla(400, 'La información admite hasta 140 caracteres');
+    if (usuario !== yo.usuario) {
+        if (yo.id === idBot() || yo.id === IA_ID) falla(403, 'Cuenta del sistema');
+        if (!/^[a-z0-9_.]+$/.test(usuario) || usuario === 'todos' || usuario.startsWith('eliminada_') || pareceTelefono(usuario) || usuario.endsWith('.'))
+            falla(400, 'Usuario reservado o inválido');
+        if (q('SELECT 1 FROM usuarios WHERE usuario = ?').get(usuario)) falla(409, 'Ese usuario ya existe');
+    }
+    q('UPDATE usuarios SET nombre=?, usuario=?, info=? WHERE id=?').run(nombre, usuario, info, yo.id);
+    return { yo: mio(q('SELECT * FROM usuarios WHERE id=?').get(yo.id)) };
+});
+
 ruta('GET', '/api/buscar', ({ yo, url }) => {
     const t = String(url.searchParams.get('q') || '').trim().toLowerCase().replace(/[%_]/g, '');
     // 🔒 Privacidad: a una persona solo se la encuentra escribiendo su usuario COMPLETO (sin listas ni pistas)
@@ -368,6 +397,13 @@ ruta('GET', '/api/chats', ({ yo }) => {
 
 ruta('POST', '/api/privado', ({ yo, cuerpo }) => {
     const otro = q('SELECT * FROM usuarios WHERE usuario = ?').get(String(cuerpo.usuario ?? '').trim().toLowerCase());
+    if (cuerpo.grupo_id != null) {
+        if (!Number.isSafeInteger(cuerpo.grupo_id) || !Number.isSafeInteger(cuerpo.usuario_id) ||
+            q('SELECT tipo FROM chats WHERE id=?').get(cuerpo.grupo_id)?.tipo !== 'grupo' ||
+            !miembro(cuerpo.grupo_id, yo.id) || !miembro(cuerpo.grupo_id, cuerpo.usuario_id))
+            falla(403, 'El contacto ya no está en el grupo');
+        if (otro?.id !== cuerpo.usuario_id) falla(409, 'El usuario cambió. Actualiza el grupo');
+    }
     if (!otro) falla(404, 'No existe ese usuario');
     if (otro.id === yo.id) falla(400, 'No puedes abrir un chat contigo mismo');
     const clave = [yo.id, otro.id].sort((a, b) => a - b).join('-');
@@ -450,12 +486,7 @@ ruta('GET', '/api/chats/(\\d+)/mensajes', ({ yo, params, url }) => {
 
 ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
     const chat = chatDe(params, yo);
-    if (chat.tipo === 'privado') {
-        const otro = q('SELECT usuario_id u FROM miembros WHERE chat_id = ? AND usuario_id != ?').get(chat.id, yo.id);
-        if (otro && q('SELECT 1 FROM bloqueos WHERE (usuario_id = ? AND bloqueado_id = ?) OR (usuario_id = ? AND bloqueado_id = ?)').get(yo.id, otro.u, otro.u, yo.id))
-            falla(403, 'No se puede enviar: hay un bloqueo en este chat');
-    }
-    if (chat.tipo === 'grupo' && chat.aj_enviar === 'admins' && !esAdmin(chat.id, yo.id)) falla(403, 'Solo los admins pueden enviar mensajes en este grupo');
+    comprobarEnvio(chat, yo);
     const t = String(cuerpo.texto ?? '').trim().slice(0, MAX_TEXTO);
     if (!t && !cuerpo.foto && !cuerpo.archivo && !cuerpo.foto_subida && !cuerpo.archivo_subida) falla(400, 'El mensaje está vacío');
     // 📤 Fotos y archivos que ya se subieron por /api/subir (sin base64: rápido y sin gastar memoria)
@@ -1024,12 +1055,38 @@ ruta('POST', '/api/chats/(\\d+)/escribiendo', ({ yo, params }) => {
     return { ok: true };
 });
 
-// 🗑️ Borrar un mensaje para todos (el que lo mandó, o un admin del grupo)
+// Al editar se aplican las mismas restricciones que al enviar.
+function comprobarEnvio(chat, yo) {
+    if (chat.tipo === 'privado') {
+        const otro = q('SELECT usuario_id u FROM miembros WHERE chat_id = ? AND usuario_id != ?').get(chat.id, yo.id);
+        if (otro && q('SELECT 1 FROM bloqueos WHERE (usuario_id = ? AND bloqueado_id = ?) OR (usuario_id = ? AND bloqueado_id = ?)').get(yo.id, otro.u, otro.u, yo.id))
+            falla(403, 'No se puede enviar: hay un bloqueo en este chat');
+    }
+    if (chat.tipo === 'grupo' && chat.aj_enviar === 'admins' && !esAdmin(chat.id, yo.id)) falla(403, 'Solo los admins pueden enviar mensajes en este grupo');
+}
+
+ruta('POST', '/api/mensajes/(\\d+)/editar', ({ yo, params, cuerpo }) => {
+    const m = q('SELECT * FROM mensajes WHERE id=?').get(Number(params[1]));
+    if (!m || !miembro(m.chat_id, yo.id) || m.borrado || m.sistema) falla(404, 'Mensaje no disponible');
+    if (m.usuario_id !== yo.id) falla(403, 'Solo puedes editar tus mensajes');
+    if (m.sticker || m.una_vez) falla(400, 'Este mensaje no se puede editar');
+    comprobarEnvio(q('SELECT * FROM chats WHERE id=?').get(m.chat_id), yo);
+    const nuevo = texto(cuerpo.texto, 1, MAX_TEXTO, 'Mensaje');
+    q('UPDATE mensajes SET texto=?, editado=?, menciones=? WHERE id=?')
+        .run(nuevo, Math.max(ahora(), (m.editado || 0) + 1), menciones(m.chat_id, yo.id, nuevo), m.id);
+    const mensaje = mensajeParaApp(q('SELECT * FROM mensajes WHERE id=?').get(m.id));
+    avisarChat(m.chat_id, { tipo: 'editado', chat: m.chat_id, mensaje });
+    return { mensaje };
+});
+
 ruta('POST', '/api/mensajes/(\\d+)/borrar', ({ yo, params }) => {
     const m = q('SELECT * FROM mensajes WHERE id = ?').get(parseInt(params[1], 10) || 0);
     if (!m || !miembro(m.chat_id, yo.id) || m.sistema) falla(404, 'Ese mensaje no existe');
-    if (m.usuario_id !== yo.id && !esAdmin(m.chat_id, yo.id)) falla(403, 'Solo puedes borrar tus mensajes');
-    q('UPDATE mensajes SET borrado = 1, texto = NULL, foto = NULL, archivo = NULL WHERE id = ?').run(m.id);
+    if (m.usuario_id !== yo.id) {
+        const grupo = q('SELECT tipo FROM chats WHERE id=?').get(m.chat_id).tipo === 'grupo';
+        if (!grupo || !esAdmin(m.chat_id, yo.id)) falla(403, 'Solo puedes borrar tus mensajes');
+    }
+    q('UPDATE mensajes SET borrado = 1, menciones = NULL, texto = NULL, foto = NULL, archivo = NULL WHERE id = ?').run(m.id);
     borrarFoto(m.foto);
     if (m.archivo) fs.rm(path.join(ARCHIVOS, m.archivo), { force: true }, () => {});
     avisarChat(m.chat_id, { tipo: 'borrado', chat: m.chat_id, id: m.id });
@@ -1066,6 +1123,8 @@ function musicaValida(m) {
     const url = (x) => typeof x === 'string' && /^https:\/\/[^\s]{1,400}$/.test(x) ? x : null;
     const audio = url(m.audio); if (!audio) return null;
     return JSON.stringify({ titulo: String(m.titulo ?? '').slice(0, 120), artista: String(m.artista ?? '').slice(0, 120),
+        ...(Number.isFinite(m.x) && Number.isFinite(m.y) ?
+            { x: Math.max(0, Math.min(1, m.x)), y: Math.max(0, Math.min(1, m.y)) } : {}),
         portada: url(m.portada), audio, duracion: Math.max(0, Math.min(3600, parseInt(m.duracion, 10) || 0)),
         inicio: Math.max(0, Math.min(3600, parseInt(m.inicio, 10) || 0)) });
 }

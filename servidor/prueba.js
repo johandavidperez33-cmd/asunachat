@@ -331,9 +331,10 @@ servidor.listen(0, async () => {
         }
         // 🎵 Música en estados y notas
         {
-            const mus = { titulo: 'Canción', artista: 'Artista', audio: 'https://ejemplo.com/a.m4a', portada: 'https://ejemplo.com/p.jpg', inicio: 30 };
+            const mus = { x: 0.17, y: 0.88, titulo: 'Canción', artista: 'Artista', audio: 'https://ejemplo.com/a.m4a', portada: 'https://ejemplo.com/p.jpg', inicio: 30 };
             revisar((await api('POST', '/api/estados', { texto: '', musica: mus }, a.token)).id, 'estado solo con música');
             const est = (await api('GET', '/api/estados', null, a.token)).estados.find(x => x.mio)?.estados.at(-1);
+            revisar(est?.musica?.x === 0.17 && est.musica.y === 0.88, 'posición musical persistente');
             revisar(est?.musica?.titulo === 'Canción' && est.musica.inicio === 30, 'el estado guarda la canción');
             revisar((await api('POST', '/api/estados', { musica: { audio: 'javascript:alert(1)' } }, a.token)).codigo === 400, 'no acepta enlaces raros de música');
             const yoN = (await api('POST', '/api/yo/nota', { nota: 'escuchando', musica: mus }, a.token)).yo;
@@ -375,6 +376,45 @@ servidor.listen(0, async () => {
             const deB = (await api('GET', '/api/estados', null, b.token)).estados.flatMap(g => g.estados).some(x => x.id === id);
             const deA = (await api('GET', '/api/estados', null, a.token)).estados.flatMap(g => g.estados).find(x => x.id === id);
             revisar(!deB && deA?.oculto === true, 'el estado oculto solo lo ve su dueño');
+        }
+        {
+            const grupo = (await api('POST', '/api/grupos', { nombre: 'Menciones' }, a.token)).chat.id;
+            await api('POST', `/api/chats/${grupo}/agregar`, { usuario: 'beto' }, a.token);
+            const uid = (await api('GET', '/api/yo', null, b.token)).yo.id;
+            const privado = await api('POST', '/api/privado', { usuario: 'beto', grupo_id: grupo, usuario_id: uid }, a.token);
+            revisar(privado.chat?.id === p.chat.id, 'abrir el privado existente desde un grupo');
+            revisar((await api('POST', '/api/privado', { usuario: 'beto', grupo_id: grupo, usuario_id: uid }, c.token)).codigo === 403, 'el grupo debe ser compartido');
+            const enviar = async (texto, token) => (await api('POST', `/api/chats/${grupo}/mensajes`, { texto }, token)).mensaje;
+            const m = await enviar('Hola @Beto, @beto y @caro', a.token);
+            revisar(m.menciones.length === 1 && m.menciones[0] === uid, 'menciones únicas solo del grupo');
+            const editar = (id, texto, token) => api('POST', `/api/mensajes/${id}/editar`, { texto }, token);
+            const borrar = (id, token) => api('POST', `/api/mensajes/${id}/borrar`, {}, token);
+            revisar((await editar(m.id, 'ajeno', b.token)).codigo === 403, 'no editar mensajes ajenos');
+            revisar((await editar(m.id, 'fuera', c.token)).codigo === 404, 'no editar desde fuera');
+            revisar((await editar(m.id, ' ', a.token)).codigo === 400, 'no editar en blanco');
+            const cambio = (await editar(m.id, 'Hola @todos!', a.token)).mensaje;
+            revisar(cambio.editado && cambio.menciones[0] === 'todos', 'edición con mención general');
+            const leer = async () => (await api('GET', `/api/chats/${grupo}/mensajes`, null, b.token)).mensajes.find(x => x.id === m.id);
+            await new Promise(r => setTimeout(r, 150));
+            revisar(recibidos.some(e => e.tipo === 'editado' && e.mensaje.id === m.id), 'edición recibida en tiempo real');
+            revisar((await leer()).texto === 'Hola @todos!', 'el otro miembro ve la edición');
+            revisar((await borrar(m.id, b.token)).codigo === 403, 'un miembro no borra mensajes ajenos');
+            await borrar(m.id, a.token);
+            revisar((await leer()).borrado && !(await leer()).texto, 'eliminación para todos en grupo');
+            revisar((await editar(m.id, 'revivir', a.token)).codigo === 404, 'un borrado no se reactiva');
+            const otro = await enviar('mensaje', b.token);
+            revisar((await editar(otro.id, 'admin', a.token)).codigo === 403, 'el admin no edita mensajes ajenos');
+            revisar((await borrar(otro.id, a.token)).ok, 'admin modera grupo');
+            const dm = (await api('POST', `/api/chats/${privado.chat.id}/mensajes`, { texto: 'DM' }, b.token)).mensaje;
+            revisar((await editar(dm.id, 'Corregido', b.token)).mensaje?.texto === 'Corregido', 'editar en privado');
+            revisar((await borrar(dm.id, a.token)).codigo === 403, 'el owner no modera conversaciones privadas');
+            revisar((await borrar(dm.id, b.token)).ok, 'el autor puede eliminar para ambos');
+            const perfil = usuario => api('POST', '/api/yo/perfil', { usuario, nombre: 'Alberto', info: 'En línea' }, b.token);
+            revisar((await perfil('ana')).codigo === 409 && (await perfil('todos')).codigo === 400, 'usuarios repetidos y reservados');
+            revisar((await perfil('123456789')).codigo === 400, 'no confundir un usuario nuevo con un teléfono');
+            const nuevo = (await perfil('Beto.2')).yo;
+            revisar(nuevo.id === uid && nuevo.usuario === 'beto.2' && nuevo.nombre === 'Alberto' && nuevo.info === 'En línea', 'perfil actualizado');
+            revisar((await api('POST', '/api/privado', { usuario: 'beto.2' }, a.token)).chat.id === privado.chat.id, 'renombrar conserva el chat');
         }
         // 🗑️ Eliminar cuenta (solo owner)
         {

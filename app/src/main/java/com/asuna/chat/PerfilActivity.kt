@@ -31,6 +31,11 @@ class PerfilActivity : Activity() {
         av.setOnClickListener {
             // 🖼️ Hoja moderna: ver, tomar con la cámara o elegir de la galería
             Ui.hojaCirculos(this, listOfNotNull(
+                miFoto?.let { Triple(R.drawable.ic_borrar, "Quitar foto") {
+                    Ui.confirmar(this, "Quitar foto", "¿Eliminar tu foto de perfil?", "Quitar") {
+                        enFondo({ Api.post("/api/yo/foto").getJSONObject("yo") }) { Api.yo = it; pintar() }
+                    }
+                } },
                 miFoto?.let { f -> Triple(R.drawable.ic_info, "Ver foto") { startActivity(Intent(this, FotoActivity::class.java).putExtra("foto", f)) } },
                 Triple(R.drawable.ic_cam, "Cámara") { startActivityForResult(Intent(this, CamaraActivity::class.java), 7) },
                 Triple(R.drawable.ic_img, "Galería") { startActivityForResult(Intent(Intent.ACTION_PICK).setType("image/*"), 7) }))
@@ -40,13 +45,32 @@ class PerfilActivity : Activity() {
         col.addView(Ui.texto(this, "@" + yo.optString("usuario"), 15f, Ui.GRIS))
 
         val nombre = Ui.campo(this, "Nombre").apply { setText(yo.optString("nombre")) }
+        val usuario = Ui.campo(this, "@usuario").apply { setSingleLine(); setText(yo.optString("usuario")) }
         val info = Ui.campo(this, "Info (ej: Disponible)").apply { setText(yo.optString("info")) }
-        for (v in listOf(nombre, info)) { col.addView(v); Ui.margen(v, this, arriba = 12) }
+        for ((etiqueta, v) in listOf("Nombre" to nombre, "Usuario · 3 a 20 caracteres" to usuario, "Información" to info)) {
+            col.addView(Ui.texto(this, etiqueta, 13f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, Ui.dp(context, 4)) })
+            col.addView(v)
+        }
         val guardar = Ui.boton(this, "Guardar") {
-            enFondo({
-                Api.post("/api/yo", "nombre" to nombre.text.toString())
-                Api.post("/api/yo/info", "info" to info.text.toString()).getJSONObject("yo")
-            }) { Api.yo = it; Ui.aviso(this, "Guardado") }
+            val n = nombre.text.toString().trim()
+            val u = usuario.text.toString().trim().removePrefix("@").lowercase()
+            val t = info.text.toString().trim()
+            when {
+                n.length !in 1..40 -> Ui.aviso(this, "Nombre de 1 a 40 caracteres")
+                !u.matches(Regex("[a-z0-9_.]{3,20}")) -> Ui.aviso(this, "Usuario de 3 a 20 letras, números, puntos o guiones bajos")
+                u != yo.optString("usuario") && Menciones.reservado(u) -> Ui.aviso(this, "Elige otro usuario. Evita números de teléfono y puntos al final.")
+                t.length > 140 -> Ui.aviso(this, "La información admite hasta 140 caracteres")
+                else -> enFondo({
+                    try {
+                        Api.post("/api/yo/perfil", "nombre" to n, "usuario" to u, "info" to t).getJSONObject("yo")
+                    } catch (e: Api.Error) {
+                        if (e.codigo != 404) throw e
+                        if (u != yo.optString("usuario")) throw Api.Error(404, "El servidor aún no admite cambiar el usuario")
+                        Api.post("/api/yo", "nombre" to n)
+                        Api.post("/api/yo/info", "info" to t).getJSONObject("yo")
+                    }
+                }) { Api.yo = it; pintar(); Ui.aviso(this, "Perfil guardado") }
+            }
         }
         col.addView(guardar); Ui.margen(guardar, this, arriba = 16)
 

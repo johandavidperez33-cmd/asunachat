@@ -23,6 +23,35 @@ import org.json.JSONObject
 open class ChatActivity : Activity() {
     private var chatId = 0
     private var chat = JSONObject()
+    private var participantes = org.json.JSONArray()
+    private lateinit var arroba: TextView
+
+    private fun mencionar() {
+        val gente = (0 until participantes.length()).map { participantes.getJSONObject(it) }
+            .filter { it.optInt("id") != Api.miId }
+        val etiquetas = listOf("@todos · Todo el grupo") + gente.map { "${it.optString("nombre")} · @${it.optString("usuario")}" }
+        val marcas = BooleanArray(etiquetas.size)
+        AlertDialog.Builder(this).setTitle("Mencionar")
+            .setMultiChoiceItems(etiquetas.toTypedArray(), marcas) { d, i, si ->
+                if (si) {
+                    val lista = (d as AlertDialog).listView
+                    for (j in marcas.indices) if ((i == 0) != (j == 0)) {
+                        marcas[j] = false
+                        lista.setItemChecked(j, false)
+                    }
+                }
+            }.setNegativeButton("Cancelar", null).setPositiveButton("Insertar") { _, _ ->
+                val elegidos = if (marcas[0]) listOf("todos") else gente.filterIndexed { i, _ -> marcas[i + 1] }.map { it.optString("usuario") }
+                if (elegidos.isNotEmpty()) {
+                    val pos = campo.selectionStart.coerceAtLeast(0)
+                    val desde = if (pos > 0 && campo.text[pos - 1] == '@') pos - 1 else pos
+                    val t = Menciones.insertar(campo.text.toString(), pos, elegidos)
+                    campo.text.replace(desde, pos, t)
+                    campo.requestFocus()
+                    campo.setSelection(desde + t.length)
+                }
+            }.show()
+    }
     private lateinit var titulo: TextView
     private lateinit var subtitulo: TextView
     private lateinit var fotoBarra: FrameLayout
@@ -126,6 +155,13 @@ open class ChatActivity : Activity() {
             setOnClickListener { startActivity(Intent(this@ChatActivity, PerfilActivity::class.java)) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 28), Ui.dp(this, 28)).apply { leftMargin = Ui.dp(this@ChatActivity, 2); rightMargin = Ui.dp(this@ChatActivity, 2) })
         cajaCampo.addView(botonEmoji)
+        arroba = Ui.texto(this, "@", 21f, Ui.TEXTO, true).apply {
+            gravity = Gravity.CENTER
+            contentDescription = "Mencionar miembros"
+            visibility = View.GONE
+            setOnClickListener { mencionar() }
+        }
+        cajaCampo.addView(arroba, LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 44)))
         cajaCampo.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
         cajaCampo.addView(botonSticker)
         abajo.addView(cajaCampo, LinearLayout.LayoutParams(0, -2, 1f))
@@ -235,6 +271,8 @@ open class ChatActivity : Activity() {
 
     private fun cargarInfo(): Unit = enFondo({ conGuardado("info", { Api.get("/api/chats/$chatId") }) { JSONObject(it) } }) { r ->
         chat = r.getJSONObject("chat")
+        participantes = r.optJSONArray("miembros") ?: org.json.JSONArray()
+        arroba.visibility = if (chat.optString("tipo") == "grupo") View.VISIBLE else View.GONE
         val bloqueado = chat.optJSONObject("ajustes")?.optString("enviar") == "admins" && chat.optString("rol") != "admin"
         barraEscribir?.visibility = if (bloqueado) View.GONE else View.VISIBLE
         avisoSoloAdmins?.visibility = if (bloqueado) View.VISIBLE else View.GONE
@@ -298,8 +336,10 @@ open class ChatActivity : Activity() {
         if (Traductor.hechas.containsKey(id)) { if (avisar) { Traductor.hechas.remove(id); rehacer(id) }; return }
         if (!Traductor.pedidas.add(id)) return
         if (avisar) Ui.aviso(this, "🌐 Traduciendo…")
-        Traductor.traducir(m.optString("texto")) { tr ->
+        val original = m.optString("texto")
+        Traductor.traducir(original) { tr ->
             Traductor.pedidas.remove(id)
+            if (mensajes[id]?.optString("texto") != original) return@traducir
             if (tr == null) { if (avisar) Ui.aviso(this, "Ya está en tu idioma o no se pudo traducir"); return@traducir }
             Traductor.hechas[id] = tr; rehacer(id)
         }
@@ -351,7 +391,8 @@ open class ChatActivity : Activity() {
         val tinta = (if (mio) estiloMio else estiloOtro).texto
         if (!mio && chat.optString("tipo") == "grupo" && de != null) caja.addView(Ui.texto(this, "", 13f, Ui.colorNombre(de.optString("nombre")), true).apply {
             text = Ui.conInsignia(context, de.optString("nombre"), de, 13f).let { n -> if (de.optBoolean("creador")) android.text.SpannableStringBuilder(n).append(" · 👑 Creador") else n } })
-        m.optJSONObject("responde")?.let { r ->
+        if (Menciones.paraMi(m)) caja.addView(Ui.texto(this, "@ Te mencionaron", 13f, tinta, true))
+        if (!m.optBoolean("borrado")) m.optJSONObject("responde")?.let { r ->
             caja.addView(Ui.texto(this, r.optString("nombre") + "\n" + r.optString("texto"), 13f, tinta).apply {
                 maxLines = 3; background = Ui.fondo(if (mio) 0x14000000 else 0x22FFFFFF, Ui.dp(context, 8).toFloat())
                 setPadding(Ui.dp(context, 8), Ui.dp(context, 4), Ui.dp(context, 8), Ui.dp(context, 4))
@@ -551,7 +592,27 @@ open class ChatActivity : Activity() {
     private var menuMsg: FrameLayout? = null
     private val prefs by lazy { getSharedPreferences("asunachat", MODE_PRIVATE) }
     private fun destacados(): Set<String> = prefs.getStringSet("destacados", emptySet()) ?: emptySet()
-    private fun estrella(m: JSONObject) = if (m.optInt("id").toString() in destacados()) "★ " else ""
+    private fun estrella(m: JSONObject) =
+        (if (m.optInt("id").toString() in destacados()) "★ " else "") +
+        (if (m.optLong("editado") > 0 && !m.optBoolean("borrado")) "Editado · " else "")
+
+    private fun actualizarMensaje(id: Int, nuevo: JSONObject?) {
+        val anterior = mensajes[id] ?: return
+        if (anterior.optBoolean("borrado") || (nuevo != null && nuevo.optLong("editado") <= anterior.optLong("editado"))) return
+        val actualizado = nuevo ?: CacheMensajes.eliminado(anterior)
+        mensajes[id] = actualizado
+        Traductor.hechas.remove(id)
+        rehacer(id)
+        if (respondeA == id) responder(nuevo)
+        for ((otroId, otro) in mensajes) {
+            val cita = otro.optJSONObject("responde") ?: continue
+            if (cita.optInt("id") == id) {
+                cita.put("texto", nuevo?.optString("texto") ?: "🚫 Mensaje eliminado")
+                rehacer(otroId)
+            }
+        }
+        CacheMensajes.corregir(guardado("mensajes"), id, nuevo)
+    }
 
     private fun menuMensaje(m: JSONObject) {
         if (menuMsg != null || m.optBoolean("borrado")) return
@@ -614,6 +675,23 @@ open class ChatActivity : Activity() {
             setOnClickListener { cerrarMenu(); hacer() }
         })
         accion(R.drawable.ic_responder, "Responder") { responder(m) }
+        if (mio && !m.optBoolean("sistema") && !m.optBoolean("sticker") && !m.optBoolean("unaVez")) {
+            accion(R.drawable.ic_editar, "Editar") {
+                Ui.pedirTexto(this, "Editar mensaje", "Mensaje", m.optString("texto")) { texto ->
+                    if (texto.isBlank() || texto.trim().length > 4000) Ui.aviso(this, "Escribe entre 1 y 4000 caracteres")
+                    else enFondo({ Api.post("/api/mensajes/${m.optInt("id")}/editar", "texto" to texto.trim()).getJSONObject("mensaje") }) {
+                        actualizarMensaje(m.optInt("id"), it)
+                    }
+                }
+            }
+        }
+        if (!m.optBoolean("sistema") && (mio || (chat.optString("tipo") == "grupo" && chat.optString("rol") in listOf("admin", "owner")))) {
+            accion(R.drawable.ic_borrar, "Eliminar") {
+                Ui.confirmar(this, "Eliminar para todos", "¿Eliminar este mensaje para todos los participantes?", "Eliminar") {
+                    enFondo({ Api.post("/api/mensajes/${m.optInt("id")}/borrar") }) { actualizarMensaje(m.optInt("id"), null) }
+                }
+            }
+        }
         accion(R.drawable.ic_copiar, "Copiar") {
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("mensaje", m.optString("texto"))); Ui.aviso(this, "Copiado")
         }
@@ -625,11 +703,6 @@ open class ChatActivity : Activity() {
             val n = destacados().toMutableSet(); if (ya) n.remove(m.optInt("id").toString()) else n.add(m.optInt("id").toString())
             prefs.edit().putStringSet("destacados", n).apply(); rehacer(m.optInt("id"))
             Ui.aviso(this, if (ya) "Ya no está destacado" else "★ Destacado")
-        }
-        if (mio || chat.optString("rol") == "admin") accion(R.drawable.ic_borrar, "Borrar") {
-            AlertDialog.Builder(this).setMessage("¿Borrar este mensaje para todos?")
-                .setPositiveButton("Borrar") { _, _ -> enFondo({ Api.post("/api/mensajes/${m.optInt("id")}/borrar") }) }
-                .setNegativeButton("Cancelar", null).show()
         }
         pila.addView(android.widget.HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false; clipToPadding = false
@@ -1427,14 +1500,10 @@ open class ChatActivity : Activity() {
                 if (m.optJSONObject("de")?.optInt("id") != Api.miId) marcarLeido()
             }
             "leido", "entregado" -> if (e.optInt("chat") == chatId && e.optInt("usuario") != Api.miId) cargarInfo()
-            "borrado" -> if (e.optInt("chat") == chatId) {
-                val id = e.optInt("id")
-                mensajes[id]?.let { m ->
-                    m.put("borrado", true).put("texto", "").put("foto", JSONObject.NULL)
-                    val viejo = vistas[id] ?: return@let
-                    val pos = lista.indexOfChild(viejo)
-                    lista.removeView(viejo); val nuevo = burbuja(m); vistas[id] = nuevo; lista.addView(nuevo, pos)
-                }
+            "borrado" -> if (e.optInt("chat") == chatId) actualizarMensaje(e.optInt("id"), null)
+            "editado" -> if (e.optInt("chat") == chatId) {
+                val nuevo = e.getJSONObject("mensaje")
+                actualizarMensaje(nuevo.optInt("id"), nuevo)
             }
             "reaccion" -> if (e.optInt("chat") == chatId) {
                 mensajes[e.optInt("id")]?.put("reacciones", e.optJSONArray("reacciones") ?: org.json.JSONArray()); rehacer(e.optInt("id"))

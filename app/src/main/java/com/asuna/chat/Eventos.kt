@@ -85,6 +85,13 @@ object Eventos {
     private fun repartir(e: JSONObject) {
         oyentes.toList().forEach { it(e) }
         if (e.optString("tipo").let { it.startsWith("llamada") || it == "senal" }) Llamadas.evento(app, e)
+        if (e.optString("tipo") in listOf("editado", "borrado")) {
+            val chat = e.optInt("chat")
+            val m = e.optJSONObject("mensaje")
+            if (chat != chatAbierto) CacheMensajes.corregir(java.io.File(app.filesDir, "chat_${chat}_mensajes.json"),
+                m?.optInt("id") ?: e.optInt("id"), m)
+            Notificaciones.actualizarMensaje(app, chat, m?.optInt("id") ?: e.optInt("id"), m)
+        }
         if (e.optString("tipo") == "mensaje") {
             val m = e.getJSONObject("mensaje")
             val de = m.optJSONObject("de")
