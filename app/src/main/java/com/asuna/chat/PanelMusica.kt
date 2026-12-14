@@ -1,0 +1,207 @@
+package com.asuna.chat
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+import androidx.core.widget.doAfterTextChanged
+import org.json.JSONArray
+import java.io.File
+
+class PanelMusica(private val a: Activity, private val mini: MiniMusica) : LinearLayout(a) {
+    private val prefs = a.getSharedPreferences("musica-${Api.miId}", 0)
+    private val biblioteca = Pista.catalogo.toMutableList()
+    private val buscar = Ui.campo(a, "Canción, artista o álbum")
+    private val filtros = Ui.fila(a)
+    private val resultados = Ui.columna(a, 0)
+    private val scroll = ListView(a)
+    private var lista = ""
+    private fun dp(n: Int) = Ui.dp(a, n)
+    private fun accion(t: String, activa: Boolean = false, click: () -> Unit) =
+        Ui.texto(a, t, 14f, if (activa) Ui.NEGRO else Ui.TEXTO, true).apply {
+            gravity = Gravity.CENTER
+            background = Ui.fondo(if (activa) Ui.TEXTO else Ui.PANEL2, dp(20).toFloat())
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            layoutParams = LayoutParams(-2, -2).apply { setMargins(0, dp(5), dp(5), dp(5)) }
+            setOnClickListener { click() }
+        }
+
+    init {
+        orientation = VERTICAL
+        setPadding(dp(14), 0, dp(10), dp(80))
+        prefs.all.filterKeys { it.startsWith("audio:") }.forEach { (key, value) ->
+            val datos = JSONArray(value.toString())
+            biblioteca.add(Pista(key.removePrefix("audio:"), datos.getString(0), datos.getString(1), datos.getString(2)))
+        }
+        addView(Ui.fila(a).apply {
+            addView(Ui.texto(a, "Asuna Music", 23f, Ui.TEXTO, true), LayoutParams(0, -2, 1f))
+            addView(accion("＋ Audio") {
+                a.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    type = "audio/*"
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }, 7104)
+            })
+        })
+        buscar.setSingleLine()
+        buscar.doAfterTextChanged { pintar() }
+        addView(buscar)
+        addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(filtros) })
+        scroll.addHeaderView(resultados, null, false)
+        scroll.divider = null
+        addView(scroll, LayoutParams(-1, 0, 1f))
+        seleccionar("")
+    }
+
+    private fun listas() = prefs.all.keys.filter { it.startsWith("lista:") }.sorted()
+    private fun leer(key: String) = prefs.getStringSet(key, emptySet()).orEmpty()
+    private fun seleccionar(key: String) {
+        lista = key
+        filtros.removeAllViews()
+        for (k in listOf("", "fav") + listas()) {
+            val nombre = when (k) {
+                "" -> "Todo"
+                "fav" -> "♥ Favoritos"
+                else -> k.removePrefix("lista:")
+            }
+            filtros.addView(accion(nombre, k == lista) { seleccionar(k) })
+        }
+        filtros.addView(accion("＋ Lista") { crear(null) })
+        scroll.setSelection(0)
+        pintar()
+    }
+
+    private fun crear(p: Pista?) {
+        val campo = Ui.campo(a, "Nombre de la lista")
+        Ui.dialogo(a, "Nueva lista", campo, "Guardar", alPrimario = {
+            val nombre = campo.text.toString().trim()
+            val key = "lista:$nombre"
+            if (nombre.isBlank() || prefs.contains(key)) Ui.aviso(a, "Elige un nombre nuevo")
+            else {
+                prefs.edit().putStringSet(key, setOfNotNull(p?.url)).apply()
+                seleccionar(key)
+            }
+        })
+    }
+
+    private fun alternar(key: String, p: Pista) {
+        prefs.edit().putStringSet(key, cambiarSeleccion(leer(key), p.url)).apply()
+        pintar()
+    }
+
+    private fun opciones(p: Pista) {
+        val col = Ui.columna(a, 0)
+        val d = Ui.dialogo(a, p.titulo, ScrollView(a).apply { addView(col) }, secundario = "Cerrar")
+        for (key in listas()) {
+            val marca = if (p.url in leer(key)) "Quitar de " else "Añadir a "
+            col.addView(accion(marca + key.removePrefix("lista:")) { alternar(key, p); d.dismiss() })
+        }
+        col.addView(accion("＋ Nueva lista") { d.dismiss(); crear(p) })
+        if (p.url.startsWith("content:")) col.addView(accion("Quitar de la biblioteca") {
+            biblioteca.remove(p)
+            val edit = prefs.edit().remove("audio:${p.url}")
+            (listas() + "fav").forEach { edit.putStringSet(it, leer(it) - p.url) }
+            edit.apply()
+            d.dismiss()
+            pintar()
+        })
+    }
+
+    private fun pintar() {
+        resultados.removeAllViews()
+        val ids = leer(lista)
+        val fav = leer("fav")
+        val cola = biblioteca.filter { (lista.isEmpty() || it.url in ids) && it.coincide(buscar.text.toString()) }
+        if (lista.startsWith("lista:")) resultados.addView(accion("Eliminar lista") {
+            val key = lista
+            Ui.dialogo(a, "¿Eliminar la lista?", Ui.texto(a, key.removePrefix("lista:")), "Eliminar", alPrimario = {
+                prefs.edit().remove(key).apply()
+                seleccionar("")
+            })
+        })
+        if (cola.isEmpty()) resultados.addView(Ui.texto(a, "No hay canciones aquí", 16f, Ui.GRIS))
+        val pos = scroll.firstVisiblePosition
+        val top = scroll.getChildAt(0)?.top ?: 0
+        scroll.adapter = object : BaseAdapter() {
+            override fun getCount() = cola.size + 1
+            override fun getItem(position: Int) = cola.getOrNull(position)
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(i: Int, reciclada: View?, parent: android.view.ViewGroup): View {
+                val p = cola.getOrNull(i) ?: return creditos()
+                return filaPista(p, fav, cola, i)
+            }
+        }
+        if (pos <= cola.size) scroll.setSelectionFromTop(pos, top)
+    }
+
+    private fun filaPista(p: Pista, fav: Set<String>, cola: List<Pista>, i: Int) =
+            Ui.fila(a).apply {
+                setPadding(0, dp(7), 0, dp(7))
+                addView(ImageView(a).apply { setImageBitmap(p.portada(a)) },
+                    LayoutParams(dp(52), dp(52)).apply { rightMargin = dp(10) })
+                addView(Ui.columna(a, 0).apply {
+                    addView(Ui.texto(a, p.titulo, 16f, Ui.TEXTO, true).apply { maxLines = 2 })
+                    addView(Ui.texto(a, "${p.artista} · ${p.album}", 12f, Ui.GRIS).apply { maxLines = 2 })
+                }, LayoutParams(0, -2, 1f))
+                addView(accion(if (p.url in fav) "♥" else "♡", p.url in fav) { alternar("fav", p) }
+                    .apply { contentDescription = "Favorito: ${p.titulo}" })
+                addView(accion("⋯") { opciones(p) }.apply { contentDescription = "Listas y opciones" })
+                setOnClickListener { mini.reproducir(cola, i) }
+            }
+
+    private fun creditos() = Ui.texto(a, "Catálogo gratuito · Kevin MacLeod (incompetech.com)\nCC BY 4.0 · Grabaciones originales", 12f, Ui.GRIS).apply {
+            setPadding(0, dp(15), 0, dp(20))
+            setOnClickListener { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://creativecommons.org/licenses/by/4.0/"))) }
+        }
+
+    fun importar(data: Intent) {
+        val clip = data.clipData
+        val uris = if (clip == null) listOfNotNull(data.data)
+            else (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+        Thread {
+            val nuevas = uris.distinct().mapNotNull { uri ->
+                runCatching {
+                    a.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    val m = MediaMetadataRetriever()
+                    try {
+                        m.setDataSource(a, uri)
+                        val p = Pista(uri.toString(),
+                            m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Audio",
+                            m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: "Artista desconocido",
+                            m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: "Mi música")
+                        m.embeddedPicture?.let { bytes ->
+                            val opt = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opt)
+                            opt.inJustDecodeBounds = false
+                            opt.inSampleSize = (maxOf(opt.outWidth, opt.outHeight) / 144).coerceAtLeast(1)
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opt)?.let { b ->
+                                File(a.filesDir, "art-${p.url.hashCode()}.jpg").outputStream().use {
+                                    b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it)
+                                }
+                            }
+                        }
+                        p
+                    } finally { m.release() }
+                }.getOrNull()
+            }
+            a.runOnUiThread {
+                val edit = prefs.edit()
+                nuevas.forEach { p ->
+                    edit.putString("audio:${p.url}", JSONArray(listOf(p.titulo, p.artista, p.album)).toString())
+                    biblioteca.removeAll { it.url == p.url }
+                    biblioteca.add(p)
+                }
+                edit.apply()
+                if (!a.isDestroyed) {
+                    buscar.setText("")
+                    seleccionar("")
+                    Ui.aviso(a, "Importadas: ${nuevas.size} de ${uris.size}")
+                }
+            }
+        }.start()
+    }
+}

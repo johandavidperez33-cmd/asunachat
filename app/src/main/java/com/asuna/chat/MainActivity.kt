@@ -17,7 +17,7 @@ import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Pantalla principal: pestañas Chats y Estados. */
+/** Pantalla principal de AsunaChat. */
 class MainActivity : Activity() {
     private lateinit var lista: LinearLayout
     private lateinit var historias: LinearLayout
@@ -34,6 +34,9 @@ class MainActivity : Activity() {
     private var verArchivados = false
     private val prefs by lazy { getSharedPreferences("asunachat", MODE_PRIVATE) }
     private var pestana = 0
+    private lateinit var musica: PanelMusica
+    private lateinit var secciones: ScrollView
+    private val orden = listOf(0, 3, 1, 2, 4)
     private lateinit var botonesEstado: LinearLayout
     private var ultimosChats = JSONArray()
     private var ultimasHistorias = JSONArray()
@@ -129,25 +132,30 @@ class MainActivity : Activity() {
         accionSel(R.drawable.ic_archivo, "Archivar / desarchivar") { alternar("archivados") }
         accionSel(R.drawable.ic_borrar, "Borrar / salir") { borrarSeleccion() }
         col.addView(barraSel, 0)
+        val mini = MiniMusica(this) { elegirPestana(4) }
+        col.addView(mini)
         // 📸 Historias arriba, en fila
         historias = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(Ui.dp(context, 10), Ui.dp(context, 4), Ui.dp(context, 10), Ui.dp(context, 8)) }
         val contenido = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         filaHistorias = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(historias) }
         contenido.addView(filaHistorias)
-        lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 4), Ui.dp(context, 12), Ui.dp(context, 120)) }
+        lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 4), Ui.dp(context, 12), Ui.dp(context, 160)) }
         contenido.addView(lista)
-        col.addView(ScrollView(this).apply { addView(contenido); isVerticalScrollBarEnabled = false }, LinearLayout.LayoutParams(-1, 0, 1f))
+        secciones = ScrollView(this).apply { addView(contenido); isVerticalScrollBarEnabled = false }
+        musica = PanelMusica(this, mini)
+        col.addView(musica, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(secciones, LinearLayout.LayoutParams(-1, 0, 1f))
         raiz.addView(col)
 
-        // Barra de abajo de vidrio: Mensajes · Estados · + · Llamadas · Grupos
+        // Barra inferior
         val dock = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             background = vidrio(Ui.dp(context, 28).toFloat(), 0x2EFFFFFF); elevation = 6f
         }
-        val nombres = listOf(Triple(R.drawable.ic_chat, "Mensajes", 0), Triple(R.drawable.ic_estados, "Estados", 1), null,
-            Triple(R.drawable.ic_llamada, "Llamadas", 2), Triple(R.drawable.ic_grupo, "Grupos", 3))
+        val nombres = listOf(Triple(R.drawable.ic_chat, "Chats", 0), Triple(R.drawable.ic_grupo, "Grupos", 3),
+            Triple(R.drawable.ic_estados, "Estados", 1), Triple(R.drawable.ic_llamada, "Llamadas", 2),
+            Triple(R.drawable.ic_musica, "Música", 4))
         for (n in nombres) {
-            if (n == null) { dock.addView(View(this), LinearLayout.LayoutParams(Ui.dp(this, 70), 1)); continue }
             val (ic, t, idx) = n
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
@@ -175,7 +183,7 @@ class MainActivity : Activity() {
             setOnClickListener { if (abanico == null) abrirAbanico() else cerrarAbanico() }
         }
         raiz.addView(botonMas, FrameLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = Ui.dp(this@MainActivity, 38) })
+            bottomMargin = Ui.dp(this@MainActivity, 80) })
         // ✨ Asuna IA: píldora con borde RGB que gira, encima de "Grupos"
         val ia = BotonRGB(this).also { botonIA = it }.apply {
             addView(Ui.fila(context).apply {
@@ -330,10 +338,14 @@ class MainActivity : Activity() {
 
     private fun elegirPestana(i: Int, cargarAhora: Boolean = true) {
         pestana = i; verArchivados = false
+        musica.visibility = if (i == 4) View.VISIBLE else View.GONE
+        secciones.visibility = if (i == 4) View.GONE else View.VISIBLE
+        botonMas.visibility = secciones.visibility
+        botonIA?.visibility = secciones.visibility
         pestanas.forEachIndexed { k, v ->
-            val color = if (k == i) Color.WHITE else Ui.GRIS
+            val color = if (orden[k] == i) Color.WHITE else Ui.GRIS
             (v.getChildAt(0) as android.widget.ImageView).setColorFilter(color)
-            (v.getChildAt(1) as TextView).apply { setTextColor(color); setTypeface(null, if (k == i) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL) }
+            (v.getChildAt(1) as TextView).apply { setTextColor(color); setTypeface(null, if (orden[k] == i) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL) }
         }
         filaHistorias.visibility = if (i == 0) View.VISIBLE else View.GONE
         botonesEstado.visibility = if (i == 1) View.VISIBLE else View.GONE; botonesEstado.alpha = 1f
@@ -341,6 +353,7 @@ class MainActivity : Activity() {
     }
 
     private fun pintarLista() {
+        if (pestana == 4) return
         when (pestana) {
             1 -> pintarEstados()
             2 -> pintarLlamadas()
@@ -362,12 +375,12 @@ class MainActivity : Activity() {
     // 👉 Deslizar de lado para cambiar entre Mensajes, Estados, Llamadas y Grupos
     private val gestos by lazy { android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
         override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, vx: Float, vy: Float): Boolean {
-            if (e1 == null || abanico != null || seleccion.isNotEmpty()) return false
+            if (pestana == 4 || e1 == null || abanico != null || seleccion.isNotEmpty()) return false
             val r = android.graphics.Rect(); filaHistorias.getGlobalVisibleRect(r)
             if (r.contains(e1.rawX.toInt(), e1.rawY.toInt())) return false
             val dx = e2.rawX - e1.rawX; val dy = e2.rawY - e1.rawY
             if (Math.abs(dx) < Ui.dp(this@MainActivity, 80) || Math.abs(dx) < Math.abs(dy) * 1.6f || Math.abs(vx) < 600) return false
-            val nueva = (pestana + if (dx < 0) 1 else -1).coerceIn(0, 3)
+            val nueva = orden[(orden.indexOf(pestana) + if (dx < 0) 1 else -1).coerceIn(0, orden.lastIndex)]
             if (nueva == pestana) return false
             val dir = if (dx < 0) 1 else -1
             lista.animate().translationX(-dir * Ui.dp(this@MainActivity, 60).toFloat()).alpha(0f).setDuration(110).withEndAction {
@@ -648,7 +661,7 @@ class MainActivity : Activity() {
         return (c.optJSONObject("ultimo")?.optLong("creado") ?: 0) <= desde
     }
 
-    override fun onBackPressed() { when { seleccion.isNotEmpty() -> salirSeleccion(); abanico != null -> cerrarAbanico(); verArchivados -> { verArchivados = false; pintarLista() }; else -> super.onBackPressed() } }
+    override fun onBackPressed() { when { seleccion.isNotEmpty() -> salirSeleccion(); pestana == 4 -> elegirPestana(0); abanico != null -> cerrarAbanico(); verArchivados -> { verArchivados = false; pintarLista() }; else -> super.onBackPressed() } }
 
     private fun pintarChats(chats0: JSONArray, siVacio: String = "Todavía no tienes chats.\nToca + para escribirle a alguien o crear un grupo.") {
         lista.removeAllViews()
@@ -844,6 +857,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
+        if (req == 7104) { if (res == RESULT_OK && data != null) musica.importar(data); return }
         if (req != 31 || res != Activity.RESULT_OK) return
         val uri = data?.data ?: return
         Ui.aviso(this, "Subiendo instantánea…")

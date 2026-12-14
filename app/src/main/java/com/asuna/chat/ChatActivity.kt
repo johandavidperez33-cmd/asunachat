@@ -77,6 +77,7 @@ open class ChatActivity : Activity() {
         iconoBarra(R.drawable.ic_puntos) { menuChat(it) }
         barra.setOnClickListener { startActivity(Intent(this, InfoChatActivity::class.java).putExtra("chat", chatId)) }
         col.addView(barra)
+        col.addView(MiniMusica(this))
 
         // Mensajes
         lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 8), Ui.dp(context, 8), Ui.dp(context, 8), Ui.dp(context, 8)) }

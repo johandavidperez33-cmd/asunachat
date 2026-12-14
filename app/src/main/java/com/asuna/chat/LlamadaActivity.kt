@@ -42,6 +42,7 @@ object Llamadas {
     }
 
     private fun sonar(c: Context, e: JSONObject) {
+        ServicioMusica.interrumpir()
         val i = Intent(c, LlamadaActivity::class.java).putExtra("entrante", true).putExtra("llamada", e.optInt("llamada"))
             .putExtra("video", e.optBoolean("video")).putExtra("de", e.optJSONObject("de")?.toString() ?: "{}")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -112,6 +113,8 @@ class LlamadaActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Api.iniciar(this)
+        ServicioMusica.enLlamada = true
+        ServicioMusica.interrumpir()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         entrante = intent.getBooleanExtra("entrante", false)
         llamada = intent.getIntExtra("llamada", 0)
@@ -450,6 +453,7 @@ class LlamadaActivity : Activity() {
         pc?.close(); pc?.dispose(); fabrica?.dispose()
         lejos.release(); cerca.release(); egl?.release()
         audio.mode = AudioManager.MODE_NORMAL; audio.isSpeakerphoneOn = false
+        ServicioMusica.enLlamada = false
         super.onDestroy()
     }
 
