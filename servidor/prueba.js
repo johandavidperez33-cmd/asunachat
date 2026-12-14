@@ -153,7 +153,7 @@ servidor.listen(0, async () => {
         revisar(doc.mensaje?.archivo?.nombre === 'factura.pdf' && doc.mensaje.archivo.tam === 13, 'enviar documento');
         const bajado = await fetch(`${base}/archivos/${doc.mensaje.archivo.url}`);
         revisar(bajado.status === 200 && bajado.headers.get('content-type') === 'application/pdf' && (await bajado.text()).startsWith('%PDF'), 'descargar documento');
-        revisar((await api('POST', `/api/chats/${p.chat.id}/mensajes`, { archivo: Buffer.alloc(21 * 1024 * 1024).toString('base64'), nombre: 'gigante.mp4', tipo: 'video' }, a.token)).codigo === 400, 'archivo de más de 20 MB se rechaza');
+        revisar((await api('POST', `/api/chats/${p.chat.id}/mensajes`, { archivo: Buffer.alloc(51 * 1024 * 1024).toString('base64'), nombre: 'gigante.mp4', tipo: 'video' }, a.token)).codigo === 400, 'archivo de más de 50 MB se rechaza');
         const audio = await api('POST', `/api/chats/${p.chat.id}/mensajes`, { archivo: Buffer.from('ID3audio').toString('base64'), nombre: '../../nota.mp3', mime: 'audio/mpeg', tipo: 'audio' }, a.token);
         revisar(audio.mensaje?.archivo?.tipo === 'audio' && !audio.mensaje.archivo.url.includes('/'), 'audio con nombre raro se guarda seguro');
 

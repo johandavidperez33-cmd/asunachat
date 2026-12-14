@@ -127,7 +127,7 @@ class MainActivity : Activity() {
         raiz.addView(botonMas, FrameLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = Ui.dp(this@MainActivity, 38) })
         // ✨ Asuna IA: píldora con borde RGB que gira, encima de "Grupos"
-        val ia = BotonRGB(this).apply {
+        val ia = BotonRGB(this).also { botonIA = it }.apply {
             addView(Ui.fila(context).apply {
                 gravity = Gravity.CENTER; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 14), 0)
                 addView(Ui.icono(context, R.drawable.ic_ia, Color.WHITE, 16).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 16), Ui.dp(context, 16)) })
@@ -252,7 +252,10 @@ class MainActivity : Activity() {
         abanico = capa
     }
 
+    private var botonIA: View? = null
     private fun desenfocar(si: Boolean) {
+        botonIA?.animate()?.alpha(if (si) 0f else 1f)?.setDuration(150)?.withEndAction { botonIA?.visibility = if (si) View.INVISIBLE else View.VISIBLE }?.start()
+        if (!si) botonIA?.visibility = View.VISIBLE
         for (i in 0 until raiz.childCount) {
             val v = raiz.getChildAt(i)
             if (v === botonMas || v === abanico) continue
@@ -481,6 +484,9 @@ class MainActivity : Activity() {
         fun resumen(m: JSONObject): String = when {
             m.optBoolean("borrado") -> "🚫 Mensaje eliminado"
             m.optBoolean("sistema") -> m.optString("texto")
+            m.optJSONObject("archivo")?.optString("tipo") == "voz" -> "🎤 Nota de voz"
+            m.optJSONObject("archivo")?.optString("tipo") == "video" -> "🎬 " + m.optString("texto").ifEmpty { "Video" }
+            m.optBoolean("unaVez") -> "① Foto de una vez"
             !m.isNull("foto") && m.optString("foto").isNotEmpty() -> "📷 " + m.optString("texto").ifEmpty { "Foto" }
             m.optJSONObject("archivo") != null -> m.getJSONObject("archivo").let { a ->
                 (when (a.optString("tipo")) { "video" -> "🎬 "; "audio" -> "🎵 "; else -> "📄 " }) + m.optString("texto").ifEmpty { a.optString("nombre") } }

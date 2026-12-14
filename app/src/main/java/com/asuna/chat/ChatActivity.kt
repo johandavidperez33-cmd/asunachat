@@ -106,6 +106,7 @@ class ChatActivity : Activity() {
         campo.setOnFocusChangeListener { _, f -> if (f) cerrarPanel() }
         campo.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) {
+                if (::iconoEnviar.isInitialized) iconoEnviar.setImageResource(if (s.isNullOrBlank()) R.drawable.ic_mic else R.drawable.ic_enviar)
                 val t2 = System.currentTimeMillis()
                 if (!s.isNullOrBlank() && t2 - ultimoEscribiendo > 3000) { ultimoEscribiendo = t2; Thread { try { Api.post("/api/chats/$chatId/escribiendo") } catch (_: Exception) {} }.start() }
             }
@@ -119,11 +120,22 @@ class ChatActivity : Activity() {
         cajaCampo.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
         cajaCampo.addView(botonSticker)
         abajo.addView(cajaCampo, LinearLayout.LayoutParams(0, -2, 1f))
-        abajo.addView(Ui.texto(this, "➤", 20f, Ui.NEGRO).apply {
-            gravity = Gravity.CENTER; background = Ui.fondo(Ui.ROSA, Ui.dp(context, 24).toFloat())
-            layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 48), Ui.dp(context, 48)).apply { leftMargin = Ui.dp(context, 6) }
-            setOnClickListener { enviar(campo.text.toString().trim(), null) }
-        })
+        iconoEnviar = Ui.icono(this, R.drawable.ic_mic, Ui.NEGRO, 24)
+        botonEnviar = FrameLayout(this).apply {
+            background = Ui.fondo(Ui.ROSA, Ui.dp(context, 24).toFloat())
+            addView(iconoEnviar, FrameLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24), Gravity.CENTER))
+            setOnTouchListener { _, e -> tocarEnviar(e); true }
+        }
+        abajo.addView(botonEnviar, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)).apply { leftMargin = Ui.dp(this@ChatActivity, 6) })
+        cajaGrabando = Ui.fila(this).apply {
+            visibility = View.GONE; gravity = Gravity.CENTER_VERTICAL; background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 22).toFloat())
+            setPadding(Ui.dp(context, 14), 0, Ui.dp(context, 14), 0)
+            addView(Ui.texto(context, "●", 16f, Ui.ROJO).also { puntoRojo = it })
+            addView(Ui.texto(context, "0:00", 16f, Color.WHITE).apply { setPadding(Ui.dp(context, 8), 0, 0, 0) }.also { tiempoGrabando = it })
+            addView(Ui.texto(context, "‹ desliza para cancelar", 13f, Ui.GRIS).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        abajo.addView(cajaGrabando, abajo.indexOfChild(cajaCampo) + 1, LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f))
+        this.cajaCampo = cajaCampo
         col.addView(abajo)
         panel = FrameLayout(this).apply { setBackgroundColor(Ui.PANEL); visibility = View.GONE }
         col.addView(panel, LinearLayout.LayoutParams(-1, Ui.dp(this, 290)))
@@ -287,6 +299,19 @@ class ChatActivity : Activity() {
                         rehacer(m.optInt("id"))
                     }
                 })
+            } else if (foto != null && m.optJSONObject("archivo")?.optString("tipo") == "video") {
+                val a = m.getJSONObject("archivo")
+                caja.addView(FrameLayout(this).apply {
+                    addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this, foto, 720) }, FrameLayout.LayoutParams(-1, -1))
+                    addView(FrameLayout(context).apply {
+                        background = Ui.fondo(0x99000000.toInt(), Ui.dp(context, 28).toFloat())
+                        addView(Ui.icono(context, R.drawable.ic_play, Color.WHITE, 30), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                    }, FrameLayout.LayoutParams(Ui.dp(context, 56), Ui.dp(context, 56), Gravity.CENTER))
+                    addView(Ui.texto(context, "🎬 " + tamano(a.optLong("tam")), 11f, Color.WHITE).apply {
+                        background = Ui.fondo(0x88000000.toInt(), Ui.dp(context, 8).toFloat()); setPadding(Ui.dp(context, 6), Ui.dp(context, 2), Ui.dp(context, 6), Ui.dp(context, 2))
+                    }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(Ui.dp(context, 6), 0, 0, Ui.dp(context, 6)) })
+                    setOnClickListener { startActivity(Intent(this@ChatActivity, VideoActivity::class.java).putExtra("url", a.optString("url"))) }
+                }, LinearLayout.LayoutParams(Ui.dp(this, 240), Ui.dp(this, 260)))
             } else if (foto != null) caja.addView(ImageView(this).apply {
                 adjustViewBounds = true; maxHeight = Ui.dp(context, 320); scaleType = ImageView.ScaleType.CENTER_CROP
                 layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 240), -2)
@@ -294,14 +319,20 @@ class ChatActivity : Activity() {
                 Imagenes.poner(this, foto, 720)
                 setOnClickListener { startActivity(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto)) }
             })
-            if (!m.optBoolean("sticker")) m.optJSONObject("archivo")?.let { caja.addView(vistaArchivo(it, tinta)) }
+            if (!m.optBoolean("sticker")) m.optJSONObject("archivo")?.let { a ->
+                when {
+                    a.optString("tipo") == "video" && foto != null -> {}
+                    a.optString("tipo") == "voz" -> caja.addView(notaVoz(a, tinta, de))
+                    else -> caja.addView(vistaArchivo(a, tinta))
+                }
+            }
             if (m.optString("texto").isNotEmpty()) caja.addView(Ui.texto(this, m.optString("texto"), tamLetra, tinta).apply { typeface = letra })
             Traductor.hechas[m.optInt("id")]?.let { tr ->
                 caja.addView(Ui.texto(this, "🌐 $tr", tamLetra - 2f, (tinta and 0x00FFFFFF) or 0xCC000000.toInt()).apply {
                     setTypeface(letra, android.graphics.Typeface.ITALIC); setPadding(0, Ui.dp(context, 4), 0, 0) })
             }
         }
-        val pie = Ui.texto(this, estrella(m) + Ui.horaCorta(m.optLong("creado")), 11f, if (m.optBoolean("sticker")) 0xFF9A9A9A.toInt() else (tinta and 0x00FFFFFF) or 0x99000000.toInt()).apply { gravity = Gravity.END; tag = "pie" }
+        val pie = Ui.texto(this, estrella(m) + Ui.hora12(m.optLong("creado")), 11f, if (m.optBoolean("sticker")) 0xFF9A9A9A.toInt() else (tinta and 0x00FFFFFF) or 0x99000000.toInt()).apply { gravity = Gravity.END; tag = "pie" }
         caja.addView(pie, LinearLayout.LayoutParams(-1, -2))
         val cuerpo = if (m.optBoolean("sticker") || m.optBoolean("borrado")) caja else Estilo.conDeco(caja, if (mio) estiloMio else estiloOtro, mio)
         if (!mio && de != null) envoltura.addView(Ui.fila(this).apply {
@@ -344,7 +375,7 @@ class ChatActivity : Activity() {
             val pie = vistas[id]?.findViewWithTag<TextView>("pie") ?: continue
             val leido = id <= hasta
             val ch = Estilo.chulito(this)
-            pie.text = estrella(m) + Ui.horaCorta(m.optLong("creado")) + "  " + if (leido) ch.leido else ch.enviado
+            pie.text = estrella(m) + Ui.hora12(m.optLong("creado")) + "  " + if (leido) ch.leido else ch.enviado
             pie.setTextColor(if (leido) ch.color else (estiloMio.texto and 0x00FFFFFF) or 0x99000000.toInt())
         }
     }
@@ -661,15 +692,145 @@ class ChatActivity : Activity() {
                     c.getColumnIndex(android.provider.OpenableColumns.SIZE).takeIf { it >= 0 }?.let { tam = c.getLong(it) }
                 }
             }
-            if (tam > 20L * 1024 * 1024) throw Api.Error(0, "El archivo pesa más de 20 MB")
+            if (tam > 50L * 1024 * 1024) throw Api.Error(0, "El archivo pesa más de 50 MB")
             val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw Api.Error(0, "No pude leer el archivo")
-            if (bytes.size > 20 * 1024 * 1024) throw Api.Error(0, "El archivo pesa más de 20 MB")
+            if (bytes.size > 50 * 1024 * 1024) throw Api.Error(0, "El archivo pesa más de 50 MB")
             Adjunto(android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP), nombre, contentResolver.getType(uri) ?: "",
-                when (req) { 11 -> "video"; 12 -> "audio"; else -> "documento" })
-        }) { enviar(texto, null, it) }
+                when (req) { 11 -> "video"; 12 -> "audio"; else -> "documento" }) to (if (req == 11) miniaturaVideo(uri) else null)
+        }) { (adj, mini) -> enviar(texto, mini, adj) }
+    }
+
+    /** Primer cuadro del video (para verlo como en WhatsApp). */
+    private fun miniaturaVideo(uri: android.net.Uri): String? = try {
+        val r = android.media.MediaMetadataRetriever(); r.setDataSource(this, uri)
+        val bmp = r.getFrameAtTime(500_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC); r.release()
+        bmp?.let { b ->
+            val esc = minOf(1f, 960f / maxOf(b.width, b.height))
+            val f = if (esc < 1f) android.graphics.Bitmap.createScaledBitmap(b, (b.width * esc).toInt(), (b.height * esc).toInt(), true) else b
+            val o = java.io.ByteArrayOutputStream(); f.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, o)
+            android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP)
+        }
+    } catch (e: Exception) { null }
     }
 
     private fun tamano(b: Long) = when { b >= 1048576 -> String.format("%.1f MB", b / 1048576.0); b >= 1024 -> "${b / 1024} KB"; else -> "$b B" }
+
+    // ---------- 🎤 Notas de voz (mantener el micrófono, soltar para enviar, deslizar para cancelar) ----------
+    private lateinit var botonEnviar: FrameLayout
+    private lateinit var iconoEnviar: ImageView
+    private lateinit var cajaGrabando: LinearLayout
+    private lateinit var cajaCampo: LinearLayout
+    private lateinit var tiempoGrabando: TextView
+    private lateinit var puntoRojo: TextView
+    private var grabadora: android.media.MediaRecorder? = null
+    private var archivoVoz: java.io.File? = null
+    private var inicioVoz = 0L
+    private var xInicio = 0f
+    private val reloj = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tic = object : Runnable { override fun run() {
+        val s = ((System.currentTimeMillis() - inicioVoz) / 1000).toInt()
+        tiempoGrabando.text = "${s / 60}:${"%02d".format(s % 60)}"; puntoRojo.alpha = if (s % 2 == 0) 1f else 0.3f
+        reloj.postDelayed(this, 500)
+    } }
+
+    private fun tocarEnviar(e: android.view.MotionEvent) {
+        if (campo.text.isNotBlank()) { if (e.action == android.view.MotionEvent.ACTION_UP) enviar(campo.text.toString().trim(), null); return }
+        when (e.action) {
+            android.view.MotionEvent.ACTION_DOWN -> { xInicio = e.rawX; empezarVoz() }
+            android.view.MotionEvent.ACTION_MOVE -> if (grabadora != null && xInicio - e.rawX > Ui.dp(this, 110)) { terminarVoz(enviar = false); Ui.aviso(this, "Nota de voz cancelada") }
+            android.view.MotionEvent.ACTION_UP -> terminarVoz(enviar = true)
+            android.view.MotionEvent.ACTION_CANCEL -> terminarVoz(enviar = false)
+        }
+    }
+
+    private fun empezarVoz() {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 40); return
+        }
+        try {
+            val f = java.io.File(cacheDir, "voz_${System.currentTimeMillis()}.m4a")
+            @Suppress("DEPRECATION")
+            grabadora = (if (android.os.Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(this) else android.media.MediaRecorder()).apply {
+                setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+                setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+                setAudioEncodingBitRate(128_000); setAudioSamplingRate(44_100); setAudioChannels(1)
+                setOutputFile(f.absolutePath); prepare(); start()
+            }
+            archivoVoz = f; inicioVoz = System.currentTimeMillis()
+            botonEnviar.animate().scaleX(1.35f).scaleY(1.35f).setDuration(120).start()
+            cajaCampo.visibility = View.GONE; botonMas.visibility = View.GONE; cajaGrabando.visibility = View.VISIBLE
+            reloj.post(tic)
+            (getSystemService(VIBRATOR_SERVICE) as? android.os.Vibrator)?.vibrate(android.os.VibrationEffect.createOneShot(30, 80))
+        } catch (e: Exception) { grabadora?.release(); grabadora = null; Ui.aviso(this, "No pude usar el micrófono") }
+    }
+
+    private fun terminarVoz(enviar: Boolean) {
+        val g = grabadora ?: return
+        grabadora = null; reloj.removeCallbacks(tic)
+        botonEnviar.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+        cajaGrabando.visibility = View.GONE; cajaCampo.visibility = View.VISIBLE; botonMas.visibility = View.VISIBLE
+        val dur = System.currentTimeMillis() - inicioVoz
+        val ok = try { g.stop(); true } catch (e: Exception) { false }
+        g.release()
+        val f = archivoVoz ?: return
+        if (!enviar || !ok || dur < 800) { f.delete(); if (enviar && dur < 800) Ui.aviso(this, "Mantén presionado para grabar"); return }
+        val seg = (dur / 1000).toInt().coerceAtLeast(1)
+        enFondo({ Adjunto(android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP), "voz_$seg.m4a", "audio/mp4", "voz").also { f.delete() } }) { enviar("", null, it) }
+    }
+
+    /** Burbuja de nota de voz: ▶, barritas que se llenan al sonar y la duración. */
+    private fun notaVoz(a: JSONObject, tinta: Int, de: JSONObject?): View {
+        val seg = Regex("voz_(\\d+)").find(a.optString("nombre"))?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val f = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, Ui.dp(context, 4), 0, Ui.dp(context, 2)) }
+        val boton = Ui.icono(this, R.drawable.ic_play, tinta, 30)
+        f.addView(boton, LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)))
+        val barras = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 6), 0, Ui.dp(context, 8), 0) }
+        val rnd = java.util.Random(a.optString("url").hashCode().toLong())
+        repeat(28) {
+            barras.addView(View(this).apply { background = Ui.fondo((tinta and 0x00FFFFFF) or 0x66000000, Ui.dp(context, 2).toFloat()) },
+                LinearLayout.LayoutParams(Ui.dp(this, 3), Ui.dp(this, 5 + rnd.nextInt(18))).apply { rightMargin = Ui.dp(this@ChatActivity, 2) })
+        }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(barras)
+        val tiempo = Ui.texto(this, "${seg / 60}:${"%02d".format(seg % 60)}", 11f, (tinta and 0x00FFFFFF) or 0x99000000.toInt()).apply { setPadding(Ui.dp(context, 6), Ui.dp(context, 2), 0, 0) }
+        col.addView(tiempo)
+        f.addView(col)
+        f.addView(Ui.icono(this, R.drawable.ic_mic, (tinta and 0x00FFFFFF) or 0x99000000.toInt(), 18), LinearLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18)))
+        boton.setOnClickListener { sonarVoz(a, boton, barras, tiempo, tinta, seg) }
+        return f
+    }
+
+    private var vozSonando: ImageView? = null
+    private val pintarVoz = android.os.Handler(android.os.Looper.getMainLooper())
+    private fun sonarVoz(a: JSONObject, boton: ImageView, barras: LinearLayout, tiempo: TextView, tinta: Int, seg: Int) {
+        val mismo = vozSonando == boton
+        pintarVoz.removeCallbacksAndMessages(null)
+        reproductor?.release(); reproductor = null; vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
+        iconoSonando?.text = "▶️"; iconoSonando = null
+        if (mismo) return
+        enFondo({ bajar(a) }) { file ->
+            try {
+                val mp = android.media.MediaPlayer().apply { setDataSource(file.absolutePath); prepare(); start() }
+                reproductor = mp; vozSonando = boton; boton.setImageResource(R.drawable.ic_pausa)
+                val lleno = tinta; val vacio = (tinta and 0x00FFFFFF) or 0x66000000
+                val paso = object : Runnable { override fun run() {
+                    if (reproductor !== mp) return
+                    val p = mp.currentPosition.toFloat() / maxOf(1, mp.duration)
+                    for (i in 0 until barras.childCount) (barras.getChildAt(i).background as? android.graphics.drawable.GradientDrawable)?.setColor(if (i < p * barras.childCount) lleno else vacio)
+                    val s = mp.currentPosition / 1000; tiempo.text = "${s / 60}:${"%02d".format(s % 60)}"
+                    pintarVoz.postDelayed(this, 80)
+                } }
+                pintarVoz.post(paso)
+                mp.setOnCompletionListener {
+                    pintarVoz.removeCallbacksAndMessages(null); boton.setImageResource(R.drawable.ic_play)
+                    for (i in 0 until barras.childCount) (barras.getChildAt(i).background as? android.graphics.drawable.GradientDrawable)?.setColor(vacio)
+                    tiempo.text = "${seg / 60}:${"%02d".format(seg % 60)}"
+                    it.release(); if (reproductor === mp) reproductor = null; vozSonando = null
+                }
+            } catch (e: Exception) { Ui.aviso(this, "No pude reproducir la nota de voz") }
+        }
+    }
 
     /** Tarjeta de un archivo dentro de la burbuja: toca para abrir (o reproducir si es audio). */
     private fun vistaArchivo(a: JSONObject, tinta: Int): View {
@@ -851,5 +1012,30 @@ class FotoActivity : Activity() {
         val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setBackgroundColor(Color.BLACK); setOnClickListener { finish() } }
         Imagenes.poner(iv, intent.getStringExtra("foto") ?: "", 1600)
         setContentView(FrameLayout(this).apply { addView(iv, FrameLayout.LayoutParams(-1, -1)) })
+    }
+}
+
+/** 🎬 Video a pantalla completa, con controles (como WhatsApp). */
+class VideoActivity : Activity() {
+    override fun onCreate(s: Bundle?) {
+        super.onCreate(s)
+        Api.iniciar(this)
+        val raiz = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val cargando = Ui.texto(this, "Cargando video…", 15f, Color.WHITE)
+        raiz.addView(cargando, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        setContentView(raiz)
+        val url = intent.getStringExtra("url") ?: return finish()
+        enFondo({
+            val f = java.io.File(java.io.File(cacheDir, "adjuntos").apply { mkdirs() }, url)
+            if (!f.exists()) f.writeBytes(Api.bytes("/archivos/$url"))
+            f
+        }) { f ->
+            raiz.removeView(cargando)
+            val v = android.widget.VideoView(this)
+            raiz.addView(v, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+            v.setMediaController(android.widget.MediaController(this).apply { setAnchorView(v) })
+            v.setVideoPath(f.absolutePath); v.setOnPreparedListener { v.start() }
+            v.setOnErrorListener { _, _, _ -> Ui.aviso(this, "No pude reproducir este video"); true }
+        }
     }
 }

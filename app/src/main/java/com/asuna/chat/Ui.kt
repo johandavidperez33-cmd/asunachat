@@ -138,6 +138,8 @@ object Ui {
     }
     private val diaCorto = SimpleDateFormat("d/M", Locale("es", "CO"))
     /** "hoy a las 3:20 p. m.", "ayer a las…", "12/12 a las…" */
+    /** Solo la hora, formato 12 h (para las burbujas). */
+    fun hora12(ms: Long): String = hora.format(Date(ms))
     fun ultimaVez(ms: Long): String {
         val hoy = Calendar.getInstance(); val d = Calendar.getInstance().apply { timeInMillis = ms }
         val dias = (hoy.get(Calendar.YEAR) - d.get(Calendar.YEAR)) * 365 + hoy.get(Calendar.DAY_OF_YEAR) - d.get(Calendar.DAY_OF_YEAR)
@@ -175,7 +177,7 @@ object Ui {
     fun colorNombre(s: String) = grises[Math.abs(s.hashCode()) % grises.size]
 
     // ---------- 📷 Fotos elegidas del celular → JPG en base64 (máx. 1280 px) ----------
-    fun fotoEnBase64(c: Context, uri: Uri, lado: Int = 1280): String? = try {
+    fun fotoEnBase64(c: Context, uri: Uri, lado: Int = 2560): String? = try {
         val op = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         c.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, op) }
         var muestra = 1
@@ -184,7 +186,7 @@ object Ui {
         bmp?.let {
             val esc = minOf(1f, lado.toFloat() / maxOf(it.width, it.height))
             val final = if (esc < 1f) Bitmap.createScaledBitmap(it, (it.width * esc).toInt(), (it.height * esc).toInt(), true) else it
-            val out = ByteArrayOutputStream(); final.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            val out = ByteArrayOutputStream(); final.compress(Bitmap.CompressFormat.JPEG, if (lado >= 2000) 92 else 82, out)
             Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         }
     } catch (e: Exception) { null }

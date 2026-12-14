@@ -142,7 +142,7 @@ object ServidorLocal {
 
     private fun guardarFoto(b64: String): String {
         val bytes = Base64.decode(b64, Base64.DEFAULT)
-        if (bytes.size > 3 * 1024 * 1024) throw Api.Error(400, "La foto es muy pesada (máximo 3 MB)")
+        if (bytes.size > 12 * 1024 * 1024) throw Api.Error(400, "La foto es muy pesada (máximo 12 MB)")
         val n = codigo() + codigo() + ".jpg"
         File(carpetaFotos, n).writeBytes(bytes); return n
     }
@@ -341,13 +341,13 @@ object ServidorLocal {
                         var arch: JSONObject? = null
                         if (b.has("archivo")) {
                             val bytes = Base64.decode(b.getString("archivo"), Base64.DEFAULT)
-                            if (bytes.size > 20 * 1024 * 1024) throw Api.Error(400, "El archivo es muy pesado (máximo 20 MB)")
+                            if (bytes.size > 50 * 1024 * 1024) throw Api.Error(400, "El archivo es muy pesado (máximo 50 MB)")
                             val nombre = b.optString("nombre", "archivo").replace(Regex("[\\\\/]"), "_").take(120)
                             val ext = Regex("\\.([A-Za-z0-9]{1,8})$").find(nombre)?.groupValues?.get(1)?.lowercase() ?: "bin"
                             val url = codigo() + codigo() + "." + ext
                             File(carpetaFotos, url).writeBytes(bytes)
                             arch = JSONObject().put("url", url).put("nombre", nombre).put("mime", b.optString("mime")).put("tam", bytes.size)
-                                .put("tipo", b.optString("tipo").takeIf { it in listOf("video", "audio", "documento") } ?: "documento")
+                                .put("tipo", b.optString("tipo").takeIf { it in listOf("video", "audio", "voz", "documento") } ?: "documento")
                         }
                         val m = mensaje(id, uid, t, if (b.has("foto")) guardarFoto(b.getString("foto")) else null, respondeA = b.optInt("responde_a"), archivo = arch, sticker = b.optBoolean("sticker") && b.has("foto")).also { it.put("unaVez", b.optBoolean("una_vez") && b.has("foto")) }
                         miembro(id, uid)?.put("leido", m.optInt("id"))

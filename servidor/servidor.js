@@ -13,10 +13,10 @@ const { DatabaseSync } = require('node:sqlite');
 const PUERTO = parseInt(process.env.PUERTO, 10) || 8200;
 const DATOS = process.env.DATOS || path.join(__dirname, 'datos');
 const FOTOS = path.join(DATOS, 'fotos');
-const MAX_FOTO = 3 * 1024 * 1024;      // 3 MB por foto
+const MAX_FOTO = 12 * 1024 * 1024;     // 12 MB por foto (alta calidad)
 const MAX_TEXTO = 4000;                // letras por mensaje
-const MAX_ARCHIVO = 20 * 1024 * 1024;  // 20 MB por video, audio o documento
-const MAX_CUERPO = 30 * 1024 * 1024;   // tamaño máximo de una petición (el archivo llega en base64)
+const MAX_ARCHIVO = 50 * 1024 * 1024;  // 50 MB por video, audio o documento (sin comprimir)
+const MAX_CUERPO = 75 * 1024 * 1024;   // tamaño máximo de una petición (el archivo llega en base64)
 const ARCHIVOS = path.join(DATOS, 'archivos');
 fs.mkdirSync(FOTOS, { recursive: true });
 fs.mkdirSync(ARCHIVOS, { recursive: true });
@@ -110,7 +110,7 @@ const DIA = 24 * 60 * 60 * 1000;
 // 🖼️ Guarda una foto que llega en base64 (JPG o PNG, máx. 3 MB) y devuelve su nombre
 function guardarFoto(b64) {
     const datos = Buffer.from(String(b64), 'base64');
-    if (!datos.length || datos.length > MAX_FOTO) falla(400, 'La foto es muy pesada (máximo 3 MB)');
+    if (!datos.length || datos.length > MAX_FOTO) falla(400, 'La foto es muy pesada (máximo 12 MB)');
     const jpg = datos[0] === 0xff && datos[1] === 0xd8, png = datos[0] === 0x89 && datos[1] === 0x50;
     if (!jpg && !png) falla(400, 'Solo fotos JPG o PNG');
     const nombre = aleatorio(18) + (jpg ? '.jpg' : '.png');
@@ -130,7 +130,7 @@ function mensajeParaApp(m) {
     let resp = null;
     if (m.responde_a) {
         const r = q('SELECT m.*, u.nombre FROM mensajes m LEFT JOIN usuarios u ON u.id = m.usuario_id WHERE m.id = ?').get(m.responde_a);
-        if (r) resp = { id: r.id, nombre: r.nombre || '', texto: r.borrado ? '🚫 Mensaje eliminado' : (r.texto || (r.foto ? '📷 Foto' : r.archivo ? '📎 ' + (r.archivo_nombre || 'Archivo') : '')) };
+        if (r) resp = { id: r.id, nombre: r.nombre || '', texto: r.borrado ? '🚫 Mensaje eliminado' : (r.texto || (r.foto ? '📷 Foto' : r.archivo ? (r.archivo_tipo === 'voz' ? '🎤 Nota de voz' : '📎 ' + (r.archivo_nombre || 'Archivo')) : '')) };
     }
     return { id: m.id, chat: m.chat_id, de: u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null },
         texto: m.borrado ? '' : (m.texto || ''), foto: m.borrado ? null : (m.foto || null), borrado: !!m.borrado,
@@ -310,10 +310,10 @@ ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
     if (cuerpo.archivo) {
         const datos = Buffer.from(String(cuerpo.archivo), 'base64');
         if (!datos.length) falla(400, 'El archivo está vacío');
-        if (datos.length > MAX_ARCHIVO) falla(400, 'El archivo es muy pesado (máximo 20 MB)');
+        if (datos.length > MAX_ARCHIVO) falla(400, 'El archivo es muy pesado (máximo 50 MB)');
         const nombre = String(cuerpo.nombre || 'archivo').replace(/[\\/\0]/g, '_').slice(0, 120);
         const ext = (nombre.match(/\.([A-Za-z0-9]{1,8})$/) || [, 'bin'])[1].toLowerCase();
-        const tipo = ['video', 'audio', 'documento'].includes(cuerpo.tipo) ? cuerpo.tipo : 'documento';
+        const tipo = ['video', 'audio', 'voz', 'documento'].includes(cuerpo.tipo) ? cuerpo.tipo : 'documento';
         arch = { url: aleatorio(18) + '.' + ext, nombre, mime: String(cuerpo.mime || '').slice(0, 100), tipo, tam: datos.length };
         fs.writeFileSync(path.join(ARCHIVOS, arch.url), datos);
     }
