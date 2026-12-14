@@ -27,6 +27,17 @@ servidor.listen(0, async () => {
         revisar((await api('POST', '/api/registro', { usuario: 'x', clave: '1' })).codigo === 400, 'usuario/clave cortos se rechazan');
         revisar((await api('POST', '/api/entrar', { usuario: 'ana', clave: 'mala' })).codigo === 401, 'contraseña mala se rechaza');
         revisar((await api('POST', '/api/entrar', { usuario: 'Ana', clave: 'secreta1' })).token, 'entrar con mayúsculas');
+        // 🚩 Reportar y 1️⃣ foto de una vez
+        {
+            const g = await api('POST', '/api/grupos', { nombre: 'Rep' }, a.token);
+            await api('POST', `/api/chats/${g.chat.id}/agregar`, { usuario: 'beto' }, a.token);
+            revisar((await api('POST', '/api/reportar', { tipo: 'grupo', id: g.chat.id, motivo: 'Spam' }, b.token)).ok, 'reportar grupo');
+            revisar((await api('POST', '/api/reportar', { tipo: 'usuario', id: 99999 }, b.token)).codigo === 404, 'reportar algo que no existe');
+            const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+            const f = await api('POST', `/api/chats/${g.chat.id}/mensajes`, { foto: png, una_vez: true }, a.token);
+            revisar(f.mensaje && f.mensaje.unaVez === true, 'foto de una vez');
+            revisar((await api('GET', `/api/chats/${g.chat.id}`, null, b.token)).invitacion, 'miembro ve el enlace del grupo');
+        }
         // 🚫 Bloqueo
         {
             const pr = await api('POST', '/api/privado', { usuario: 'caro' }, a.token);
@@ -77,7 +88,7 @@ servidor.listen(0, async () => {
         const info = await api('GET', `/api/chats/${g.id}`, null, a.token);
         const unir = await api('POST', '/api/unirse', { codigo: 'asunachat://unirse/' + info.invitacion }, b.token);
         revisar(unir.chat?.id === g.id, 'unirse con el enlace');
-        revisar((await api('GET', `/api/chats/${g.id}`, null, b.token)).invitacion === null, 'un miembro normal no ve el enlace');
+        revisar(!!(await api('GET', `/api/chats/${g.id}`, null, b.token)).invitacion, 'un miembro también ve el enlace (para compartir el grupo)');
         revisar((await api('POST', `/api/chats/${g.id}/agregar`, { usuario: 'caro' }, b.token)).codigo === 403, 'un miembro normal no puede agregar');
         revisar((await api('POST', `/api/chats/${g.id}/agregar`, { usuario: 'caro' }, a.token)).ok, 'el admin agrega a Caro');
         revisar((await api('POST', `/api/chats/${g.id}/agregar`, { usuario: 'caro' }, a.token)).codigo === 409, 'no se agrega dos veces');

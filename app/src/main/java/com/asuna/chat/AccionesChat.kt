@@ -44,6 +44,14 @@ object AccionesChat {
             }.setNegativeButton("Cancelar", null).show()
     }
 
+    /** 🚩 Reportar persona o grupo con un motivo. */
+    fun reportar(a: Activity, tipo: String, id: Int, nombre: String) {
+        val motivos = arrayOf("Spam o publicidad", "Acoso o amenazas", "Contenido inapropiado", "Se hace pasar por otra persona", "Estafa o fraude", "Otro")
+        AlertDialog.Builder(a).setTitle("Reportar " + (if (tipo == "grupo") "el grupo " else "a ") + nombre).setItems(motivos) { _, i ->
+            a.enFondo({ Api.post("/api/reportar", "tipo" to tipo, "id" to id, "motivo" to motivos[i]) }) { Ui.aviso(a, "🚩 Reporte enviado. Gracias") }
+        }.setNegativeButton("Cancelar", null).show()
+    }
+
     fun eliminar(a: Activity, id: Int) {
         AlertDialog.Builder(a).setMessage("¿Eliminar este chat de tu lista?").setPositiveButton("Eliminar") { _, _ ->
             val s = set(a, "ocultos"); s.removeAll { it.substringBefore(':') == id.toString() }; s.add("$id:" + System.currentTimeMillis())

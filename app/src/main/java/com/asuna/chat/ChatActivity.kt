@@ -158,7 +158,16 @@ class ChatActivity : Activity() {
             AccionesChat.Op(R.drawable.ic_paleta, "Personalizar chat") { startActivity(Intent(this, PersonalizarActivity::class.java)) },
             AccionesChat.Op(R.drawable.ic_silenciar, if (AccionesChat.esta(this, "silenciadosChats", chatId)) "Activar notificaciones" else "Silenciar") { AccionesChat.silenciar(this, chatId) },
             AccionesChat.Op(R.drawable.ic_archivo, if (AccionesChat.esta(this, "archivados", chatId)) "Desarchivar" else "Archivar") { AccionesChat.archivar(this, chatId) },
+            AccionesChat.Op(R.drawable.ic_traducir, if (AccionesChat.esta(this, "traducirAuto", chatId)) "Quitar traducción auto." else "Traducción automática") {
+                val on = AccionesChat.alternar(this, "traducirAuto", chatId)
+                Ui.aviso(this, if (on) "🌐 Traducción automática activada" else "Traducción automática apagada")
+                if (on) mensajes.values.toList().forEach { mm -> if (mm.optJSONObject("de")?.optInt("id") != Api.miId && mm.optString("texto").isNotEmpty()) traducir(mm, avisar = false) }
+            },
             AccionesChat.Op(R.drawable.ic_vaciar, "Vaciar chat", true) { AccionesChat.vaciar(this, chatId) { cargarMensajes() } })
+        ops.add(AccionesChat.Op(R.drawable.ic_reportar, if (grupo) "Reportar grupo" else "Reportar", true) {
+            val o = chat.optJSONObject("otro")
+            if (grupo || o == null) AccionesChat.reportar(this, "grupo", chatId, chat.optString("nombre")) else AccionesChat.reportar(this, "usuario", o.optInt("id"), o.optString("nombre"))
+        })
         chat.optJSONObject("otro")?.takeIf { !grupo }?.let { o ->
             ops.add(AccionesChat.Op(R.drawable.ic_bloquear, if (o.optBoolean("bloqueado")) "Desbloquear" else "Bloquear", true) { AccionesChat.bloquear(this, o) { cargarInfo() } })
         }
@@ -181,7 +190,7 @@ class ChatActivity : Activity() {
     private fun presencia(o: JSONObject?): String = when {
         o == null -> ""
         o.optBoolean("enLinea") -> "en línea"
-        o.optLong("ultimaVez") > 0 -> "últ. vez " + Ui.haceCuanto(o.optLong("ultimaVez"))
+        o.optLong("ultimaVez") > 0 -> "últ. vez " + Ui.ultimaVez(o.optLong("ultimaVez"))
         else -> "@" + o.optString("usuario")
     }
 
@@ -208,6 +217,20 @@ class ChatActivity : Activity() {
         val v = burbuja(m)
         vistas[id] = v
         if (alInicio) lista.addView(v, 0) else lista.addView(v)
+        val mio = m.optJSONObject("de")?.optInt("id") == Api.miId
+        if (!mio && m.optString("texto").isNotEmpty() && AccionesChat.esta(this, "traducirAuto", chatId)) traducir(m, avisar = false)
+    }
+
+    private fun traducir(m: JSONObject, avisar: Boolean = true) {
+        val id = m.optInt("id")
+        if (Traductor.hechas.containsKey(id)) { if (avisar) { Traductor.hechas.remove(id); rehacer(id) }; return }
+        if (!Traductor.pedidas.add(id)) return
+        if (avisar) Ui.aviso(this, "🌐 Traduciendo…")
+        Traductor.traducir(m.optString("texto")) { tr ->
+            Traductor.pedidas.remove(id)
+            if (tr == null) { if (avisar) Ui.aviso(this, "Ya está en tu idioma o no se pudo traducir"); return@traducir }
+            Traductor.hechas[id] = tr; rehacer(id)
+        }
     }
 
     private fun burbuja(m: JSONObject): View {
@@ -225,7 +248,8 @@ class ChatActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             // Burbuja elegida en Personalizar (la mía y la de los demás)
             background = Estilo.dibujo(context, if (mio) estiloMio else estiloOtro, mio)
-            setPadding(Ui.dp(context, 10), Ui.dp(context, 6), Ui.dp(context, 10), Ui.dp(context, 5))
+            val h = if ((if (mio) estiloMio else estiloOtro).forma in listOf(1, 4)) 15 else 11
+            setPadding(Ui.dp(context, h), Ui.dp(context, 7), Ui.dp(context, h), Ui.dp(context, 6))
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { if (mio) leftMargin = Ui.dp(context, 50) else rightMargin = Ui.dp(context, 50) }
         }
         if (m.optBoolean("sticker")) caja.apply { background = null; setPadding(0, 0, 0, 0) }
@@ -251,6 +275,18 @@ class ChatActivity : Activity() {
                     marco.setOnClickListener { sonarSticker(a) }
                 }
                 caja.addView(marco)
+            } else if (foto != null && m.optBoolean("unaVez")) {
+                val abierta = m.optInt("id").toString() in (prefs.getStringSet("abiertos", emptySet()) ?: emptySet())
+                caja.addView(Ui.fila(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 10), Ui.dp(context, 4))
+                    addView(Ui.icono(context, R.drawable.ic_unavez, tinta, 24).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24)) })
+                    addView(Ui.texto(context, when { mio -> "Foto de una vez"; abierta -> "Abierta"; else -> "Foto · ver una vez" }, 15f, tinta, !mio && !abierta).apply { setPadding(Ui.dp(context, 8), 0, 0, 0) })
+                    if (!mio && !abierta) setOnClickListener {
+                        prefs.edit().putStringSet("abiertos", (prefs.getStringSet("abiertos", emptySet()) ?: emptySet()) + m.optInt("id").toString()).apply()
+                        startActivity(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto).putExtra("unaVez", true))
+                        rehacer(m.optInt("id"))
+                    }
+                })
             } else if (foto != null) caja.addView(ImageView(this).apply {
                 adjustViewBounds = true; maxHeight = Ui.dp(context, 320); scaleType = ImageView.ScaleType.CENTER_CROP
                 layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 240), -2)
@@ -260,10 +296,20 @@ class ChatActivity : Activity() {
             })
             if (!m.optBoolean("sticker")) m.optJSONObject("archivo")?.let { caja.addView(vistaArchivo(it, tinta)) }
             if (m.optString("texto").isNotEmpty()) caja.addView(Ui.texto(this, m.optString("texto"), tamLetra, tinta).apply { typeface = letra })
+            Traductor.hechas[m.optInt("id")]?.let { tr ->
+                caja.addView(Ui.texto(this, "🌐 $tr", tamLetra - 2f, (tinta and 0x00FFFFFF) or 0xCC000000.toInt()).apply {
+                    setTypeface(letra, android.graphics.Typeface.ITALIC); setPadding(0, Ui.dp(context, 4), 0, 0) })
+            }
         }
         val pie = Ui.texto(this, estrella(m) + Ui.horaCorta(m.optLong("creado")), 11f, if (m.optBoolean("sticker")) 0xFF9A9A9A.toInt() else (tinta and 0x00FFFFFF) or 0x99000000.toInt()).apply { gravity = Gravity.END; tag = "pie" }
         caja.addView(pie, LinearLayout.LayoutParams(-1, -2))
-        envoltura.addView(if (m.optBoolean("sticker") || m.optBoolean("borrado")) caja else Estilo.conDeco(caja, if (mio) estiloMio else estiloOtro, mio))
+        val cuerpo = if (m.optBoolean("sticker") || m.optBoolean("borrado")) caja else Estilo.conDeco(caja, if (mio) estiloMio else estiloOtro, mio)
+        if (!mio && de != null) envoltura.addView(Ui.fila(this).apply {
+            gravity = Gravity.BOTTOM
+            addView(Ui.avatar(context, 30, de.optString("nombre"), de.optString("foto").ifEmpty { null }).apply {
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 30), Ui.dp(context, 30)).apply { rightMargin = Ui.dp(context, 6); bottomMargin = Ui.dp(context, 2) } })
+            addView(cuerpo)
+        }) else envoltura.addView(cuerpo)
         caja.setOnLongClickListener { menuMensaje(m); true }
         // Reacciones debajo de la burbuja (tocar = quitar / poner la mía)
         val reac = m.optJSONArray("reacciones")
@@ -374,6 +420,7 @@ class ChatActivity : Activity() {
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("mensaje", m.optString("texto"))); Ui.aviso(this, "Copiado")
         }
         accion(R.drawable.ic_reenviar, "Reenviar") { reenviar(m) }
+        if (m.optString("texto").isNotEmpty()) accion(R.drawable.ic_traducir, if (Traductor.hechas.containsKey(m.optInt("id"))) "Original" else "Traducir") { traducir(m) }
         val ya = m.optInt("id").toString() in destacados()
         accion(R.drawable.ic_estrella, if (ya) "Quitar" else "Destacar") {
             val n = destacados().toMutableSet(); if (ya) n.remove(m.optInt("id").toString()) else n.add(m.optInt("id").toString())
@@ -463,13 +510,13 @@ class ChatActivity : Activity() {
         if (m != null) { textoResp.text = "↩️ " + (m.optJSONObject("de")?.optString("nombre") ?: "") + ": " + MainActivity.resumen(m); campo.requestFocus() }
     }
 
-    private fun enviar(texto: String, foto: String?, archivo: Adjunto? = null) {
+    private fun enviar(texto: String, foto: String?, archivo: Adjunto? = null, unaVez: Boolean = false) {
         if (texto.isEmpty() && foto == null && archivo == null) return
         if (foto == null && archivo == null) campo.setText("")
         val resp = respondeA
         responder(null)
         enFondo({ Api.post("/api/chats/$chatId/mensajes", "texto" to texto, "foto" to foto, "responde_a" to (if (resp > 0) resp else null),
-            "archivo" to archivo?.base64, "nombre" to archivo?.nombre, "mime" to archivo?.mime, "tipo" to archivo?.tipo) }) { r ->
+            "archivo" to archivo?.base64, "nombre" to archivo?.nombre, "mime" to archivo?.mime, "tipo" to archivo?.tipo, "una_vez" to (if (unaVez) true else null)) }) { r ->
             agregar(r.getJSONObject("mensaje")); pintarChecks(); bajar()
         }
     }
@@ -480,7 +527,7 @@ class ChatActivity : Activity() {
     // ---------- 🪭 Abanico de adjuntar (sale en arco desde el +) ----------
     private val tiposAdjunto = listOf(
         Triple(R.drawable.ic_img, "Imagen", 10), Triple(R.drawable.ic_cam, "Cámara", 14), Triple(R.drawable.ic_video, "Video", 11),
-        Triple(R.drawable.ic_audio, "Audio", 12), Triple(R.drawable.ic_doc, "Documento", 13))
+        Triple(R.drawable.ic_audio, "Audio", 12), Triple(R.drawable.ic_doc, "Documento", 13), Triple(R.drawable.ic_unavez, "1 vez", 15))
 
     private fun abrirAbanico() {
         if (abanico != null) return
@@ -489,7 +536,7 @@ class ChatActivity : Activity() {
         val raizPos = IntArray(2); raiz.getLocationInWindow(raizPos)
         val cx = pos[0] - raizPos[0] + botonMas.width / 2f
         val cy = pos[1] - raizPos[1] + botonMas.height / 2f
-        val radio = Ui.dp(this, 190).toFloat(); val tam = Ui.dp(this, 58)
+        val radio = Ui.dp(this, 220).toFloat(); val tam = Ui.dp(this, 58)
         val ops = mutableListOf<Pair<View, Int>>()
         tiposAdjunto.forEachIndexed { i, (res, nombre, codigo) ->
             // De arriba (−90°) hasta la derecha (0°), bien separados
@@ -586,7 +633,7 @@ class ChatActivity : Activity() {
             try { startActivityForResult(i, 14) } catch (_: Exception) { Ui.aviso(this, "No encontré la cámara") }
             return
         }
-        val tipo = mapOf(10 to "image/*", 11 to "video/*", 12 to "audio/*", 13 to "*/*")[codigo]!!
+        val tipo = mapOf(10 to "image/*", 11 to "video/*", 12 to "audio/*", 13 to "*/*", 15 to "image/*")[codigo]!!
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(tipo), codigo)
     }
 
@@ -598,11 +645,11 @@ class ChatActivity : Activity() {
         super.onActivityResult(req, res, data)
         if (res != RESULT_OK) return
         val uri = (if (req == 14) fotoCamara else data?.data) ?: return
-        if (req !in 10..14) return
+        if (req !in 10..15) return
         val texto = campo.text.toString().trim().also { campo.setText("") }
-        if (req == 10 || req == 14) {
-            Ui.aviso(this, "Enviando imagen…")
-            enFondo({ Ui.fotoEnBase64(this, uri) ?: throw Api.Error(0, "No pude leer esa imagen") }) { enviar(texto, it) }
+        if (req == 10 || req == 14 || req == 15) {
+            Ui.aviso(this, if (req == 15) "Enviando foto de una vez…" else "Enviando imagen…")
+            enFondo({ Ui.fotoEnBase64(this, uri) ?: throw Api.Error(0, "No pude leer esa imagen") }) { enviar(texto, it, unaVez = req == 15) }
             return
         }
         Ui.aviso(this, "Enviando…")
@@ -800,6 +847,7 @@ class FotoActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Api.iniciar(this)
+        if (intent.getBooleanExtra("unaVez", false)) window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
         val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setBackgroundColor(Color.BLACK); setOnClickListener { finish() } }
         Imagenes.poner(iv, intent.getStringExtra("foto") ?: "", 1600)
         setContentView(FrameLayout(this).apply { addView(iv, FrameLayout.LayoutParams(-1, -1)) })

@@ -43,7 +43,7 @@ class InfoChatActivity : Activity() {
         if (!grupo) {
             val o = chat.optJSONObject("otro") ?: return
             col.addView(Ui.texto(this, "@" + o.optString("usuario"), 15f, Ui.GRIS).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
-            col.addView(Ui.texto(this, if (o.optBoolean("enLinea")) "en línea" else "desconectado", 13f, if (o.optBoolean("enLinea")) Ui.VERDE else Ui.GRIS).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+            col.addView(Ui.texto(this, when { o.optBoolean("enLinea") -> "en línea"; o.optLong("ultimaVez") > 0 -> "últ. vez " + Ui.ultimaVez(o.optLong("ultimaVez")); else -> "desconectado" }, 13f, if (o.optBoolean("enLinea")) Ui.VERDE else Ui.GRIS).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
             botonesRapidos()
             tarjeta().apply {
                 addView(Ui.texto(context, "Info", 13f, Ui.GRIS))
@@ -52,12 +52,14 @@ class InfoChatActivity : Activity() {
             opcionesComunes()
             tarjeta().apply {
                 addView(fila(R.drawable.ic_bloquear, if (o.optBoolean("bloqueado")) "Desbloquear a ${o.optString("nombre")}" else "Bloquear a ${o.optString("nombre")}", Ui.ROJO) { AccionesChat.bloquear(this@InfoChatActivity, o) { cargar() } })
+                addView(fila(R.drawable.ic_reportar, "Reportar a ${o.optString("nombre")}", Ui.ROJO) { AccionesChat.reportar(this@InfoChatActivity, "usuario", o.optInt("id"), o.optString("nombre")) })
                 addView(fila(R.drawable.ic_borrar, "Eliminar chat", Ui.ROJO) { AccionesChat.eliminar(this@InfoChatActivity, chatId) })
             }
             return
         }
         col.addView(Ui.texto(this, "Grupo · ${chat.optInt("miembros")} miembros", 14f, Ui.GRIS).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
         botonesRapidos()
+        if (r.optString("invitacion").let { it.isNotEmpty() && it != "null" }) compartir(chat.optString("nombre"), r.optString("invitacion"), admin)
         opcionesComunes()
 
         if (admin) {
@@ -69,7 +71,6 @@ class InfoChatActivity : Activity() {
             }
             col.addView(cambiar); Ui.margen(cambiar, this, arriba = 16)
 
-            compartir(chat.optString("nombre"), r.optString("invitacion"))
 
             val agregar = Ui.boton(this, "➕ Agregar persona") {
                 val c = Ui.campo(this, "Usuario (sin @)")
@@ -101,6 +102,7 @@ class InfoChatActivity : Activity() {
             }.setNegativeButton("Cancelar", null).show()
         }
         salir.setTextColor(Ui.ROJO)
+        tarjeta().addView(fila(R.drawable.ic_reportar, "Reportar grupo", Ui.ROJO) { AccionesChat.reportar(this, "grupo", chatId, chat.optString("nombre")) })
         col.addView(salir); Ui.margen(salir, this, arriba = 24)
     }
 
@@ -128,7 +130,7 @@ class InfoChatActivity : Activity() {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 10))
                 background = Ui.fondo(0xFF161618.toInt(), Ui.dp(context, 14).toFloat())
                 addView(Ui.icono(context, ic, android.graphics.Color.WHITE, 22).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22)) })
-                addView(Ui.texto(context, t, 13f).apply { setPadding(0, Ui.dp(context, 4), 0, 0) })
+                addView(Ui.texto(context, t, 13f).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 4), 0, 0) }, LinearLayout.LayoutParams(-1, -2))
                 setOnClickListener { hacer() }
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this@InfoChatActivity, 5), 0, Ui.dp(this@InfoChatActivity, 5), 0) })
         }
@@ -145,7 +147,7 @@ class InfoChatActivity : Activity() {
     }
 
     /** 🔗 Compartir el grupo: código corto, copiar, compartir, enviar por AsunaChat y restablecer. */
-    private fun compartir(nombre: String, codigo: String) {
+    private fun compartir(nombre: String, codigo: String, admin: Boolean) {
         val enlace = "asunachat://g/$codigo"
         val invitacion = "Únete a mi grupo \"$nombre\" en AsunaChat 💬\n$enlace\nCódigo: $codigo"
         tarjeta().apply {
@@ -159,7 +161,7 @@ class InfoChatActivity : Activity() {
                 startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, invitacion), "Compartir enlace"))
             })
             addView(fila(R.drawable.ic_reenviar, "Enviar por AsunaChat") { enviarPorChat(invitacion) })
-            addView(fila(R.drawable.ic_refrescar, "Restablecer enlace", Ui.ROJO) {
+            if (admin) addView(fila(R.drawable.ic_refrescar, "Restablecer enlace", Ui.ROJO) {
                 AlertDialog.Builder(this@InfoChatActivity).setMessage("El enlace viejo dejará de servir. ¿Restablecer?").setPositiveButton("Sí") { _, _ ->
                     enFondo({ Api.post("/api/chats/$chatId/invitacion") }) { cargar() }
                 }.setNegativeButton("No", null).show()

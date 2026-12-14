@@ -97,7 +97,7 @@ object ServidorLocal {
             .put("texto", if (m.optBoolean("borrado")) "" else m.optString("texto")).put("foto", if (m.optBoolean("borrado") || m.optString("foto").isEmpty()) JSONObject.NULL else m.optString("foto"))
             .put("borrado", m.optBoolean("borrado")).put("sistema", m.optBoolean("sistema")).put("creado", m.optLong("creado")).put("responde", JSONObject.NULL)
             .put("archivo", m.optJSONObject("archivo")?.takeIf { !m.optBoolean("borrado") } ?: JSONObject.NULL)
-            .put("reacciones", reaccionesApp(m)).put("sticker", m.optBoolean("sticker") && !m.optBoolean("borrado"))
+            .put("reacciones", reaccionesApp(m)).put("sticker", m.optBoolean("sticker") && !m.optBoolean("borrado")).put("unaVez", m.optBoolean("unaVez") && !m.optBoolean("borrado"))
         val r = m.optInt("responde_a")
         if (r > 0) cada("mensajes").firstOrNull { it.optInt("id") == r }?.let { x ->
             o.put("responde", JSONObject().put("id", r).put("nombre", usuario(x.optInt("usuario"))?.optString("nombre") ?: "")
@@ -236,6 +236,7 @@ object ServidorLocal {
             camino == "/api/yo" -> { yo.put("nombre", b.optString("nombre").trim().ifEmpty { yo.optString("nombre") }); JSONObject().put("yo", publico(yo)) }
             camino == "/api/yo/info" -> { yo.put("info", b.optString("info").take(140)); JSONObject().put("yo", publico(yo)) }
             camino == "/api/yo/foto" -> { yo.put("foto", if (b.has("foto")) guardarFoto(b.getString("foto")) else ""); JSONObject().put("yo", publico(yo)) }
+            camino == "/api/reportar" -> { lista("reportes").put(JSONObject().put("de", uid).put("tipo", b.optString("tipo")).put("id", b.optInt("id")).put("motivo", b.optString("motivo")).put("creado", ahora())); ok }
             camino == "/api/bloquear" -> {
                 val id = b.optInt("usuario_id"); val si = b.optBoolean("bloquear", true)
                 if (usuario(id) == null || id == uid) throw Api.Error(400, "Persona inválida")
@@ -326,7 +327,7 @@ object ServidorLocal {
                     "" -> {
                         val ms = miembros(id).map { m -> (publico(usuario(m.optInt("usuario"))) as JSONObject).put("rol", m.optString("rol")) }.sortedBy { it.optString("rol") }
                         JSONObject().put("chat", chatApp(c, uid)).put("miembros", JSONArray(ms))
-                            .put("invitacion", if (miembro(id, uid)?.optString("rol") == "admin") c.optString("invitacion") else JSONObject.NULL)
+                            .put("invitacion", c.optString("invitacion"))
                     }
                     "mensajes" -> if (metodo == "GET") {
                         val antes = param("antes").toIntOrNull() ?: 0
@@ -348,7 +349,7 @@ object ServidorLocal {
                             arch = JSONObject().put("url", url).put("nombre", nombre).put("mime", b.optString("mime")).put("tam", bytes.size)
                                 .put("tipo", b.optString("tipo").takeIf { it in listOf("video", "audio", "documento") } ?: "documento")
                         }
-                        val m = mensaje(id, uid, t, if (b.has("foto")) guardarFoto(b.getString("foto")) else null, respondeA = b.optInt("responde_a"), archivo = arch, sticker = b.optBoolean("sticker") && b.has("foto"))
+                        val m = mensaje(id, uid, t, if (b.has("foto")) guardarFoto(b.getString("foto")) else null, respondeA = b.optInt("responde_a"), archivo = arch, sticker = b.optBoolean("sticker") && b.has("foto")).also { it.put("unaVez", b.optBoolean("una_vez") && b.has("foto")) }
                         miembro(id, uid)?.put("leido", m.optInt("id"))
                         responderDemo(id, m)
                         JSONObject().put("mensaje", mensajeApp(m))

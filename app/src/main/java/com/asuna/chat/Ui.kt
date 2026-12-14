@@ -134,7 +134,15 @@ object Ui {
     fun horaCorta(ms: Long): String {
         val hoy = Calendar.getInstance(); val d = Calendar.getInstance().apply { timeInMillis = ms }
         return if (hoy.get(Calendar.DAY_OF_YEAR) == d.get(Calendar.DAY_OF_YEAR) && hoy.get(Calendar.YEAR) == d.get(Calendar.YEAR))
-            hora.format(Date(ms)) else fecha.format(Date(ms))
+            hora.format(Date(ms)) else diaCorto.format(Date(ms)) + " " + hora.format(Date(ms))
+    }
+    private val diaCorto = SimpleDateFormat("d/M", Locale("es", "CO"))
+    /** "hoy a las 3:20 p. m.", "ayer a las…", "12/12 a las…" */
+    fun ultimaVez(ms: Long): String {
+        val hoy = Calendar.getInstance(); val d = Calendar.getInstance().apply { timeInMillis = ms }
+        val dias = (hoy.get(Calendar.YEAR) - d.get(Calendar.YEAR)) * 365 + hoy.get(Calendar.DAY_OF_YEAR) - d.get(Calendar.DAY_OF_YEAR)
+        val h = hora.format(Date(ms))
+        return when (dias) { 0 -> "hoy a las $h"; 1 -> "ayer a las $h"; else -> diaCorto.format(Date(ms)) + " a las $h" }
     }
     fun haceCuanto(ms: Long): String {
         val min = (System.currentTimeMillis() - ms) / 60000
