@@ -70,7 +70,7 @@ if command -v caddy >/dev/null || ! ss -ltn | grep -qE ':(80|443) '; then
   # ⚡ Que Caddy entregue los mensajes al instante (sin guardarlos en búfer)
   grep -q "flush_interval" /etc/caddy/Caddyfile || sed -i 's|^\(\s*\)reverse_proxy 127.0.0.1:8200$|\1reverse_proxy 127.0.0.1:8200 {\n\1    flush_interval -1\n\1}|' /etc/caddy/Caddyfile
   caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 || { echo "❌ El Caddyfile quedó mal; vuelvo al de antes"; cp /etc/caddy/Caddyfile.antes-asunachat /etc/caddy/Caddyfile; exit 1; }
-  systemctl reload caddy 2>/dev/null || systemctl restart caddy
+  systemctl restart caddy; sleep 2; systemctl is-active --quiet caddy || systemctl restart caddy   # reload a veces tumba a Caddy (panic)
   DIRECCION="https://$DOMINIO"
 else
   echo "ℹ️  Los puertos 80/443 están ocupados: queda sin HTTPS, en el puerto 8200."
