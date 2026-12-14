@@ -14,7 +14,8 @@ class EntrarActivity : Activity() {
         Api.iniciar(this)
         var registro = false
         val col = Ui.columna(this, 28).apply { gravity = Gravity.CENTER_HORIZONTAL }
-        col.addView(android.widget.ImageView(this).apply { setImageResource(R.drawable.ic_app) }, android.widget.LinearLayout.LayoutParams(Ui.dp(this, 90), Ui.dp(this, 90)))
+        val logo = android.widget.ImageView(this).apply { setImageResource(R.drawable.ic_app) }
+        col.addView(logo, android.widget.LinearLayout.LayoutParams(Ui.dp(this, 90), Ui.dp(this, 90)))
         col.addView(Ui.texto(this, "AsunaChat", 30f, Ui.ROSA, true).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 12), 0, 0) })
         val sub = Ui.texto(this, "Entra a tu cuenta", 15f, Ui.GRIS).apply { gravity = Gravity.CENTER }
         col.addView(sub)
@@ -48,7 +49,11 @@ class EntrarActivity : Activity() {
             cambiar.text = if (registro) "¿Ya tienes cuenta? Entrar" else "¿No tienes cuenta? Crear una"
         }
         col.addView(cambiar)
-        col.addView(Ui.texto(this, "Servidor  (\"local\" = modo prueba dentro del celular, sin internet)", 12f, Ui.GRIS)); col.addView(servidor)
+        // El servidor ya viene puesto. Oculto: mantener presionado el logo lo muestra (para pruebas, "local" = modo prueba)
+        val avisoServ = Ui.texto(this, "Servidor  (\"local\" = modo prueba dentro del celular, sin internet)", 12f, Ui.GRIS)
+        avisoServ.visibility = android.view.View.GONE; servidor.visibility = android.view.View.GONE
+        col.addView(avisoServ); col.addView(servidor)
+        logo.setOnLongClickListener { avisoServ.visibility = android.view.View.VISIBLE; servidor.visibility = android.view.View.VISIBLE; true }
         setContentView(ScrollView(this).apply { addView(col) })
     }
 }

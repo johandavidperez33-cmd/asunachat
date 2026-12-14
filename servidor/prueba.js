@@ -175,6 +175,17 @@ servidor.listen(0, async () => {
         const bm = await api('GET', '/api/buscar?q=hola', null, b.token);
         revisar(Array.isArray(bm.mensajes) && bm.mensajes.length > 0, 'buscar en mensajes');
         revisar((await api('GET', '/api/buscar?q=hola', null, c.token)).mensajes.every(m => m.chat !== p.chat.id), 'no encuentra mensajes de chats ajenos');
+        // ✨ Asuna IA contesta en su chat (aquí sin internet: contesta el aviso amable)
+        const ia = await api('POST', '/api/privado', { usuario: 'asunaia' }, c.token);
+        revisar(ia.chat?.otro?.enLinea === true, 'Asuna IA existe y sale en línea');
+        await api('POST', `/api/chats/${ia.chat.id}/mensajes`, { texto: '¿Cuánto es 2+2?' }, c.token);
+        let resp = null;
+        for (let i = 0; i < 120 && !resp; i++) {
+            await new Promise(r => setTimeout(r, 500));
+            resp = (await api('GET', `/api/chats/${ia.chat.id}/mensajes`, null, c.token)).mensajes.find(m => m.de?.usuario === 'asunaia');
+        }
+        revisar(resp?.texto, 'Asuna IA responde');
+        revisar((await api('POST', '/api/registro', { usuario: 'asunaia', clave: 'secreta1' })).codigo === 409, 'nadie puede registrarse como asunaia');
         ctl.abort();
     } catch (e) { fallos++; console.log('❌ La prueba explotó:', e); }
     console.log(fallos ? `🔴 ${fallos} fallo(s), ${ok} bien` : `🟢 Todo bien (${ok} revisiones)`);

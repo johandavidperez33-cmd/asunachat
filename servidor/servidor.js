@@ -102,7 +102,7 @@ function avisarChat(chatId, evento) {
 setInterval(() => { for (const s of conexiones.values()) for (const res of s) res.write(': latido\n\n'); }, 25000).unref();
 
 // ---------- 🧩 Ayudantes ----------
-const enLinea = (uid) => conexiones.has(uid);
+const enLinea = (uid) => conexiones.has(uid) || uid === IA_ID;
 const publico = (u) => u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null, info: u.info || '',
     enLinea: enLinea(u.id), ultimaVez: u.ultima_vez || null,
     // 💭 Nota (como Instagram): dura 24 h, sale encima de la foto en la lista de chats
@@ -327,8 +327,72 @@ ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
     const m0 = guardarMensaje(chat.id, yo.id, t, foto, 0, respondeA, arch, cuerpo.sticker && foto ? 1 : 0, foto ? Math.min(2, Math.max(0, cuerpo.una_vez === true ? 1 : parseInt(cuerpo.una_vez, 10) || 0)) : 0);
     const m = m0;
     q('UPDATE miembros SET leido = ? WHERE chat_id = ? AND usuario_id = ?').run(m.id, chat.id, yo.id);
+    if (chat.tipo === 'privado' && q('SELECT 1 FROM miembros WHERE chat_id = ? AND usuario_id = ?').get(chat.id, IA_ID)) responderIA(chat.id);
     return { mensaje: m };
 });
+
+// ---------- ✨ Asuna IA: un usuario más; su chat privado contesta con inteligencia artificial ----------
+// Claves (opcionales) en /etc/asunachat.env: GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY.
+// Sin ninguna, usa Pollinations (gratis y sin clave, más lento).
+const IA_ID = (() => {
+    const u = q("SELECT id FROM usuarios WHERE usuario = 'asunaia'").get();
+    if (u) return u.id;
+    return Number(q('INSERT INTO usuarios (usuario, nombre, clave, creado, info) VALUES (?,?,?,?,?)')
+        .run('asunaia', 'Asuna IA ✨', cifrarClave(aleatorio(24)), ahora(), 'Tu asistente con inteligencia artificial').lastInsertRowid);
+})();
+const instruccionesIA = () => 'Eres "Asuna IA", la asistente de AsunaChat. Hoy es ' +
+    new Intl.DateTimeFormat('es-CO', { dateStyle: 'full', timeZone: 'America/Bogota' }).format(new Date()) + '. ' +
+    'Responde en el idioma del usuario (normalmente español), de forma correcta, clara, amable y directa. ' +
+    'Si no sabes algo, dilo en vez de inventar. Sé breve salvo que pidan algo largo. No uses tablas ni encabezados con #.';
+const PROVEEDORES_IA = [
+    { clave: 'GROQ_API_KEY', url: 'https://api.groq.com/openai/v1/chat/completions', modelo: 'llama-3.3-70b-versatile' },
+    { clave: 'GEMINI_API_KEY', gemini: true, modelo: 'gemini-2.0-flash' },
+    { clave: 'OPENROUTER_API_KEY', url: 'https://openrouter.ai/api/v1/chat/completions', modelo: 'meta-llama/llama-3.3-70b-instruct:free' },
+    { url: 'https://text.pollinations.ai/openai', modelo: 'openai' },
+];
+async function preguntarIA(historial) {
+    const mensajes = [{ role: 'system', content: instruccionesIA() }, ...historial];
+    for (const p of PROVEEDORES_IA) {
+        const clave = p.clave && process.env[p.clave];
+        if (p.clave && !clave) continue;
+        try {
+            if (p.gemini) {
+                const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${p.modelo}:generateContent?key=${clave}`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(30000),
+                    body: JSON.stringify({ systemInstruction: { parts: [{ text: instruccionesIA() }] },
+                        contents: historial.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })) }) });
+                const t = (await r.json())?.candidates?.[0]?.content?.parts?.map(x => x.text).join('').trim();
+                if (r.ok && t) return t;
+                continue;
+            }
+            const r = await fetch(p.url, { method: 'POST', signal: AbortSignal.timeout(45000),
+                headers: { 'Content-Type': 'application/json', ...(clave ? { Authorization: `Bearer ${clave}` } : {}) },
+                body: JSON.stringify({ model: p.modelo, messages: mensajes, max_tokens: 900 }) });
+            const t = (await r.json())?.choices?.[0]?.message?.content?.trim();
+            if (r.ok && t) return t;
+        } catch { /* se prueba el siguiente */ }
+    }
+    return null;
+}
+const iaOcupada = new Set();
+async function responderIA(chatId) {
+    if (iaOcupada.has(chatId)) return;
+    iaOcupada.add(chatId);
+    const escribiendo = setInterval(() => avisarChat(chatId, { tipo: 'escribiendo', chat: chatId, usuario: IA_ID, nombre: 'Asuna IA ✨' }), 3000);
+    avisarChat(chatId, { tipo: 'escribiendo', chat: chatId, usuario: IA_ID, nombre: 'Asuna IA ✨' });
+    try {
+        await new Promise(r => setTimeout(r, 400));
+        const ult = q('SELECT MAX(id) m FROM mensajes WHERE chat_id = ?').get(chatId).m || 0;
+        q('UPDATE miembros SET leido = ? WHERE chat_id = ? AND usuario_id = ?').run(ult, chatId, IA_ID);
+        avisarChat(chatId, { tipo: 'leido', chat: chatId, usuario: IA_ID, hasta: ult });
+        const filas = q('SELECT * FROM mensajes WHERE chat_id = ? AND borrado = 0 ORDER BY id DESC LIMIT 16').all(chatId).reverse();
+        const historial = filas.map(f => ({ role: f.usuario_id === IA_ID ? 'assistant' : 'user',
+            content: f.texto || (f.foto ? '[Mandó una foto]' : f.archivo ? '[Mandó un archivo]' : '') })).filter(m => m.content);
+        const t = await preguntarIA(historial);
+        guardarMensaje(chatId, IA_ID, (t || 'Uy, ahora mismo no puedo pensar 😵‍💫 Inténtalo en un momento.').slice(0, MAX_TEXTO), null);
+    } catch (e) { console.log('Asuna IA:', e.message); }
+    finally { clearInterval(escribiendo); iaOcupada.delete(chatId); }
+}
 
 // 🚩 Reportar a una persona o un grupo (queda guardado para revisarlo)
 ruta('POST', '/api/reportar', ({ yo, cuerpo }) => {

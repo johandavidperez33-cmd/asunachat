@@ -134,7 +134,12 @@ class MainActivity : Activity() {
                 addView(Ui.icono(context, R.drawable.ic_ia, Color.WHITE, 16).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 16), Ui.dp(context, 16)) })
                 addView(Ui.texto(context, "Asuna IA", 13f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 6), 0, 0, 0) })
             }, FrameLayout.LayoutParams(-2, -1))
-            setOnClickListener { AlertDialog.Builder(this@MainActivity).setTitle("✨ Asuna IA").setMessage("Muy pronto podrás hablar con Asuna IA aquí.").setPositiveButton("Ok", null).show() }
+            setOnClickListener {
+                // ✨ Abre el chat con Asuna IA (un contacto más que contesta con inteligencia artificial)
+                if (Api.esLocal) { Ui.aviso(this@MainActivity, "Asuna IA solo funciona con el servidor de verdad"); return@setOnClickListener }
+                enFondo({ Api.post("/api/privado", "usuario" to "asunaia") }) { r ->
+                    startActivity(Intent(this@MainActivity, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id"))) }
+            }
         }
         raiz.addView(ia, FrameLayout.LayoutParams(-2, Ui.dp(this, 52), Gravity.BOTTOM or Gravity.END).apply {
             rightMargin = Ui.dp(this@MainActivity, 10); bottomMargin = Ui.dp(this@MainActivity, 76) })

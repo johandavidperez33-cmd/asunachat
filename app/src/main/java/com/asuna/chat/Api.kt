@@ -20,6 +20,12 @@ object Api {
         ServidorLocal.iniciar(c.applicationContext)
         // La versión 1 traía una dirección de ejemplo que no existe: pasa al modo prueba
         if (prefs.getString("servidor", "") == "http://192.168.1.10:8200") prefs.edit().putString("servidor", "local").apply()
+        // Ya hay servidor de verdad: quien estaba en modo prueba pasa al servidor (una sola vez) y entra de nuevo
+        if (!prefs.getBoolean("migradoReal", false)) {
+            val e = prefs.edit().putBoolean("migradoReal", true)
+            if (prefs.getString("servidor", SERVIDOR_POR_DEFECTO) != SERVIDOR_POR_DEFECTO) e.remove("servidor").remove("token")
+            e.apply()
+        }
     }
     val esLocal get() = servidor.equals("local", true)
 
