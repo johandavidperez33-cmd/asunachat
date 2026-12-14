@@ -58,6 +58,12 @@ class MainActivity : Activity() {
                 "Activar", "Ahora no", alPrimario = {
                     try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:$packageName"))) } catch (_: Exception) { }
                 })
+        } else if (Conexion.necesitaInicioAuto() && !Api.prefs.getBoolean("pidioInicioAuto", false)
+            && getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) {
+            // 📱 Xiaomi, Huawei, Oppo, Vivo…: además hay que dejar que la app arranque sola
+            Api.prefs.edit().putBoolean("pidioInicioAuto", true).apply()
+            Ui.dialogo(this, "📱 Un paso más en tu celular", Ui.texto(this, "Tu celular (${android.os.Build.MANUFACTURER}) cierra las apps por su cuenta. Activa «Inicio automático» (o «Ejecución en segundo plano») para AsunaChat y así te llegan los mensajes con la app cerrada.", 15f),
+                "Abrir ajustes", "Ahora no", alPrimario = { Conexion.abrirInicioAuto(this) })
         } else if (!getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
             && System.currentTimeMillis() - Api.prefs.getLong("pidioBateria", 0) > 3 * 86_400_000L) {
             // 🔋 Sin esto Android "duerme" la app y los mensajes llegan tarde: se pide (y se recuerda cada 3 días si dice que no)
@@ -447,7 +453,7 @@ class MainActivity : Activity() {
     }
 
     /** Tarjeta de vidrio de una fila (chat o estado). */
-    private fun tarjeta(nombre: String, foto: String?, titulo: CharSequence, sub: String, hora: String, sinLeer: Int, enLinea: Boolean? = null, nota: String? = null, accion: () -> Unit): View {
+    private fun tarjeta(nombre: String, foto: String?, titulo: CharSequence, sub: CharSequence, hora: String, sinLeer: Int, enLinea: Boolean? = null, nota: String? = null, accion: () -> Unit): View {
         val f = Ui.fila(this).apply {
             background = vidrio(Ui.dp(context, 22).toFloat()); setPadding(Ui.dp(context, 12), Ui.dp(context, 11), Ui.dp(context, 14), Ui.dp(context, 11))
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(context, 8) }
@@ -465,7 +471,7 @@ class MainActivity : Activity() {
         })
         val medio = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 8), 0) }
         medio.addView(Ui.texto(this, "", 15.5f, Color.WHITE, true).apply { text = titulo; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-        medio.addView(Ui.texto(this, sub, 13.5f, 0xFFC8C8C8.toInt()).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        medio.addView(Ui.texto(this, "", 13.5f, 0xFFC8C8C8.toInt()).apply { text = sub; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         f.addView(medio, LinearLayout.LayoutParams(0, -2, 1f))
         val der = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
         der.addView(Ui.texto(this, hora, 12f, 0xFFDDDDDD.toInt()))
@@ -523,8 +529,7 @@ class MainActivity : Activity() {
         botonIA?.animate()?.alpha(if (si) 0f else 1f)?.setDuration(150)?.withEndAction { botonIA?.visibility = if (si) View.INVISIBLE else View.VISIBLE }?.start()
         if (!si) botonIA?.visibility = View.VISIBLE
         // ✎ y 📷 de Estados también se esconden con el + abierto (como el de la IA)
-        botonesEstado.let { b -> if (si) b.animate().alpha(0f).setDuration(150).withEndAction { b.visibility = View.GONE }.start()
-            else if (pestana == 1) { b.visibility = View.VISIBLE; b.animate().alpha(1f).setDuration(150).start() } }
+        if (si) botonesEstado.visibility = View.GONE else if (pestana == 1) { botonesEstado.alpha = 1f; botonesEstado.visibility = View.VISIBLE }
         for (i in 0 until raiz.childCount) {
             val v = raiz.getChildAt(i)
             if (v === botonMas || v === abanico) continue
@@ -617,11 +622,13 @@ class MainActivity : Activity() {
         if (chats.isEmpty()) lista.addView(vacio(if (verArchivados) "No tienes chats archivados." else siVacio))
         for (c in chats) {
             val u = c.optJSONObject("ultimo")
-            val vista = if (u == null) "" else {
+            val vista: CharSequence = if (u == null) "" else {
                 val mio = u.optJSONObject("de")?.optInt("id") == Api.miId
                 val marca = if (mio) (if (u.optInt("id") <= maxOf(c.optInt("leidoPorTodos"), c.optInt("entregadoPorTodos"))) "✓✓ " else "✓ ") else ""
                 val quien = if (c.optString("tipo") == "grupo" && !mio && u.optJSONObject("de") != null) u.getJSONObject("de").optString("nombre") + ": " else ""
-                marca + quien + resumen(u)
+                // ✓✓ pegaditos, como WhatsApp
+                android.text.SpannableStringBuilder(marca + quien + resumen(u)).apply {
+                    if (marca.startsWith("✓✓")) setSpan(Ui.Pegado(), 0, 2, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
             }
             val id = c.optInt("id")
             val marcas = (if (id.toString() in fijados) "📌 " else "") + (if (id.toString() in callados) "🔕 " else "")
@@ -880,3 +887,27 @@ class MainActivity : Activity() {
     }
 }
 
+
+/** 📶 Ayudas para que la conexión no se corte con la app cerrada (según la marca del celular). */
+object Conexion {
+    private val marca get() = Build.MANUFACTURER.lowercase()
+    fun necesitaInicioAuto() = listOf("xiaomi", "redmi", "poco", "huawei", "honor", "oppo", "realme", "oneplus", "vivo", "iqoo", "tecno", "infinix", "itel", "meizu", "asus").any { marca.contains(it) }
+    fun abrirInicioAuto(a: Activity) {
+        val opciones = listOf(
+            "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity",
+            "com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+            "com.huawei.systemmanager" to "com.huawei.systemmanager.optimize.process.ProtectActivity",
+            "com.hihonor.systemmanager" to "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+            "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+            "com.coloros.safecenter" to "com.coloros.safecenter.startupapp.StartupAppListActivity",
+            "com.oppo.safe" to "com.oppo.safe.permission.startup.StartupAppListActivity",
+            "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+            "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity",
+            "com.transsion.phonemaster" to "com.cyin.himgr.autostart.AutoStartActivity",
+            "com.asus.mobilemanager" to "com.asus.mobilemanager.autostart.AutoStartActivity")
+        for ((pq, clase) in opciones) {
+            try { a.startActivity(Intent().setClassName(pq, clase)); return } catch (_: Exception) { }
+        }
+        try { a.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${a.packageName}"))) } catch (_: Exception) { }
+    }
+}

@@ -41,7 +41,10 @@ class ServicioConexion : Service() {
             if (Build.VERSION.SDK_INT >= 34) startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING) else startForeground(7, n)
         } catch (_: Exception) { stopSelf(); return START_NOT_STICKY }
         Api.iniciar(this)
-        Eventos.iniciar(this)
+        // 🔒 El celular no "duerme" la conexión: así los mensajes llegan aunque la pantalla esté apagada
+        if (despierto == null) despierto = getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "AsunaChat:conexion").apply { setReferenceCounted(false); acquire() }
+        Eventos.revisar(this)
         Vigilante.programar(this)
         return START_STICKY
     }
@@ -49,7 +52,8 @@ class ServicioConexion : Service() {
     /** Si cierran la app desde "recientes", la conexión vuelve a arrancar sola. */
     override fun onTaskRemoved(i: Intent?) { super.onTaskRemoved(i); Vigilante.programar(this, pronto = true) }
     /** Si Android para el servicio, el vigilante lo vuelve a prender. */
-    override fun onDestroy() { super.onDestroy(); if (Api.hayCuenta()) Vigilante.programar(this, pronto = true) }
+    private var despierto: android.os.PowerManager.WakeLock? = null
+    override fun onDestroy() { super.onDestroy(); try { despierto?.release() } catch (_: Exception) { }; despierto = null; if (Api.hayCuenta()) Vigilante.programar(this, pronto = true) }
 
     override fun onBind(i: Intent?): IBinder? = null
 }
@@ -70,7 +74,10 @@ class Vigilante : android.content.BroadcastReceiver() {
             val am = c.getSystemService(android.app.AlarmManager::class.java) ?: return
             val pi = PendingIntent.getBroadcast(c, 77, Intent(c, Vigilante::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val cuando = System.currentTimeMillis() + if (pronto) 5_000L else 15 * 60_000L
-            try { am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, cuando, pi) } catch (_: Exception) { }
+            try {
+                if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, cuando, pi)
+                else am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, cuando, pi)
+            } catch (_: Exception) { try { am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, cuando, pi) } catch (_: Exception) { } }
         }
     }
     override fun onReceive(c: Context, i: Intent) {

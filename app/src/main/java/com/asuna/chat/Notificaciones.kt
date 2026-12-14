@@ -42,6 +42,9 @@ object Notificaciones {
         nm.createNotificationChannel(NotificationChannel(CANAL_MENSAJES, "Mensajes", NotificationManager.IMPORTANCE_HIGH).apply {
             enableLights(true); lightColor = ROSA; enableVibration(true); vibrationPattern = longArrayOf(0, 180, 90, 180)
             if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
+        // 🫧 Canal callado solo para abrir un chat en burbuja a mano (sin sonar)
+        nm.createNotificationChannel(NotificationChannel("burbujas", "Burbujas de chat", NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(null, null); enableVibration(false); if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
         nm.createNotificationChannel(NotificationChannel(CANAL_GRUPOS, "Avisos de grupos", NotificationManager.IMPORTANCE_DEFAULT))
         // 📞 Las llamadas usan el timbre del celular (como una llamada normal)
         nm.createNotificationChannel(NotificationChannel(CANAL_LLAMADAS, "Llamadas", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -133,7 +136,25 @@ object Notificaciones {
      * 🫧 Burbuja flotante (como Messenger, Android 11+): el chat queda en un circulito encima de cualquier app;
      * al tocarlo se abre la conversación en una ventanita. Android pide un "atajo" de conversación por chat.
      */
-    private fun burbuja(c: Context, b: Notification.Builder, chat: Int, nombre: String) {
+    /** ¿Android deja mostrar burbujas de AsunaChat? */
+    fun burbujasPermitidas(c: Context): Boolean = when {
+        Build.VERSION.SDK_INT >= 31 -> nm(c).bubblePreference != NotificationManager.BUBBLE_PREFERENCE_NONE
+        Build.VERSION.SDK_INT >= 30 -> @Suppress("DEPRECATION") nm(c).areBubblesAllowed()
+        else -> false
+    }
+
+    /** 🫧 Abre este chat en una burbuja flotante ahora mismo (desde el menú del chat). */
+    fun abrirBurbuja(c: Context, chat: Int, nombre: String): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return false
+        canales(c)
+        val b = Notification.Builder(c, "burbujas").setSmallIcon(R.drawable.ic_chatburbuja).setColor(ROSA)
+            .setContentTitle(nombre).setContentText("Toca la burbuja para chatear").setCategory(Notification.CATEGORY_MESSAGE)
+            .setStyle(Notification.MessagingStyle(Person.Builder().setName("Tú").build()).setConversationTitle(nombre))
+        burbuja(c, b, chat, nombre, expandir = true)
+        return try { nm(c).notify(chat, b.build()); true } catch (_: Exception) { false }
+    }
+
+    private fun burbuja(c: Context, b: Notification.Builder, chat: Int, nombre: String, expandir: Boolean = false) {
         if (Build.VERSION.SDK_INT < 30) return
         try {
             val icono = circulo(c, nombre)
@@ -145,7 +166,7 @@ object Notificaciones {
             val abrir = PendingIntent.getActivity(c, 500000 + chat, Intent(c, BurbujaActivity::class.java).putExtra("chat", chat).putExtra("burbuja", true),
                 PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
             b.setShortcutId("chat_$chat").setBubbleMetadata(Notification.BubbleMetadata.Builder(abrir, icono)
-                .setDesiredHeight(640).setSuppressNotification(false).build())
+                .setDesiredHeight(640).setSuppressNotification(expandir).setAutoExpandBubble(expandir).build())
         } catch (_: Exception) { }
     }
 
