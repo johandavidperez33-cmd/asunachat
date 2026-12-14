@@ -72,11 +72,41 @@ object Actualizador {
             act.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${act.packageName}")))
             return
         }
-        // Ventana con barra de progreso
-        val barra = android.widget.ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; isIndeterminate = true }
-        val texto = Ui.texto(act, "Conectando…", 14f, Ui.GRIS)
-        val col = Ui.columna(act, 22).apply { addView(Ui.texto(act, "⬇️ Descargando AsunaChat", 17f, android.graphics.Color.WHITE, true)); addView(barra, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(act, 14) }); addView(texto) }
-        val dialogo = AlertDialog.Builder(act).setView(col).setCancelable(false).show()
+        // Ventana de descarga: ícono, versión, barra redondeada, %, velocidad y tiempo restante
+        var cancelado = false
+        val col = Ui.columna(act, 22).apply { background = Ui.fondo(0xFF151517.toInt(), Ui.dp(act, 24).toFloat()).apply { setStroke(1, 0x22FFFFFF) } }
+        col.addView(Ui.fila(act).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(android.widget.ImageView(act).apply { setImageDrawable(act.applicationInfo.loadIcon(act.packageManager)) }, android.widget.LinearLayout.LayoutParams(Ui.dp(act, 46), Ui.dp(act, 46)))
+            addView(android.widget.LinearLayout(act).apply {
+                orientation = android.widget.LinearLayout.VERTICAL; setPadding(Ui.dp(act, 12), 0, 0, 0)
+                addView(Ui.texto(act, "Actualizando AsunaChat", 17f, android.graphics.Color.WHITE, true))
+                addView(Ui.texto(act, "Versión ${BuildConfig.VERSION_NAME}  →  nueva", 13f, Ui.GRIS))
+            })
+        })
+        val pct = Ui.texto(act, "0 %", 34f, android.graphics.Color.WHITE, true).apply { setPadding(0, Ui.dp(act, 18), 0, Ui.dp(act, 6)) }
+        col.addView(pct)
+        val pista = android.widget.FrameLayout(act).apply { background = Ui.fondo(0x22FFFFFF, Ui.dp(act, 4).toFloat()) }
+        val relleno = android.view.View(act).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFFBFBFBF.toInt(), android.graphics.Color.WHITE)).apply { cornerRadius = Ui.dp(act, 4).toFloat() } }
+        pista.addView(relleno, android.widget.FrameLayout.LayoutParams(0, -1))
+        col.addView(pista, android.widget.LinearLayout.LayoutParams(-1, Ui.dp(act, 8)))
+        val detalle = Ui.texto(act, "Conectando…", 13f, Ui.GRIS).apply { setPadding(0, Ui.dp(act, 10), 0, Ui.dp(act, 14)) }
+        col.addView(detalle)
+        col.addView(Ui.boton(act, "Cancelar", false) { cancelado = true })
+        val dialogo = AlertDialog.Builder(act).setView(col).setCancelable(false).create()
+        dialogo.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+        dialogo.show()
+        val inicio = System.currentTimeMillis()
+        fun pintar(leido: Long, total: Long) {
+            val seg = maxOf(0.3, (System.currentTimeMillis() - inicio) / 1000.0)
+            val vel = leido / seg
+            val p = if (total > 0) (leido * 100 / total).toInt() else -1
+            pct.text = if (p >= 0) "$p %" else "…"
+            if (p >= 0) relleno.layoutParams = relleno.layoutParams.apply { width = (pista.width * p / 100) }.also { relleno.requestLayout() }
+            val falta = if (total > 0 && vel > 0) ((total - leido) / vel).toInt() else -1
+            detalle.text = String.format("%.1f", leido / 1048576.0) + (if (total > 0) " de " + String.format("%.1f", total / 1048576.0) else "") + " MB  ·  " +
+                String.format("%.1f", vel / 1048576.0) + " MB/s" + (if (falta >= 0) "  ·  faltan ${falta}s" else "")
+        }
         Thread {
             try {
                 val con = descargar(BASE + "asunachat.apk", 120000)
@@ -93,22 +123,20 @@ object Actualizador {
                                 val n = entrada.read(buf); if (n < 0) break
                                 salida.write(buf, 0, n); leido += n
                                 val pct = if (total > 0) (leido * 100 / total).toInt() else -1
-                                if (pct != ultimo) { ultimo = pct; act.runOnUiThread {
-                                    barra.isIndeterminate = pct < 0; if (pct >= 0) barra.progress = pct
-                                    texto.text = (if (pct >= 0) "$pct %  ·  " else "") + String.format("%.1f", leido / 1048576.0) + (if (total > 0) " de " + String.format("%.1f", total / 1048576.0) else "") + " MB"
-                                } }
+                                if (cancelado) throw IllegalStateException("cancelado")
+                                if (pct != ultimo) { ultimo = pct; act.runOnUiThread { pintar(leido, total) } }
                             }
                         }
                         sesion.fsync(salida)
                     }
-                    act.runOnUiThread { barra.isIndeterminate = true; texto.text = "Instalando…" }
+                    act.runOnUiThread { pct.text = "100 %"; detalle.text = "Instalando… confirma en la ventana de Android" }
                     val intento = Intent(act, InstaladorReceiver::class.java)
                     val flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) android.app.PendingIntent.FLAG_MUTABLE else 0)
                     sesion.commit(android.app.PendingIntent.getBroadcast(act, id, intento, flags).intentSender)
                 }
                 act.runOnUiThread { act.window.decorView.postDelayed({ try { dialogo.dismiss() } catch (_: Exception) {} }, 1500) }
             } catch (e: Exception) {
-                act.runOnUiThread { try { dialogo.dismiss() } catch (_: Exception) {}; Toast.makeText(act, "No pude actualizar: ${e.message}", Toast.LENGTH_LONG).show() }
+                act.runOnUiThread { try { dialogo.dismiss() } catch (_: Exception) {}; Toast.makeText(act, if (cancelado) "Actualización cancelada" else "No pude actualizar: ${e.message}", Toast.LENGTH_LONG).show() }
             }
         }.start()
     }

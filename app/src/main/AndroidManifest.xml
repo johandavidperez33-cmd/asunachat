@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -29,6 +30,7 @@
         <activity android:name=".NuevoEstadoActivity" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".FotoActivity" android:theme="@style/TemaNegro" />
         <receiver android:name=".InstaladorReceiver" android:exported="false" />
+        <activity android:name=".CamaraActivity" android:theme="@style/TemaNegro" android:screenOrientation="portrait" />
         <activity android:name=".PreviaActivity" android:theme="@style/TemaNegro" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".VideoActivity" android:theme="@style/TemaNegro" android:configChanges="orientation|screenSize" />
 

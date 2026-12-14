@@ -241,7 +241,7 @@ class NuevoEstadoActivity : Activity() {
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
         if (res != RESULT_OK) return
-        val uri = (if (req == 9) fotoCamara else data?.data) ?: return
+        val uri = data?.data ?: (if (req == 9) fotoCamara else null) ?: return
         if (req != 8 && req != 9) return
         enFondo({ Ui.fotoEnBase64(this, uri) ?: throw Api.Error(0, "No pude leer esa foto") }) {
             fotoB64 = it; vistaFoto.setImageURI(uri); vistaFoto.visibility = View.VISIBLE; lienzo.setBackgroundColor(Color.BLACK)
@@ -252,7 +252,8 @@ class NuevoEstadoActivity : Activity() {
 
     /** 📷 Foto con la cámara a resolución completa (no la miniatura). */
     private var fotoCamara: android.net.Uri? = null
-    private fun camara() {
+    private fun camara() { startActivityForResult(Intent(this, CamaraActivity::class.java), 9) }
+    private fun camaraSistema() {
         val f = java.io.File(java.io.File(cacheDir, "adjuntos").apply { mkdirs() }, "historia_${System.currentTimeMillis()}.jpg")
         fotoCamara = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.archivos", f)
         val i = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, fotoCamara)

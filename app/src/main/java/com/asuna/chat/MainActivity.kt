@@ -186,6 +186,30 @@ class MainActivity : Activity() {
     }
     private var pestanaAnimada = -1
 
+    // 👉 Deslizar de lado para cambiar entre Mensajes, Estados, Llamadas y Grupos
+    private val gestos by lazy { android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+        override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, vx: Float, vy: Float): Boolean {
+            if (e1 == null || abanico != null || seleccion.isNotEmpty()) return false
+            val r = android.graphics.Rect(); filaHistorias.getGlobalVisibleRect(r)
+            if (r.contains(e1.rawX.toInt(), e1.rawY.toInt())) return false
+            val dx = e2.rawX - e1.rawX; val dy = e2.rawY - e1.rawY
+            if (Math.abs(dx) < Ui.dp(this@MainActivity, 80) || Math.abs(dx) < Math.abs(dy) * 1.6f || Math.abs(vx) < 600) return false
+            val nueva = (pestana + if (dx < 0) 1 else -1).coerceIn(0, 3)
+            if (nueva == pestana) return false
+            val dir = if (dx < 0) 1 else -1
+            lista.animate().translationX(-dir * Ui.dp(this@MainActivity, 60).toFloat()).alpha(0f).setDuration(110).withEndAction {
+                elegirPestana(nueva)
+                lista.translationX = dir * Ui.dp(this@MainActivity, 60).toFloat()
+                lista.animate().translationX(0f).alpha(1f).setDuration(200).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            }.start()
+            return true
+        }
+    }) }
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        gestos.onTouchEvent(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
     /** Pestaña Estados: una tarjeta por persona. */
     private fun pintarEstados() {
         lista.removeAllViews()

@@ -1,0 +1,208 @@
+package com.asuna.chat
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Bundle
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import java.io.File
+
+/** 📷 Cámara de AsunaChat: máxima calidad, flash, temporizador, cuadrícula, zoom, enfoque, brillo y formato. */
+class CamaraActivity : ComponentActivity() {
+    private lateinit var visor: PreviewView
+    private var camara: Camera? = null
+    private var captura: ImageCapture? = null
+    private var trasera = true
+    private var flash = ImageCapture.FLASH_MODE_OFF
+    private var temporizador = 0
+    private var formato = 0                 // 0 = 4:3 · 1 = 16:9
+    private lateinit var rejilla: View
+    private lateinit var cuenta: TextView
+    private lateinit var btnFlash: TextView
+    private lateinit var btnTimer: TextView
+    private lateinit var btnFormato: TextView
+    private lateinit var zoomTexto: TextView
+    private var ocupada = false
+
+    /** Cuadrícula de 3x3 para encuadrar. */
+    inner class Rejilla(c: android.content.Context) : View(c) {
+        private val p = android.graphics.Paint().apply { color = 0x66FFFFFF; strokeWidth = 1.5f }
+        override fun onDraw(cv: android.graphics.Canvas) {
+            for (i in 1..2) { cv.drawLine(width * i / 3f, 0f, width * i / 3f, height.toFloat(), p); cv.drawLine(0f, height * i / 3f, width.toFloat(), height * i / 3f, p) }
+        }
+    }
+
+    override fun onCreate(s: Bundle?) {
+        super.onCreate(s)
+        window.statusBarColor = Color.BLACK
+        val raiz = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        visor = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE }
+        raiz.addView(visor, FrameLayout.LayoutParams(-1, -1))
+        rejilla = Rejilla(this).apply { visibility = View.GONE }
+        raiz.addView(rejilla, FrameLayout.LayoutParams(-1, -1))
+        cuenta = Ui.texto(this, "", 96f, Color.WHITE, true).apply { gravity = Gravity.CENTER; visibility = View.GONE; setShadowLayer(12f, 0f, 0f, Color.BLACK) }
+        raiz.addView(cuenta, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+
+        // Arriba: cerrar · flash · temporizador · cuadrícula · formato
+        val arriba = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 34), Ui.dp(context, 12), Ui.dp(context, 10)) }
+        arriba.addView(boton("✕") { finish() })
+        arriba.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        btnFlash = boton("⚡ No") { cambiarFlash() }; arriba.addView(btnFlash)
+        btnTimer = boton("⏱ No") { temporizador = when (temporizador) { 0 -> 3; 3 -> 10; else -> 0 }; btnTimer.text = if (temporizador == 0) "⏱ No" else "⏱ ${temporizador}s" }; arriba.addView(btnTimer)
+        arriba.addView(boton("#") { rejilla.visibility = if (rejilla.visibility == View.VISIBLE) View.GONE else View.VISIBLE })
+        btnFormato = boton("4:3") { formato = 1 - formato; btnFormato.text = if (formato == 0) "4:3" else "16:9"; iniciar() }; arriba.addView(btnFormato)
+        raiz.addView(arriba, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+
+        // Abajo: brillo · zoom · disparador · cambiar cámara
+        val abajo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, 0, 0, Ui.dp(context, 28)) }
+        val brillo = SeekBar(this).apply { max = 100; progress = 50 }
+        abajo.addView(Ui.fila(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 24), 0, Ui.dp(context, 24), Ui.dp(context, 6))
+            addView(Ui.texto(context, "☀", 18f, Color.WHITE)); addView(brillo, LinearLayout.LayoutParams(0, -2, 1f))
+        }, LinearLayout.LayoutParams(-1, -2))
+        brillo.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(b: SeekBar?, v: Int, u: Boolean) {
+                val c = camara ?: return; val r = c.cameraInfo.exposureState.exposureCompensationRange
+                if (r.lower == 0 && r.upper == 0) return
+                c.cameraControl.setExposureCompensationIndex(r.lower + (r.upper - r.lower) * v / 100)
+            }
+            override fun onStartTrackingTouch(b: SeekBar?) {}
+            override fun onStopTrackingTouch(b: SeekBar?) {}
+        })
+        val zooms = Ui.fila(this).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, Ui.dp(context, 14)) }
+        for (z in listOf(1f, 2f, 5f)) zooms.addView(Ui.texto(this, if (z == 1f) "1x" else "${z.toInt()}x", 13f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; background = Ui.fondo(0x66000000, Ui.dp(context, 17).toFloat())
+            setOnClickListener { camara?.cameraControl?.setZoomRatio(z) }
+        }, LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)).apply { setMargins(Ui.dp(this@CamaraActivity, 6), 0, Ui.dp(this@CamaraActivity, 6), 0) })
+        zoomTexto = Ui.texto(this, "", 12f, Color.WHITE)
+        abajo.addView(zoomTexto)
+        abajo.addView(zooms)
+        val fila = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        fila.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        fila.addView(View(this), LinearLayout.LayoutParams(Ui.dp(this, 52), 1))
+        val disparador = FrameLayout(this).apply {
+            background = Ui.fondo(0, Ui.dp(context, 40).toFloat(), Color.WHITE).apply { setStroke(Ui.dp(context, 5), Color.WHITE) }
+            addView(View(context).apply { background = Ui.fondo(Color.WHITE, Ui.dp(context, 31).toFloat()) }, FrameLayout.LayoutParams(Ui.dp(context, 62), Ui.dp(context, 62), Gravity.CENTER))
+            setOnClickListener { disparar(this) }
+        }
+        fila.addView(disparador, LinearLayout.LayoutParams(Ui.dp(this, 80), Ui.dp(this, 80)).apply { setMargins(Ui.dp(this@CamaraActivity, 28), 0, Ui.dp(this@CamaraActivity, 28), 0) })
+        fila.addView(boton("⟲") { trasera = !trasera; visor.animate().rotationY(if (trasera) 0f else 180f).setDuration(250).withEndAction { visor.rotationY = 0f }.start(); iniciar() }.apply {
+            textSize = 24f; layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 52), Ui.dp(context, 52)) })
+        fila.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        abajo.addView(fila, LinearLayout.LayoutParams(-1, -2))
+        raiz.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        setContentView(raiz)
+
+        // Pellizcar para zoom · tocar para enfocar
+        val pellizco = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(d: ScaleGestureDetector): Boolean {
+                val c = camara ?: return false; val z = c.cameraInfo.zoomState.value ?: return false
+                c.cameraControl.setZoomRatio((z.zoomRatio * d.scaleFactor).coerceIn(z.minZoomRatio, z.maxZoomRatio)); return true
+            }
+        })
+        visor.setOnTouchListener { v, e ->
+            pellizco.onTouchEvent(e)
+            if (e.action == MotionEvent.ACTION_UP && !pellizco.isInProgress) {
+                val punto = visor.meteringPointFactory.createPoint(e.x, e.y)
+                camara?.cameraControl?.startFocusAndMetering(FocusMeteringAction.Builder(punto).build())
+                anilloEnfoque(raiz, e.x, e.y); v.performClick()
+            }
+            true
+        }
+
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) iniciar()
+        else requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
+    }
+
+    override fun onRequestPermissionsResult(r: Int, p: Array<out String>, g: IntArray) {
+        super.onRequestPermissionsResult(r, p, g)
+        if (g.firstOrNull() == PackageManager.PERMISSION_GRANTED) iniciar() else { Ui.aviso(this, "Permite la cámara para tomar fotos"); finish() }
+    }
+
+    private fun boton(t: String, hacer: () -> Unit) = Ui.texto(this, t, 14f, Color.WHITE, true).apply {
+        gravity = Gravity.CENTER; background = Ui.fondo(0x66000000, Ui.dp(context, 18).toFloat())
+        setPadding(Ui.dp(context, 12), Ui.dp(context, 7), Ui.dp(context, 12), Ui.dp(context, 7))
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = Ui.dp(context, 6) }
+        setOnClickListener { hacer() }
+    }
+
+    private fun cambiarFlash() {
+        flash = when (flash) { ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON; ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO; else -> ImageCapture.FLASH_MODE_OFF }
+        btnFlash.text = when (flash) { ImageCapture.FLASH_MODE_ON -> "⚡ Sí"; ImageCapture.FLASH_MODE_AUTO -> "⚡ Auto"; else -> "⚡ No" }
+        captura?.flashMode = flash
+    }
+
+    @Suppress("DEPRECATION")
+    private fun iniciar() {
+        val futuro = ProcessCameraProvider.getInstance(this)
+        futuro.addListener({
+            val prov = futuro.get()
+            val prop = if (formato == 0) androidx.camera.core.AspectRatio.RATIO_4_3 else androidx.camera.core.AspectRatio.RATIO_16_9
+            val vista = Preview.Builder().setTargetAspectRatio(prop).build().also { it.setSurfaceProvider(visor.surfaceProvider) }
+            captura = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).setTargetAspectRatio(prop).setFlashMode(flash)
+                .setJpegQuality(100).build()
+            val sel = if (trasera) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
+            try {
+                prov.unbindAll()
+                camara = prov.bindToLifecycle(this, sel, vista, captura)
+                camara?.cameraInfo?.zoomState?.observe(this) { z -> zoomTexto.text = if (z.zoomRatio > 1.05f) String.format("%.1fx", z.zoomRatio) else "" }
+            } catch (e: Exception) { Ui.aviso(this, "No pude abrir la cámara") }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun anilloEnfoque(raiz: FrameLayout, x: Float, y: Float) {
+        val t = Ui.dp(this, 70)
+        val a = View(this).apply { background = Ui.fondo(0, t / 2f, Color.WHITE).apply { setStroke(Ui.dp(context, 2), Color.WHITE) } }
+        raiz.addView(a, FrameLayout.LayoutParams(t, t).apply { leftMargin = (x - t / 2).toInt(); topMargin = (y - t / 2).toInt() })
+        a.scaleX = 1.4f; a.scaleY = 1.4f
+        a.animate().scaleX(1f).scaleY(1f).setDuration(200).withEndAction { a.animate().alpha(0f).setStartDelay(500).setDuration(250).withEndAction { raiz.removeView(a) }.start() }.start()
+    }
+
+    private fun disparar(boton: View) {
+        if (ocupada) return
+        ocupada = true
+        if (temporizador == 0) { tomar(boton); return }
+        var n = temporizador
+        cuenta.visibility = View.VISIBLE
+        val h = android.os.Handler(mainLooper)
+        h.post(object : Runnable { override fun run() {
+            if (n == 0) { cuenta.visibility = View.GONE; tomar(boton); return }
+            cuenta.text = "$n"; cuenta.scaleX = 1.6f; cuenta.scaleY = 1.6f; cuenta.alpha = 0f
+            cuenta.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(300).start()
+            n--; h.postDelayed(this, 1000)
+        } })
+    }
+
+    private fun tomar(boton: View) {
+        val c = captura ?: run { ocupada = false; return }
+        boton.animate().scaleX(0.85f).scaleY(0.85f).setDuration(90).withEndAction { boton.animate().scaleX(1f).scaleY(1f).setDuration(120).start() }.start()
+        visor.animate().alpha(0.2f).setDuration(60).withEndAction { visor.animate().alpha(1f).setDuration(160).start() }.start()
+        val f = File(File(cacheDir, "adjuntos").apply { mkdirs() }, "foto_${System.currentTimeMillis()}.jpg")
+        c.takePicture(ImageCapture.OutputFileOptions.Builder(f).build(), ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(o: ImageCapture.OutputFileResults) {
+                val uri = FileProvider.getUriForFile(this@CamaraActivity, "$packageName.archivos", f)
+                setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish()
+            }
+            override fun onError(e: ImageCaptureException) { ocupada = false; Ui.aviso(this@CamaraActivity, "No pude tomar la foto") }
+        })
+    }
+}

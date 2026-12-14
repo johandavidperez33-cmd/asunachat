@@ -96,7 +96,7 @@ class ChatActivity : Activity() {
         col.addView(barraResp)
 
         // Escribir
-        val abajo = Ui.fila(this).apply { setPadding(Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 8)) }
+        val abajo = Ui.fila(this).apply { clipChildren = false; clipToPadding = false; gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 10), Ui.dp(context, 8)) }
         botonMas = FrameLayout(this).apply {
             background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 22).toFloat())
             iconoMas = Ui.icono(context, R.drawable.ic_mas, Ui.TEXTO)
@@ -142,7 +142,7 @@ class ChatActivity : Activity() {
             addView(Ui.texto(context, "‹ desliza para cancelar", 13f, Ui.GRIS).apply { gravity = Gravity.END }.also { textoCancelar = it }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(Ui.icono(context, R.drawable.ic_borrar, Ui.ROJO, 22).apply { visibility = View.GONE; setPadding(Ui.dp(context, 10), 0, 0, 0); setOnClickListener { terminarVoz(enviar = false); Ui.aviso(this@ChatActivity, "Nota de voz borrada") } }.also { basura = it },
                 LinearLayout.LayoutParams(Ui.dp(context, 32), Ui.dp(context, 22)))
-            addView(Ui.texto(context, "⇡🔓", 14f, Ui.GRIS).apply { setPadding(Ui.dp(context, 8), 0, 0, 0) }.also { candado = it })
+            addView(Ui.texto(context, "", 14f, Ui.GRIS).apply { setPadding(Ui.dp(context, 8), 0, 0, 0) }.also { candado = it })
         }
         abajo.addView(cajaGrabando, abajo.indexOfChild(cajaCampo) + 1, LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f))
         this.cajaCampo = cajaCampo
@@ -280,8 +280,8 @@ class ChatActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             // Burbuja elegida en Personalizar (la mía y la de los demás)
             background = Estilo.dibujo(context, if (mio) estiloMio else estiloOtro, mio)
-            val h = if ((if (mio) estiloMio else estiloOtro).forma in listOf(1, 4)) 15 else 11
-            setPadding(Ui.dp(context, h), Ui.dp(context, 7), Ui.dp(context, h), Ui.dp(context, 6))
+            val h = if ((if (mio) estiloMio else estiloOtro).forma in listOf(1, 4)) 14 else 10
+            setPadding(Ui.dp(context, h), Ui.dp(context, 6), Ui.dp(context, h), Ui.dp(context, 5))
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { if (mio) leftMargin = Ui.dp(context, 50) else rightMargin = Ui.dp(context, 50) }
         }
         if (m.optBoolean("sticker")) caja.apply { background = null; setPadding(0, 0, 0, 0) }
@@ -348,14 +348,29 @@ class ChatActivity : Activity() {
                     else -> caja.addView(vistaArchivo(a, tinta))
                 }
             }
-            if (m.optString("texto").isNotEmpty()) caja.addView(Ui.texto(this, m.optString("texto"), tamLetra, tinta).apply { typeface = letra })
+            if (m.optString("texto").isNotEmpty()) caja.addView(Ui.texto(this, m.optString("texto"), tamLetra, tinta).apply { typeface = letra; tag = "texto"; setLineSpacing(0f, 1.05f) })
             Traductor.hechas[m.optInt("id")]?.let { tr ->
                 caja.addView(Ui.texto(this, "🌐 $tr", tamLetra - 2f, (tinta and 0x00FFFFFF) or 0xCC000000.toInt()).apply {
                     setTypeface(letra, android.graphics.Typeface.ITALIC); setPadding(0, Ui.dp(context, 4), 0, 0) })
             }
         }
         val pie = Ui.texto(this, estrella(m) + Ui.hora12(m.optLong("creado")), 11f, if (m.optBoolean("sticker")) 0xFF9A9A9A.toInt() else (tinta and 0x00FFFFFF) or 0x99000000.toInt()).apply { gravity = Gravity.END; tag = "pie" }
-        caja.addView(pie, LinearLayout.LayoutParams(-1, -2))
+        // Como WhatsApp: si es solo texto, la hora va pegada abajo a la derecha del mismo renglón
+        val textoV = caja.findViewWithTag<TextView>("texto")
+        val soloTexto = textoV != null && caja.childCount <= 2 && !Traductor.hechas.containsKey(m.optInt("id"))
+        if (soloTexto && textoV != null) {
+            val idx = caja.indexOfChild(textoV); caja.removeView(textoV)
+            val ch = Estilo.chulito(this)
+            val relleno = estrella(m) + Ui.hora12(m.optLong("creado")) + (if (mio) "  " + (if (ch.leido.length > ch.enviado.length) ch.leido else ch.enviado) else "")
+            textoV.text = android.text.SpannableStringBuilder(m.optString("texto")).append("\u2004\u2004").append(relleno,
+                android.text.style.ForegroundColorSpan(Color.TRANSPARENT), android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE).also {
+                it.setSpan(android.text.style.RelativeSizeSpan(11f / tamLetra), it.length - relleno.length, it.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
+            textoV.maxWidth = (resources.displayMetrics.widthPixels * 0.72f).toInt()
+            caja.addView(FrameLayout(this).apply {
+                addView(textoV, FrameLayout.LayoutParams(-2, -2))
+                addView(pie, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { bottomMargin = -Ui.dp(this@ChatActivity, 1) })
+            }, idx)
+        } else caja.addView(pie, LinearLayout.LayoutParams(-1, -2))
         val cuerpo = if (m.optBoolean("sticker") || m.optBoolean("borrado")) caja else Estilo.conDeco(caja, if (mio) estiloMio else estiloOtro, mio)
         if (!mio && de != null) envoltura.addView(Ui.fila(this).apply {
             gravity = Gravity.BOTTOM
@@ -680,7 +695,8 @@ class ChatActivity : Activity() {
 
     private var fotoCamara: android.net.Uri? = null
     private fun adjuntar(codigo: Int) {
-        if (codigo == 14) {
+        if (codigo == 14) { startActivityForResult(Intent(this, CamaraActivity::class.java), 14); return }
+        if (codigo == -14) {
             val f = java.io.File(java.io.File(cacheDir, "adjuntos").apply { mkdirs() }, "camara_${System.currentTimeMillis()}.jpg")
             val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.archivos", f)
             fotoCamara = uri
@@ -707,7 +723,7 @@ class ChatActivity : Activity() {
         super.onActivityResult(req, res, data)
         if (res != RESULT_OK) return
         if (req == 50 && data != null) { desdePrevia(data); return }
-        val uri = (if (req == 14) fotoCamara else data?.data) ?: return
+        val uri = data?.data ?: (if (req == 14) fotoCamara else null) ?: return
         if (req !in 10..15) return
         if (req == 10 || req == 11 || req == 14 || req == 15) {
             // Vista previa con editor, como WhatsApp
@@ -797,6 +813,7 @@ class ChatActivity : Activity() {
             android.view.MotionEvent.ACTION_MOVE -> if (grabadora != null) {
                 val dx = xInicio - e.rawX; val dy = yInicio - e.rawY
                 candado.translationY = -minOf(dy, Ui.dp(this, 90).toFloat()).coerceAtLeast(0f) / 2
+                pildora?.translationY = -dy.coerceIn(0f, Ui.dp(this, 90).toFloat()) / 2
                 when {
                     dy > Ui.dp(this, 90) -> bloquear()
                     dx > Ui.dp(this, 110) -> { terminarVoz(enviar = false); Ui.aviso(this, "Nota de voz cancelada") }
@@ -808,6 +825,44 @@ class ChatActivity : Activity() {
         }
     }
 
+    // Onda roja que late detrás del micrófono y píldora del candado (como WhatsApp)
+    private var onda: View? = null
+    private var pildora: LinearLayout? = null
+    private var latido: android.animation.ValueAnimator? = null
+    private fun efectosGrabar(si: Boolean) {
+        latido?.cancel(); latido = null
+        onda?.let { raiz.removeView(it) }; onda = null
+        pildora?.let { p -> p.animate().alpha(0f).translationY(Ui.dp(this, 30).toFloat()).setDuration(150).withEndAction { raiz.removeView(p) }.start() }; pildora = null
+        botonEnviar.background = Ui.fondo(if (si) 0xFFFF3B30.toInt() else Ui.ROSA, Ui.dp(this, 24).toFloat())
+        iconoEnviar.setColorFilter(if (si) Color.WHITE else Ui.NEGRO)
+        if (!si) return
+        val pos = IntArray(2); botonEnviar.getLocationInWindow(pos); val rp = IntArray(2); raiz.getLocationInWindow(rp)
+        val cx = pos[0] - rp[0] + botonEnviar.width / 2; val cy = pos[1] - rp[1] + botonEnviar.height / 2
+        val tam = Ui.dp(this, 48)
+        val o = View(this).apply { background = Ui.fondo(0x55FF3B30, tam / 2f) }
+        raiz.addView(o, FrameLayout.LayoutParams(tam, tam).apply { leftMargin = cx - tam / 2; topMargin = cy - tam / 2 })
+        onda = o
+        latido = android.animation.ValueAnimator.ofFloat(1f, 2.1f).apply {
+            duration = 900; repeatCount = android.animation.ValueAnimator.INFINITE
+            addUpdateListener { a -> val v = a.animatedValue as Float; o.scaleX = v; o.scaleY = v; o.alpha = (2.1f - v) / 1.1f }
+            start()
+        }
+        // Píldora con candado y flecha que sube y baja
+        val p = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 10))
+            background = Ui.fondo(0xF21C1C1E.toInt(), Ui.dp(context, 22).toFloat()).apply { setStroke(1, 0x33FFFFFF) }; elevation = 12f
+            addView(Ui.texto(context, "🔓", 16f).apply { gravity = Gravity.CENTER })
+            addView(Ui.texto(context, "⌃", 18f, Ui.GRIS).apply { gravity = Gravity.CENTER
+                animate().translationY(-Ui.dp(context, 5).toFloat()).setDuration(500).withEndAction(object : Runnable { override fun run() {
+                    if (pildora == null) return
+                    animate().translationY(if (translationY < 0) 0f else -Ui.dp(context, 5).toFloat()).setDuration(500).withEndAction(this).start() } }).start() })
+        }
+        val pw = Ui.dp(this, 44); val ph = Ui.dp(this, 86)
+        raiz.addView(p, FrameLayout.LayoutParams(pw, ph).apply { leftMargin = cx - pw / 2; topMargin = cy - tam / 2 - ph - Ui.dp(this@ChatActivity, 16) })
+        p.alpha = 0f; p.translationY = Ui.dp(this, 30).toFloat(); p.animate().alpha(1f).translationY(0f).setDuration(220).start()
+        pildora = p
+    }
+
     /** 🔒 Deslizar hacia arriba: sigue grabando sin tener el dedo encima. */
     private fun bloquear() {
         if (bloqueada) return
@@ -815,6 +870,7 @@ class ChatActivity : Activity() {
         botonEnviar.translationX = 0f
         iconoEnviar.setImageResource(R.drawable.ic_enviar)
         candado.text = "🔒"; candado.animate().translationY(0f).setDuration(150).start()
+        pildora?.let { p -> pildora = null; p.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(180).withEndAction { raiz.removeView(p) }.start() }
         textoCancelar.text = "Toca 🗑 para borrar"
         basura.visibility = View.VISIBLE
         (getSystemService(VIBRATOR_SERVICE) as? android.os.Vibrator)?.vibrate(android.os.VibrationEffect.createOneShot(25, 80))
@@ -837,6 +893,7 @@ class ChatActivity : Activity() {
             archivoVoz = f; inicioVoz = System.currentTimeMillis()
             botonEnviar.animate().scaleX(1.1f).scaleY(1.1f).setDuration(120).start()
             cajaCampo.visibility = View.GONE; botonMas.visibility = View.GONE; cajaGrabando.visibility = View.VISIBLE
+            efectosGrabar(true)
             reloj.post(tic)
             (getSystemService(VIBRATOR_SERVICE) as? android.os.Vibrator)?.vibrate(android.os.VibrationEffect.createOneShot(30, 80))
         } catch (e: Exception) { grabadora?.release(); grabadora = null; Ui.aviso(this, "No pude usar el micrófono") }
@@ -845,10 +902,11 @@ class ChatActivity : Activity() {
     private fun terminarVoz(enviar: Boolean) {
         val g = grabadora ?: return
         grabadora = null; reloj.removeCallbacks(tic)
-        bloqueada = false; basura.visibility = View.GONE; candado.text = "⇡🔓"; candado.translationY = 0f; textoCancelar.text = "‹ desliza para cancelar"
+        bloqueada = false; basura.visibility = View.GONE; candado.text = ""; candado.translationY = 0f; textoCancelar.text = "‹ desliza para cancelar"
         iconoEnviar.setImageResource(if (campo.text.isNullOrBlank()) R.drawable.ic_mic else R.drawable.ic_enviar)
         botonEnviar.animate().scaleX(1f).scaleY(1f).translationX(0f).setDuration(120).start()
         cajaGrabando.visibility = View.GONE; cajaCampo.visibility = View.VISIBLE; botonMas.visibility = View.VISIBLE
+        efectosGrabar(false)
         val dur = System.currentTimeMillis() - inicioVoz
         val ok = try { g.stop(); true } catch (e: Exception) { false }
         g.release()
