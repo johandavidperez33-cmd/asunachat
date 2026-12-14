@@ -33,7 +33,9 @@
         <activity android:name=".InfoChatActivity" />
         <activity android:name=".PerfilActivity" />
         <activity android:name=".LlamadaActivity" android:theme="@style/TemaNegro" android:screenOrientation="portrait"
-            android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTop" />
+            android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTop"
+            android:supportsPictureInPicture="true" android:resizeableActivity="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
         <activity android:name=".BuscarActivity" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".PersonalizarActivity" />
         <activity android:name=".EstadoActivity" android:theme="@style/TemaNegro" />

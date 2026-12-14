@@ -275,6 +275,28 @@ class LlamadaActivity : Activity() {
         super.onNewIntent(i)
         if (entrante && i.getBooleanExtra("contestarYa", false) && i.getIntExtra("llamada", 0) == llamada) contestarDesdeAviso()
     }
+    /** 🪟 Videollamada en ventanita: al salir a otra app (botón de inicio), la llamada sigue en un recuadro flotante. */
+    private fun puedeVentanita() = video && conectada && !terminada && Build.VERSION.SDK_INT >= 26 &&
+        packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    private fun paramsVentanita(): android.app.PictureInPictureParams {
+        val b = android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(9, 16))
+        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(puedeVentanita()).setSeamlessResizeEnabled(true)
+        return b.build()
+    }
+    private fun ventanita() {
+        if (!puedeVentanita()) return
+        try { enterPictureInPictureMode(paramsVentanita()) } catch (_: Exception) { }
+    }
+    override fun onUserLeaveHint() { super.onUserLeaveHint(); if (Build.VERSION.SDK_INT < 31) ventanita() }
+    override fun onPictureInPictureModeChanged(enVentana: Boolean, cfg: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(enVentana, cfg)
+        // En la ventanita solo se ve el video de la otra persona: sin botones ni textos
+        val v = if (enVentana) View.GONE else View.VISIBLE
+        botones.visibility = v; estado.visibility = v; tiempo.visibility = v
+        if (!camaraApagada) cerca.visibility = v
+    }
+    /** Al conectar se avisa a Android que esta pantalla puede pasar sola a ventanita (Android 12+). */
+    private fun activarVentanita() { if (Build.VERSION.SDK_INT >= 31 && puedeVentanita()) try { setPictureInPictureParams(paramsVentanita()) } catch (_: Exception) { } }
     override fun onResume() {
         super.onResume()
         // La pantalla de llamada ya se ve: su propio timbre suena, el de la notificación se quita para no sonar doble
@@ -388,7 +410,7 @@ class LlamadaActivity : Activity() {
     }
 
     private fun alConectar() {
-        conectada = true; pararTimbre(); inicio = System.currentTimeMillis()
+        conectada = true; pararTimbre(); activarVentanita(); inicio = System.currentTimeMillis()
         estado.text = if (video) "" else "En llamada"
         h.post(object : Runnable { override fun run() {
             if (terminada) return
@@ -432,5 +454,5 @@ class LlamadaActivity : Activity() {
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { if (entrante && !conectada) colgar() else moveTaskToBack(true) }
+    override fun onBackPressed() { if (entrante && !conectada) colgar() else if (puedeVentanita()) ventanita() else moveTaskToBack(true) }
 }

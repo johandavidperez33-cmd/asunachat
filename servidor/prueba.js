@@ -313,6 +313,22 @@ servidor.listen(0, async () => {
         const hist = await api('GET', '/api/llamadas', null, b.token);
         revisar(hist.llamadas?.[0]?.otro?.id === ana.id && hist.llamadas[0].video === true, 'historial de llamadas');
         revisar((await api('POST', '/api/llamadas', { para: bea.id }, c.token)).llamada?.id, 'llamada de voz');
+        // ✓✓ Entregado: sin la app conectada no llega; al pedir eventos sí
+        {
+            const pv = (await api('POST', '/api/privado', { usuario: 'caro' }, a.token));
+            const chatId = pv.chat?.id;
+            if (chatId) {
+                const m1 = (await api('POST', `/api/chats/${chatId}/mensajes`, { texto: '¿llegó?' }, a.token)).mensaje;
+                const antes = (await api('GET', `/api/chats/${chatId}`, null, a.token)).chat;
+                revisar(antes.entregadoPorTodos < m1.id, 'sin conexión el mensaje no sale entregado');
+                const ctl2 = new AbortController();
+                fetch(base + '/eventos', { headers: { Authorization: 'Bearer ' + c.token }, signal: ctl2.signal }).catch(() => {});
+                await new Promise(r => setTimeout(r, 300));
+                const desp = (await api('GET', `/api/chats/${chatId}`, null, a.token)).chat;
+                revisar(desp.entregadoPorTodos >= m1.id, 'al conectarse, el mensaje sale entregado (✓✓)');
+                ctl2.abort(); await new Promise(r => setTimeout(r, 100));
+            } else revisar(false, 'crear chat privado para probar entregado');
+        }
         ctl.abort();
     } catch (e) { fallos++; console.log('❌ La prueba explotó:', e); }
     console.log(fallos ? `🔴 ${fallos} fallo(s), ${ok} bien` : `🟢 Todo bien (${ok} revisiones)`);

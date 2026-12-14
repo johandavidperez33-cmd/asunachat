@@ -607,7 +607,7 @@ class MainActivity : Activity() {
             val u = c.optJSONObject("ultimo")
             val vista = if (u == null) "" else {
                 val mio = u.optJSONObject("de")?.optInt("id") == Api.miId
-                val marca = if (mio) (if (u.optInt("id") <= c.optInt("leidoPorTodos")) "✓✓ " else "✓ ") else ""
+                val marca = if (mio) (if (u.optInt("id") <= maxOf(c.optInt("leidoPorTodos"), c.optInt("entregadoPorTodos"))) "✓✓ " else "✓ ") else ""
                 val quien = if (c.optString("tipo") == "grupo" && !mio && u.optJSONObject("de") != null) u.getJSONObject("de").optString("nombre") + ": " else ""
                 marca + quien + resumen(u)
             }

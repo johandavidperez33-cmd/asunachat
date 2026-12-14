@@ -87,7 +87,9 @@ for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez 
     ['chats', "aj_enviar TEXT NOT NULL DEFAULT 'todos'"], ['chats', "aj_editar TEXT NOT NULL DEFAULT 'todos'"],
     ['chats', "aj_agregar TEXT NOT NULL DEFAULT 'admins'"], ['chats', 'aj_aprobar INTEGER NOT NULL DEFAULT 0'], ['chats', 'descripcion TEXT'],
     // 🛡️ Moderación del owner: cuentas suspendidas y estado de cada reporte
-    ['usuarios', 'suspendido INTEGER NOT NULL DEFAULT 0'], ['reportes', "estado TEXT NOT NULL DEFAULT 'pendiente'"], ['reportes', 'chat_id INTEGER']]) {
+    ['usuarios', 'suspendido INTEGER NOT NULL DEFAULT 0'], ['reportes', "estado TEXT NOT NULL DEFAULT 'pendiente'"], ['reportes', 'chat_id INTEGER'],
+    // ✓✓ Hasta qué mensaje le LLEGÓ a cada miembro (aunque no lo haya leído)
+    ['miembros', 'entregado INTEGER NOT NULL DEFAULT 0']]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
 }
 const q = (sql) => db.prepare(sql);
@@ -220,7 +222,21 @@ function guardarMensaje(chatId, usuarioId, texto, foto, sistema = 0, respondeA =
         .run(chatId, usuarioId, texto, foto, sistema, respondeA, arch?.url ?? null, arch?.nombre ?? null, arch?.mime ?? null, arch?.tipo ?? null, arch?.tam ?? null, sticker, unaVez, ahora());
     const m = mensajeParaApp(q('SELECT * FROM mensajes WHERE id = ?').get(r.lastInsertRowid));
     avisarChat(chatId, { tipo: 'mensaje', mensaje: m });
+    // ✓✓ A quien tiene la app conectada el mensaje le llegó en este instante: queda "entregado"
+    if (!sistema) {
+        const llegaron = q('SELECT usuario_id FROM miembros WHERE chat_id = ? AND usuario_id != ?').all(chatId, usuarioId ?? 0).filter(x => conexiones.has(x.usuario_id));
+        for (const x of llegaron) q('UPDATE miembros SET entregado = MAX(entregado, ?) WHERE chat_id = ? AND usuario_id = ?').run(m.id, chatId, x.usuario_id);
+        if (llegaron.length) avisarChat(chatId, { tipo: 'entregado', chat: chatId });
+    }
     return m;
+}
+/** ✓✓ La persona se conectó (abrió la app o volvió el internet): todo lo pendiente de sus chats ya le llegó. */
+function marcarEntregado(uid) {
+    for (const c of q(`SELECT mi.chat_id, (SELECT MAX(id) FROM mensajes WHERE chat_id = mi.chat_id) ultimo FROM miembros mi
+        WHERE mi.usuario_id = ? AND mi.entregado < (SELECT IFNULL(MAX(id), 0) FROM mensajes WHERE chat_id = mi.chat_id)`).all(uid)) {
+        q('UPDATE miembros SET entregado = ? WHERE chat_id = ? AND usuario_id = ?').run(c.ultimo, c.chat_id, uid);
+        avisarChat(c.chat_id, { tipo: 'entregado', chat: c.chat_id });
+    }
 }
 const avisoSistema = (chatId, texto) => guardarMensaje(chatId, null, texto, null, 1);
 
@@ -238,11 +254,13 @@ function chatParaApp(chat, uid) {
     const n = q('SELECT COUNT(*) n FROM miembros WHERE chat_id = ?').get(chat.id).n;
     // ✓✓ Hasta qué mensaje lo leyeron TODOS los demás (mis mensajes con id <= esto salen en azul)
     const leidoPorTodos = q('SELECT MIN(leido) l FROM miembros WHERE chat_id = ? AND usuario_id != ?').get(chat.id, uid).l || 0;
+    // ✓✓ gris: hasta qué mensaje les llegó a TODOS los demás (leer también cuenta como llegar)
+    const entregadoPorTodos = q('SELECT MIN(MAX(entregado, leido)) e FROM miembros WHERE chat_id = ? AND usuario_id != ?').get(chat.id, uid).e || 0;
     const grupo = chat.tipo === 'grupo';
     const ajustes = grupo ? { enviar: chat.aj_enviar || 'todos', editar: chat.aj_editar || 'todos', agregar: chat.aj_agregar || 'admins', aprobar: !!chat.aj_aprobar } : null;
     const solicitudes = grupo && yo?.rol === 'admin' ? q('SELECT COUNT(*) n FROM solicitudes WHERE chat_id = ?').get(chat.id).n : 0;
     return { id: chat.id, tipo: chat.tipo, nombre, foto: chat.tipo === 'privado' ? otro?.foto || null : chat.foto || null,
-        otro, miembros: n, rol: yo ? (esAdmin(chat.id, uid) ? 'admin' : yo.rol) : null, ultimo, sinLeer, leidoPorTodos,
+        otro, miembros: n, rol: yo ? (esAdmin(chat.id, uid) ? 'admin' : yo.rol) : null, ultimo, sinLeer, leidoPorTodos, entregadoPorTodos,
         descripcion: grupo ? chat.descripcion || '' : '', ajustes, solicitudes };
 }
 
@@ -1207,6 +1225,7 @@ const servidor = http.createServer(async (req, res) => {
             if (llega) conexiones.set(yo.id, new Set());
             conexiones.get(yo.id).add(res);
             if (llega) for (const uid of contactosDe(yo.id)) avisar(uid, { tipo: 'presencia', usuario: yo.id, enLinea: true });
+            marcarEntregado(yo.id);
             req.on('close', () => {
                 const s = conexiones.get(yo.id); s?.delete(res);
                 if (s && !s.size) {
