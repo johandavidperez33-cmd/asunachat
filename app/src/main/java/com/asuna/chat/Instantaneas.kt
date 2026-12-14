@@ -105,7 +105,7 @@ class InstantaneasActivity : Activity() {
         // Fotos que siguen, asomadas detrás (pila)
         for (k in minOf(2, recibidas.length() - indice - 1) downTo 1) raiz.addView(View(this).apply {
             background = Ui.fondo(0xFFEDEDED.toInt(), Ui.dp(context, 18).toFloat()); rotation = if (k == 1) 4f else -5f; alpha = 0.5f
-        }, FrameLayout.LayoutParams(-1, -1).apply { setMargins(Ui.dp(this, 34), Ui.dp(this, 120), Ui.dp(this, 34), Ui.dp(this, 190)) })
+        }, FrameLayout.LayoutParams(-1, -1).apply { setMargins(Ui.dp(this@InstantaneasActivity, 34), Ui.dp(this@InstantaneasActivity, 120), Ui.dp(this@InstantaneasActivity, 34), Ui.dp(this@InstantaneasActivity, 190)) })
         val tarjeta = FrameLayout(this).apply {
             background = Ui.fondo(Color.WHITE, Ui.dp(context, 18).toFloat()); setPadding(Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6)); elevation = 14f
             addView(ImageView(context).apply {
@@ -118,7 +118,7 @@ class InstantaneasActivity : Activity() {
                 FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
             setOnClickListener { siguiente(null) }
         }
-        raiz.addView(tarjeta, FrameLayout.LayoutParams(-1, -1).apply { setMargins(Ui.dp(this, 22), Ui.dp(this, 110), Ui.dp(this, 22), Ui.dp(this, 180)) })
+        raiz.addView(tarjeta, FrameLayout.LayoutParams(-1, -1).apply { setMargins(Ui.dp(this@InstantaneasActivity, 22), Ui.dp(this@InstantaneasActivity, 110), Ui.dp(this@InstantaneasActivity, 22), Ui.dp(this@InstantaneasActivity, 180)) })
         tarjeta.alpha = 0f; tarjeta.scaleX = 0.9f; tarjeta.scaleY = 0.9f; tarjeta.rotation = -3f
         tarjeta.animate().alpha(1f).scaleX(1f).scaleY(1f).rotation(0f).setDuration(260).setInterpolator(OvershootInterpolator(0.8f)).start()
 
