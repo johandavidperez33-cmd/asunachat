@@ -177,7 +177,8 @@ class MainActivity : Activity() {
             cache.getString("chats", null)?.let { ultimosChats = JSONArray(it) }
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
             pintarLista(); pintarHistorias(ultimasHistorias)
-        } catch (_: Exception) {} Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar() } }
+        } catch (_: Exception) {}
+        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar() } }
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente) }
 
     private fun cargar() { cargarHistorias(); cargarChats() }
