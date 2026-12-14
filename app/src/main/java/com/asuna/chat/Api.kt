@@ -12,7 +12,7 @@ import java.net.URL
 /** Conversación con el servidor de AsunaChat. */
 object Api {
     /** "local" = modo prueba: el servidor vive dentro del celular (sin internet). */
-    const val SERVIDOR_POR_DEFECTO = "local"
+    const val SERVIDOR_POR_DEFECTO = "https://chat.162-35-44-231.sslip.io"
     lateinit var prefs: SharedPreferences
 
     fun iniciar(c: Context) {
