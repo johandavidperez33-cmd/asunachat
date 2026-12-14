@@ -292,6 +292,11 @@ class ChatActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { if (mio) leftMargin = Ui.dp(context, 50) else rightMargin = Ui.dp(context, 50) }
         }
         if (m.optBoolean("sticker")) caja.apply { background = null; setPadding(0, 0, 0, 0) }
+        // 🖼️ Foto o video como WhatsApp: la imagen casi llena la burbuja (borde de 3 dp)
+        val fotoM = m.optString("foto").takeIf { !m.isNull("foto") && it.isNotEmpty() }
+        val esMedia = fotoM != null && !m.optBoolean("sticker") && !m.optBoolean("unaVez") && !m.optBoolean("borrado")
+        if (esMedia) { val t = if (wa) Estilo.cola(this) else 0; val b = Ui.dp(this, 3)
+            caja.setPadding(b + (if (mio) 0 else t), b, b + (if (mio) t else 0), b) }
         val tinta = (if (mio) estiloMio else estiloOtro).texto
         if (!mio && chat.optString("tipo") == "grupo" && de != null) caja.addView(Ui.texto(this, de.optString("nombre"), 13f, Ui.colorNombre(de.optString("nombre")), true))
         m.optJSONObject("responde")?.let { r ->
@@ -339,6 +344,7 @@ class ChatActivity : Activity() {
             } else if (foto != null && m.optJSONObject("archivo")?.optString("tipo") == "video") {
                 val a = m.getJSONObject("archivo")
                 caja.addView(FrameLayout(this).apply {
+                    tag = "medio"; background = Ui.fondo(0xFF000000.toInt(), Ui.dp(context, 7).toFloat()); clipToOutline = true
                     addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this, foto, 720) }, FrameLayout.LayoutParams(-1, -1))
                     addView(FrameLayout(context).apply {
                         background = Ui.fondo(0x99000000.toInt(), Ui.dp(context, 28).toFloat())
@@ -348,14 +354,16 @@ class ChatActivity : Activity() {
                         background = Ui.fondo(0x88000000.toInt(), Ui.dp(context, 8).toFloat()); setPadding(Ui.dp(context, 6), Ui.dp(context, 2), Ui.dp(context, 6), Ui.dp(context, 2))
                     }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(Ui.dp(context, 6), 0, 0, Ui.dp(context, 6)) })
                     setOnClickListener { startActivity(Intent(this@ChatActivity, VideoActivity::class.java).putExtra("url", a.optString("url"))) }
-                }, LinearLayout.LayoutParams(Ui.dp(this, 240), Ui.dp(this, 260)))
-            } else if (foto != null) caja.addView(ImageView(this).apply {
-                adjustViewBounds = true; maxHeight = Ui.dp(context, 320); scaleType = ImageView.ScaleType.CENTER_CROP
-                layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 240), -2)
-                minimumHeight = Ui.dp(context, 140)
-                Imagenes.poner(this, foto, 720)
+                }, LinearLayout.LayoutParams(Ui.dp(this, 250), Ui.dp(this, 300)))
+            } else if (foto != null) caja.addView(FrameLayout(this).apply {
+                tag = "medio"; background = Ui.fondo(0xFF1A1A1A.toInt(), Ui.dp(context, 7).toFloat()); clipToOutline = true
+                addView(ImageView(context).apply {
+                    adjustViewBounds = true; maxHeight = Ui.dp(context, 340); scaleType = ImageView.ScaleType.CENTER_CROP
+                    minimumHeight = Ui.dp(context, 150)
+                    Imagenes.poner(this, foto, 900)
+                }, FrameLayout.LayoutParams(-1, -2))
                 setOnClickListener { startActivity(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto)) }
-            })
+            }, LinearLayout.LayoutParams(Ui.dp(this, 250), -2))
             if (!m.optBoolean("sticker")) m.optJSONObject("archivo")?.let { a ->
                 when {
                     a.optString("tipo") == "video" && foto != null -> {}
@@ -363,7 +371,8 @@ class ChatActivity : Activity() {
                     else -> caja.addView(vistaArchivo(a, tinta))
                 }
             }
-            if (m.optString("texto").isNotEmpty()) caja.addView(Ui.texto(this, m.optString("texto"), tamLetra, tinta).apply { typeface = letra; tag = "texto"; setLineSpacing(0f, 1.05f) })
+            if (m.optString("texto").isNotEmpty()) caja.addView(Ui.texto(this, m.optString("texto"), tamLetra, tinta).apply { typeface = letra; tag = "texto"; setLineSpacing(0f, 1.05f)
+                if (esMedia) { maxWidth = Ui.dp(context, 244); setPadding(Ui.dp(context, 6), Ui.dp(context, 5), Ui.dp(context, 6), 0) } })
             Traductor.hechas[m.optInt("id")]?.let { tr ->
                 caja.addView(Ui.texto(this, "🌐 $tr", tamLetra - 2f, (tinta and 0x00FFFFFF) or 0xCC000000.toInt()).apply {
                     setTypeface(letra, android.graphics.Typeface.ITALIC); setPadding(0, Ui.dp(context, 4), 0, 0) })
@@ -385,7 +394,14 @@ class ChatActivity : Activity() {
                 addView(textoV, FrameLayout.LayoutParams(-2, -2))
                 addView(pie, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { bottomMargin = -Ui.dp(this@ChatActivity, 1) })
             }, idx)
-        } else caja.addView(pie, LinearLayout.LayoutParams(-1, -2))
+        } else if (esMedia && m.optString("texto").isEmpty() && caja.findViewWithTag<FrameLayout>("medio") != null) {
+            // Hora y chulitos encima de la foto, abajo a la derecha (con sombra suave), como WhatsApp
+            val medio = caja.findViewWithTag<FrameLayout>("medio")
+            medio.addView(View(this).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0x88000000.toInt(), 0)) },
+                FrameLayout.LayoutParams(-1, Ui.dp(this, 36), Gravity.BOTTOM))
+            pie.setTextColor(Color.WHITE); pie.setShadowLayer(3f, 0f, 1f, 0x99000000.toInt())
+            medio.addView(pie, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, Ui.dp(this@ChatActivity, 8), Ui.dp(this@ChatActivity, 5)) })
+        } else caja.addView(pie, LinearLayout.LayoutParams(-1, -2).apply { if (esMedia) { rightMargin = Ui.dp(this@ChatActivity, 6); bottomMargin = Ui.dp(this@ChatActivity, 2) } })
         val cuerpo = if (m.optBoolean("sticker") || m.optBoolean("borrado")) caja else Estilo.conDeco(caja, if (mio) estiloMio else estiloOtro, mio)
         if (!mio && de != null) envoltura.addView(Ui.fila(this).apply {
             gravity = Gravity.BOTTOM
@@ -604,7 +620,7 @@ class ChatActivity : Activity() {
         // ⚡ El texto sale al instante con 🕓 mientras el servidor lo recibe
         val temporal = if (foto == null && archivo == null) burbuja(JSONObject().put("id", -1).put("texto", texto).put("de", Api.yo)
             .put("creado", System.currentTimeMillis()).put("foto", JSONObject.NULL)).also { v ->
-            v.findViewWithTag<TextView>("pie")?.append(" 🕓"); lista.addView(v); bajar() } else null
+            v.findViewWithTag<TextView>("pie")?.append(" 🕓"); lista.addView(v); bajar() } else if (foto != null) mediaEnviando(foto, texto, archivo?.tipo == "video") else null
         Thread {
             try {
                 val r = Api.post("/api/chats/$chatId/mensajes", "texto" to texto, "foto" to foto, "responde_a" to (if (resp > 0) resp else null),
@@ -613,12 +629,39 @@ class ChatActivity : Activity() {
             } catch (e: Exception) {
                 runOnUiThread {
                     temporal?.findViewWithTag<TextView>("pie")?.let { it.text = "⚠️ No enviado · toca para reintentar"; it.setTextColor(0xFFFF6B6B.toInt()) }
-                    temporal?.setOnClickListener { lista.removeView(temporal); enviar(texto, null) }
+                    temporal?.setOnClickListener { lista.removeView(temporal); enviar(texto, foto, archivo, veces) }
                     if (temporal == null) Ui.aviso(this, (e as? Api.Error)?.message ?: "Sin conexión")
                 }
             }
         }.start()
     }
+
+    /** 📤 Foto o video saliendo: se ve de una vez, borrosa con el circulito de carga, como WhatsApp. */
+    private fun mediaEnviando(b64: String, texto: String, video: Boolean): View? = try {
+        val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+        val op = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, op)
+        op.inSampleSize = maxOf(1, maxOf(op.outWidth, op.outHeight) / 900); op.inJustDecodeBounds = false
+        val bm = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, op)
+        val envoltura = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, 4) } }
+        val b = Ui.dp(this, 3)
+        val caja = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = Estilo.whatsapp(context, estiloMio, true, false); setPadding(b, b, b, b)
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = Ui.dp(context, 50) } }
+        caja.addView(FrameLayout(this).apply {
+            background = Ui.fondo(0xFF000000.toInt(), Ui.dp(context, 7).toFloat()); clipToOutline = true
+            addView(ImageView(context).apply { setImageBitmap(bm); adjustViewBounds = true; maxHeight = Ui.dp(context, 340); scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0.55f },
+                FrameLayout.LayoutParams(-1, -2))
+            addView(FrameLayout(context).apply { background = Ui.fondo(0x99000000.toInt(), Ui.dp(context, 26).toFloat())
+                addView(ProgressBar(context).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE) },
+                    FrameLayout.LayoutParams(Ui.dp(context, 34), Ui.dp(context, 34), Gravity.CENTER)) },
+                FrameLayout.LayoutParams(Ui.dp(context, 52), Ui.dp(context, 52), Gravity.CENTER))
+            if (video) addView(Ui.texto(context, "🎥 Enviando…", 11f, Color.WHITE), FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(Ui.dp(context, 8), 0, 0, Ui.dp(context, 6)) })
+        }, LinearLayout.LayoutParams(Ui.dp(this, 250), -2))
+        if (texto.isNotEmpty()) caja.addView(Ui.texto(this, texto, tamLetra, estiloMio.texto).apply { setPadding(Ui.dp(context, 6), Ui.dp(context, 5), Ui.dp(context, 6), Ui.dp(context, 3)); maxWidth = Ui.dp(context, 244) })
+        caja.addView(Ui.texto(this, "🕓", 11f, estiloMio.texto).apply { gravity = Gravity.END; tag = "pie"; setPadding(0, 0, Ui.dp(context, 6), Ui.dp(context, 2)) }, LinearLayout.LayoutParams(-1, -2))
+        envoltura.addView(caja); lista.addView(envoltura); bajar(); envoltura
+    } catch (_: Throwable) { null }
 
     // ---------- 📎 Adjuntar: imagen, video, audio o documento ----------
     class Adjunto(val base64: String, val nombre: String, val mime: String, val tipo: String)

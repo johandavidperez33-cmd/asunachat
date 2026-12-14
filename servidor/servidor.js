@@ -386,14 +386,26 @@ async function preguntarIA(historial) {
 
 // 🎤 Notas de voz → texto (Groq Whisper o Gemini). Se recuerda para no transcribir dos veces.
 const transcripciones = new Map();
+function aMp3(origen) {
+    return new Promise(listo => {
+        try {
+            require('child_process').execFile('ffmpeg', ['-v', 'error', '-i', origen, '-ac', '1', '-ar', '16000', '-b:a', '48k', '-f', 'mp3', 'pipe:1'],
+                { encoding: 'buffer', maxBuffer: 30 * 1024 * 1024, timeout: 60000 }, (e, salida) => listo(!e && salida?.length ? salida : null));
+        } catch { listo(null); }
+    });
+}
 async function transcribir(f) {
     if (transcripciones.has(f.id)) return transcripciones.get(f.id);
     let t = null;
-    const datos = fs.readFileSync(path.join(ARCHIVOS, f.archivo));
+    let datos = fs.readFileSync(path.join(ARCHIVOS, f.archivo));
+    let mime = f.archivo_mime || 'audio/mp4', nombre = f.archivo_nombre || 'voz.m4a';
+    // 🎧 Se pasa a MP3 (lo entienden todas las IA). Si no hay ffmpeg, se manda tal cual.
+    const mp3 = await aMp3(path.join(ARCHIVOS, f.archivo));
+    if (mp3) { datos = mp3; mime = 'audio/mpeg'; nombre = 'voz.mp3'; }
     try {
         if (process.env.GROQ_API_KEY) {
             const fd = new FormData();
-            fd.append('file', new Blob([datos], { type: f.archivo_mime || 'audio/mp4' }), f.archivo_nombre || 'voz.m4a');
+            fd.append('file', new Blob([datos], { type: mime }), nombre);
             fd.append('model', 'whisper-large-v3-turbo');
             const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', { method: 'POST', body: fd,
                 headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}` }, signal: AbortSignal.timeout(60000) });
@@ -403,8 +415,17 @@ async function transcribir(f) {
             const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(60000),
                 body: JSON.stringify({ contents: [{ parts: [{ text: 'Transcribe exactamente este audio. Responde solo con el texto dicho.' },
-                    { inline_data: { mime_type: f.archivo_mime || 'audio/mp4', data: datos.toString('base64') } }] }] }) });
+                    { inline_data: { mime_type: mime, data: datos.toString('base64') } }] }] }) });
             t = (await r.json().catch(() => null))?.candidates?.[0]?.content?.parts?.map(x => x.text).join('').trim() || null;
+        }
+        // Gratis y sin clave: Pollinations (modelo con oído). Necesita el audio en MP3.
+        for (let i = 0; !t && mp3 && i < 2; i++) {
+            const r = await fetch('https://text.pollinations.ai/openai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(90000),
+                body: JSON.stringify({ model: 'openai-audio', messages: [{ role: 'user', content: [
+                    { type: 'text', text: 'Transcribe exactamente lo que se dice en este audio, en su idioma. Responde solo con el texto dicho, sin comentarios.' },
+                    { type: 'input_audio', input_audio: { data: datos.toString('base64'), format: 'mp3' } }] }] }) }).catch(() => null);
+            t = (await r?.json().catch(() => null))?.choices?.[0]?.message?.content?.trim() || null;
+            if (!t) await new Promise(r => setTimeout(r, 8000));
         }
     } catch { /* sin transcripción */ }
     if (t) transcripciones.set(f.id, t);

@@ -9,7 +9,7 @@ REPO="https://github.com/johandavidperez33-cmd/asunachat.git"
 [ "$(id -u)" = 0 ] || { echo "❌ Corre esto como root"; exit 1; }
 
 echo "📦 Paquetes básicos…"
-apt-get update -qq && apt-get install -y -qq curl git ca-certificates >/dev/null
+apt-get update -qq && apt-get install -y -qq curl git ca-certificates ffmpeg >/dev/null
 
 # Node 22 o más nuevo (trae SQLite incluido)
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 22 ]; then

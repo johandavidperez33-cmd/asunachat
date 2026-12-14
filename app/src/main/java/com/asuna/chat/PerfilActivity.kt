@@ -43,13 +43,6 @@ class PerfilActivity : Activity() {
         }
         col.addView(guardar); Ui.margen(guardar, this, arriba = 16)
 
-        val serv = Ui.boton(this, "🌐 Servidor: ${Api.servidor}", false) {
-            val c = Ui.campo(this, "http://…:8200").apply { setText(Api.servidor) }
-            AlertDialog.Builder(this).setTitle("Servidor").setView(Ui.columna(this).apply { addView(c) })
-                .setPositiveButton("Guardar") { _, _ -> Api.servidor = c.text.toString(); Eventos.parar(); Eventos.iniciar(this); pintar() }
-                .setNegativeButton("Cancelar", null).show()
-        }
-        col.addView(serv); Ui.margen(serv, this, arriba = 28)
         if (Api.esLocal) {
             val borrar = Ui.boton(this, "🧪 Reiniciar modo prueba (borra todo)", false) {
                 AlertDialog.Builder(this).setMessage("Se borran las cuentas, chats y estados del modo prueba. ¿Seguir?").setPositiveButton("Borrar") { _, _ ->
@@ -57,10 +50,27 @@ class PerfilActivity : Activity() {
                     startActivity(Intent(this, EntrarActivity::class.java)); finishAffinity()
                 }.setNegativeButton("Cancelar", null).show()
             }
-            col.addView(borrar); Ui.margen(borrar, this, arriba = 10)
+            col.addView(borrar); Ui.margen(borrar, this, arriba = 28)
         }
-        val act = Ui.boton(this, "🔄 Buscar actualización (v${BuildConfig.VERSION_NAME})", false) { Actualizador.revisar(this, true) }
-        col.addView(act); Ui.margen(act, this, arriba = 10)
+        // 🔄 Tarjeta moderna de actualización
+        val act = Ui.fila(this).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL; isClickable = true
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF),
+                Ui.fondo(0xFF1C1C1E.toInt(), Ui.dp(context, 18).toFloat()).apply { setStroke(1, 0x22FFFFFF) }, null)
+            setPadding(Ui.dp(context, 16), Ui.dp(context, 14), Ui.dp(context, 16), Ui.dp(context, 14))
+            addView(android.widget.FrameLayout(context).apply {
+                background = Ui.fondo(android.graphics.Color.WHITE, Ui.dp(context, 14).toFloat())
+                addView(Ui.icono(context, R.drawable.ic_refrescar, Ui.NEGRO, 22), android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER))
+            }, android.widget.LinearLayout.LayoutParams(Ui.dp(this@PerfilActivity, 44), Ui.dp(this@PerfilActivity, 44)))
+            addView(Ui.columna(context, 0).apply {
+                setPadding(Ui.dp(context, 14), 0, 0, 0)
+                addView(Ui.texto(context, "Actualizaciones", 16f, android.graphics.Color.WHITE, true))
+                addView(Ui.texto(context, "Versión ${BuildConfig.VERSION_NAME} · toca para buscar", 13f, Ui.GRIS))
+            }, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Ui.texto(context, "›", 26f, Ui.GRIS))
+            setOnClickListener { Ui.aviso(this@PerfilActivity, "Buscando…"); Actualizador.revisar(this@PerfilActivity, true) }
+        }
+        col.addView(act, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(act, this, arriba = 28)
         val salir = Ui.boton(this, "Cerrar sesión", false) {
             AlertDialog.Builder(this).setMessage("¿Cerrar sesión en este celular?").setPositiveButton("Cerrar") { _, _ ->
                 Thread { try { Api.post("/api/salir") } catch (_: Exception) {} }.start()
