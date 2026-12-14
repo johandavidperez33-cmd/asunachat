@@ -39,8 +39,10 @@ class InfoChatActivity : Activity() {
         val fotoChat = chat.optString("foto").takeIf { !chat.isNull("foto") && it.isNotEmpty() }
         av.setOnClickListener {
             val ver = { if (fotoChat != null) startActivity(Intent(this, FotoActivity::class.java).putExtra("foto", fotoChat)) else Ui.aviso(this, "Sin foto de perfil") }
-            if (grupo && admin) AlertDialog.Builder(this).setItems(arrayOf("👁 Ver foto", "📷 Cambiar foto")) { _, i ->
-                if (i == 0) ver() else startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 6) }.show()
+            if (grupo && admin) Ui.hojaCirculos(this, listOf(
+                Triple(R.drawable.ic_info, "Ver foto") { ver() },
+                Triple(R.drawable.ic_cam, "Cámara") { startActivityForResult(Intent(this, CamaraActivity::class.java), 6) },
+                Triple(R.drawable.ic_img, "Galería") { startActivityForResult(Intent(Intent.ACTION_PICK).setType("image/*"), 6) }))
             else ver()
         }
         col.addView(av)
@@ -207,7 +209,7 @@ class InfoChatActivity : Activity() {
         super.onActivityResult(req, res, data)
         val uri = data?.data ?: return
         if (req == 6 && res == RESULT_OK) enFondo({
-            val b64 = Ui.fotoEnBase64(this, uri, 640) ?: throw Api.Error(0, "No pude leer esa foto")
+            val b64 = Ui.fotoEnBase64(this, uri, 1440) ?: throw Api.Error(0, "No pude leer esa foto")
             Api.post("/api/chats/$chatId/foto", "foto" to b64)
         }) { cargar() }
     }

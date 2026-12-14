@@ -38,6 +38,7 @@ class PreviaActivity : Activity() {
         setOnClickListener { hacer(this) }
     }
     private var editorVideo: EditorVideo? = null
+    private var herramientas2: View? = null
     private var recorte = 0          // 0 original · 1 cuadrado · 2 4:5 · 3 9:16
     private var original: Bitmap? = null
     private val nombresRecorte = listOf("Original", "1:1", "4:5", "9:16")
@@ -60,6 +61,74 @@ class PreviaActivity : Activity() {
         fun grosor() = pincel.strokeWidth
     }
 
+    /** 🎨 Capa encima de la foto o el video: dibujo + emojis, stickers y textos que se mueven y agrandan. */
+    private lateinit var capa: FrameLayout
+
+    /** Pega algo que se arrastra con un dedo, se agranda/gira con dos y se borra manteniéndolo presionado. */
+    private fun pegar(v: View) {
+        capa.addView(v, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        v.scaleX = 0.2f; v.scaleY = 0.2f; v.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(android.view.animation.OvershootInterpolator()).start()
+        var x0 = 0f; var y0 = 0f; var d0 = 0f; var a0 = 0f; var s0 = 1f; var r0 = 0f
+        val borrar = Runnable { v.animate().scaleX(0f).scaleY(0f).setDuration(160).withEndAction { capa.removeView(v) }.start(); Ui.aviso(this, "Quitado") }
+        v.setOnTouchListener { _, e ->
+            fun dist() = Math.hypot((e.getX(0) - e.getX(1)).toDouble(), (e.getY(0) - e.getY(1)).toDouble()).toFloat()
+            fun ang() = Math.toDegrees(Math.atan2((e.getY(1) - e.getY(0)).toDouble(), (e.getX(1) - e.getX(0)).toDouble())).toFloat()
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { x0 = e.rawX - v.translationX; y0 = e.rawY - v.translationY; v.bringToFront(); v.postDelayed(borrar, 700) }
+                MotionEvent.ACTION_POINTER_DOWN -> { v.removeCallbacks(borrar); if (e.pointerCount == 2) { d0 = dist(); a0 = ang(); s0 = v.scaleX; r0 = v.rotation } }
+                MotionEvent.ACTION_MOVE -> {
+                    if (Math.abs(e.rawX - x0 - v.translationX) > 12 || Math.abs(e.rawY - y0 - v.translationY) > 12) v.removeCallbacks(borrar)
+                    if (e.pointerCount >= 2 && d0 > 0) { val s = (s0 * dist() / d0).coerceIn(0.3f, 6f); v.scaleX = s; v.scaleY = s; v.rotation = r0 + ang() - a0 }
+                    else if (e.pointerCount == 1) { v.translationX = e.rawX - x0; v.translationY = e.rawY - y0 }
+                }
+                MotionEvent.ACTION_POINTER_UP -> { d0 = 0f; val q = if (e.actionIndex == 0) 1 else 0; x0 = e.getRawX(q) - v.translationX; y0 = e.getRawY(q) - v.translationY }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.removeCallbacks(borrar)
+            }
+            true
+        }
+    }
+
+    private fun ponerEmoji() {
+        val grilla = android.widget.GridLayout(this).apply { columnCount = 7 }
+        val d = Ui.dialogo(this, "😀 Emojis", android.widget.ScrollView(this).apply { addView(grilla) }, secundario = "Cerrar", alto = 380)
+        for (g in Emojis.grupos(this)) for (em in g.emojis) grilla.addView(Ui.texto(this, em, 28f).apply {
+            gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 4), 0, Ui.dp(context, 4))
+            layoutParams = android.widget.GridLayout.LayoutParams().apply { width = Ui.dp(context, 44) }
+            setOnClickListener { d.dismiss(); pegar(Ui.texto(this@PreviaActivity, em, 70f)) } })
+    }
+
+    private fun ponerSticker() {
+        val grilla = android.widget.GridLayout(this).apply { columnCount = 4 }
+        val d = Ui.dialogo(this, "🏷️ Stickers", android.widget.ScrollView(this).apply { addView(grilla) }, secundario = "Cerrar", alto = 380)
+        for (id in Stickers.todos(this)) grilla.addView(ImageView(this).apply {
+            setImageBitmap(Stickers.imagen(context, id)); setPadding(Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6))
+            layoutParams = android.widget.GridLayout.LayoutParams().apply { width = Ui.dp(context, 70); height = Ui.dp(context, 70) }
+            setOnClickListener { d.dismiss(); pegar(ImageView(this@PreviaActivity).apply { setImageBitmap(Stickers.imagen(context, id))
+                layoutParams = FrameLayout.LayoutParams(Ui.dp(context, 150), Ui.dp(context, 150), Gravity.CENTER) }) } })
+    }
+
+    private fun ponerTexto() {
+        val campoT = Ui.campo(this, "Escribe algo…")
+        var color = Color.WHITE
+        val fila = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 12), 0, 0) }
+        for (c in listOf(Color.WHITE, Color.BLACK, 0xFFFF3B30.toInt(), 0xFFFFCC00.toInt(), 0xFF34C759.toInt(), 0xFF0A84FF.toInt(), 0xFFFF6FAE.toInt()))
+            fila.addView(View(this).apply { background = Ui.fondo(c, Ui.dp(context, 13).toFloat(), Color.WHITE); setOnClickListener { color = c; campoT.setTextColor(if (c == Color.BLACK) Color.WHITE else c) } },
+                LinearLayout.LayoutParams(Ui.dp(this, 26), Ui.dp(this, 26)).apply { rightMargin = Ui.dp(this@PreviaActivity, 8) })
+        Ui.dialogo(this, "Aa  Texto", Ui.columna(this).apply { addView(campoT); addView(fila) }, "Poner", alPrimario = {
+            val t = campoT.text.toString().trim()
+            if (t.isNotEmpty()) pegar(Ui.texto(this, t, 34f, color, true).apply { gravity = Gravity.CENTER; setShadowLayer(8f, 0f, 2f, if (color == Color.BLACK) 0x88FFFFFF.toInt() else 0xCC000000.toInt()) })
+        })
+    }
+
+    /** Pinta la capa (dibujos + pegados) recortada a la zona de la foto/video. */
+    private fun capaRecortada(zona: android.graphics.RectF): Bitmap? {
+        if (lienzo.trazos.isEmpty() && capa.childCount <= 1) return null
+        if (zona.width() < 2 || zona.height() < 2) return null
+        val b = Bitmap.createBitmap(zona.width().toInt(), zona.height().toInt(), Bitmap.Config.ARGB_8888)
+        val cv = Canvas(b); cv.translate(-zona.left, -zona.top); capa.draw(cv)
+        return b
+    }
+
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Api.iniciar(this)
@@ -68,14 +137,16 @@ class PreviaActivity : Activity() {
         veces = intent.getIntExtra("veces", 0)
         val raiz = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
+        lienzo = Dibujo(this)
+        capa = FrameLayout(this).apply { addView(lienzo, FrameLayout.LayoutParams(-1, -1)) }
         if (esVideo) {
             editorVideo = EditorVideo(this, uri)
             raiz.addView(editorVideo!!.vista, FrameLayout.LayoutParams(-1, -1))
+            raiz.addView(capa, FrameLayout.LayoutParams(-1, -1))
         } else {
             imagen = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
             raiz.addView(imagen, FrameLayout.LayoutParams(-1, -1))
-            lienzo = Dibujo(this)
-            raiz.addView(lienzo, FrameLayout.LayoutParams(-1, -1))
+            raiz.addView(capa, FrameLayout.LayoutParams(-1, -1))
             enFondo({ cargar(uri) }) { b -> original = b; base = b; imagen.setImageBitmap(b); imagen.alpha = 0f; imagen.animate().alpha(1f).setDuration(250).start() }
         }
 
@@ -112,6 +183,8 @@ class PreviaActivity : Activity() {
             recBtn.setOnClickListener { recorte = (recorte + 1) % 4; aplicarRecorte(); Ui.aviso(this, "Recorte: " + nombresRecorte[recorte]) }
             arriba.addView(recBtn)
             arriba.addView(herramienta("⟳") { girar() })
+        }
+        run {
             val lapiz = herramienta("✎") { }
             lapiz.setOnClickListener {
                 lienzo.activo = !lienzo.activo; lapiz.alpha = if (lienzo.activo) 1f else 0.6f
@@ -121,6 +194,9 @@ class PreviaActivity : Activity() {
             lapiz.alpha = 0.6f
             arriba.addView(lapiz)
             arriba.addView(herramienta("↶") { lienzo.trazos.removeLastOrNull(); lienzo.invalidate() })
+            val pegados = Ui.fila(this).apply { gravity = Gravity.END; setPadding(Ui.dp(context, 10), Ui.dp(context, 8), Ui.dp(context, 10), 0) }
+            pegados.addView(herramienta("😀") { ponerEmoji() }); pegados.addView(herramienta("🏷") { ponerSticker() }); pegados.addView(herramienta("Aa") { ponerTexto() })
+            herramientas2 = pegados
             for (c in listOf(Color.WHITE, Color.BLACK, 0xFFFF3B30.toInt(), 0xFFFFCC00.toInt(), 0xFF34C759.toInt(), 0xFF0A84FF.toInt(), 0xFFFF6FAE.toInt(), 0xFFAF52DE.toInt())) {
                 colores.addView(View(this).apply {
                     background = Ui.fondo(c, Ui.dp(context, 13).toFloat(), Color.WHITE)
@@ -128,7 +204,8 @@ class PreviaActivity : Activity() {
                 }, LinearLayout.LayoutParams(Ui.dp(this, 26), Ui.dp(this, 26)).apply { setMargins(Ui.dp(this@PreviaActivity, 5), 0, Ui.dp(this@PreviaActivity, 5), 0) })
             }
         }
-        val cabeza = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(arriba, LinearLayout.LayoutParams(-1, -2)); addView(colores, LinearLayout.LayoutParams(-1, -2)) }
+        val cabeza = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(arriba, LinearLayout.LayoutParams(-1, -2))
+            herramientas2?.let { addView(it, LinearLayout.LayoutParams(-1, -2)) }; addView(colores, LinearLayout.LayoutParams(-1, -2)) }
         raiz.addView(cabeza, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
         // Abajo: texto + 1/2 veces + enviar
@@ -212,24 +289,21 @@ class PreviaActivity : Activity() {
         if (esVideo) {
             val ed = editorVideo ?: return
             Ui.aviso(this, if (ed.cambiado()) "Preparando video…" else "Enviando…")
+            val dibujo = capaRecortada(ed.rectVisible())
             enFondo({ ed.exportar() }) { u ->
                 val fin = { v: android.net.Uri -> setResult(RESULT_OK, res.setData(v).putExtra("video", true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish() }
-                if (calidadVideo == 0) fin(u) else Convertidor.convertir(this, u, listOf(0, 1080, 720, 480)[calidadVideo], fin)
+                if (calidadVideo == 0 && dibujo == null) fin(u) else Convertidor.convertir(this, u, listOf(0, 1080, 720, 480)[calidadVideo], fin, dibujo)
             }
             return
         }
         val b = base ?: return
         Ui.aviso(this, "Preparando…")
-        val trazos = lienzo.trazos.toList(); val grosor = lienzo.grosor()
-        val inversa = Matrix().also { imagen.imageMatrix.invert(it) }
+        // Zona donde se ve la foto en la pantalla → ahí se recorta la capa y se estira al tamaño real
+        val zona = android.graphics.RectF(0f, 0f, b.width.toFloat(), b.height.toFloat()).also { imagen.imageMatrix.mapRect(it); it.offset(imagen.left.toFloat(), imagen.top.toFloat()) }
+        val dibujo = capaRecortada(zona)
         enFondo({
             var final = b.copy(Bitmap.Config.ARGB_8888, true)
-            if (trazos.isNotEmpty()) {
-                val cv = Canvas(final)
-                val esc = FloatArray(9).also { inversa.getValues(it) }[0]
-                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = grosor * esc; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
-                for ((path, col) in trazos) { p.color = col; cv.drawPath(Path(path).apply { transform(inversa) }, p) }
-            }
+            if (dibujo != null) Canvas(final).drawBitmap(dibujo, null, android.graphics.Rect(0, 0, final.width, final.height), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
             val lado = listOf(1600f, 2560f, 3840f)[calidad]
             val e = minOf(1f, lado / maxOf(final.width, final.height)); if (e < 1f) final = Bitmap.createScaledBitmap(final, (final.width * e).toInt(), (final.height * e).toInt(), true)
             val f = java.io.File(cacheDir, "previa_${System.currentTimeMillis()}.jpg")

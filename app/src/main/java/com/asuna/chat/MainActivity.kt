@@ -628,14 +628,11 @@ class MainActivity : Activity() {
         col.addView(campo)
         fun guardar(t: String) = enFondo({ Api.post("/api/yo/nota", "nota" to t).getJSONObject("yo") }) {
             Api.yo = it; Ui.aviso(this, if (t.isEmpty()) "Nota quitada" else "💭 Nota publicada"); pintarHistorias(ultimasHistorias) }
-        val d = AlertDialog.Builder(this).setTitle("💭 Tu nota").setView(col)
-            .setPositiveButton("Compartir") { _, _ -> guardar(campo.text.toString().trim()) }
-            .setNegativeButton("Cancelar", null)
-        if (actual.isNotEmpty()) d.setNeutralButton("Quitar") { _, _ -> guardar("") }
+        var dialogo: android.app.Dialog? = null
+        if (actual.isNotEmpty()) col.addView(Ui.boton(this, "Quitar nota", false) { dialogo?.dismiss(); guardar("") }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 10) })
         // 📸 Instantánea (foto rápida que dura 24 h)
         val tengo = inst(Api.yo) != null
         val filaInst = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 14), 0, 0) }
-        var dialogo: AlertDialog? = null
         filaInst.addView(Ui.boton(this, "📸 Instantánea") { dialogo?.dismiss(); startActivityForResult(Intent(this, CamaraActivity::class.java), 31) }, LinearLayout.LayoutParams(0, -2, 1f))
         filaInst.addView(Ui.boton(this, "🖼️ Galería", false) { dialogo?.dismiss()
             startActivityForResult(Intent(Intent.ACTION_PICK).setType("image/*"), 31) }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = Ui.dp(this@MainActivity, 8) })
@@ -643,7 +640,7 @@ class MainActivity : Activity() {
         if (tengo) col.addView(Ui.boton(this, "Quitar instantánea", false) { dialogo?.dismiss()
             enFondo({ Api.post("/api/yo/instantanea").getJSONObject("yo") }) { Api.yo = it; Ui.aviso(this, "Instantánea quitada"); pintarHistorias(ultimasHistorias) } },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 8) })
-        dialogo = d.show()
+        dialogo = Ui.dialogo(this, "💭 Tu nota", col, "Compartir", alPrimario = { guardar(campo.text.toString().trim()) })
     }
 
     @Deprecated("Deprecated in Java")
@@ -669,8 +666,8 @@ class MainActivity : Activity() {
         val buscar = Ui.campo(this, "Buscar por usuario o nombre")
         val res = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(buscar); col.addView(res)
-        val d = AlertDialog.Builder(this).setTitle("Nuevo chat").setView(col).setNegativeButton("Cerrar", null)
-            .setNeutralButton("Invitar amigos") { _, _ -> invitar() }.show()
+        val d = Ui.dialogo(this, "💬 Nuevo chat", android.widget.ScrollView(this).apply { addView(col) }, "Invitar amigos", "Cerrar",
+            alPrimario = { invitar() }, subtitulo = "Busca a alguien de AsunaChat", alto = 380)
         val vigia = object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) {
                 val t = s.toString().trim()
@@ -684,8 +681,11 @@ class MainActivity : Activity() {
                     for (i in 0 until us.length()) {
                         val u = us.getJSONObject(i)
                         val f = Ui.fila(this@MainActivity).apply { setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 4)) }
-                        f.addView(Ui.avatar(this@MainActivity, 38, u.optString("nombre"), u.optString("foto").ifEmpty { null }))
-                        f.addView(Ui.texto(this@MainActivity, "  ${u.optString("nombre")}  ·  @${u.optString("usuario")}", 15f))
+                        f.background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, Ui.fondo(Color.WHITE, Ui.dp(this@MainActivity, 14).toFloat()))
+                        f.addView(Ui.avatar(this@MainActivity, 44, u.optString("nombre"), u.optString("foto").ifEmpty { null }), LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 44), Ui.dp(this@MainActivity, 44)).apply { rightMargin = Ui.dp(this@MainActivity, 12) })
+                        f.addView(LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL
+                            addView(Ui.texto(this@MainActivity, u.optString("nombre"), 16f, Color.WHITE, true))
+                            addView(Ui.texto(this@MainActivity, "@" + u.optString("usuario"), 13f, Ui.GRIS)) })
                         f.setOnClickListener {
                             d.dismiss()
                             enFondo({ Api.post("/api/privado", "usuario" to u.optString("usuario")) }) { r ->
@@ -711,22 +711,18 @@ class MainActivity : Activity() {
 
     private fun nuevoGrupo() {
         val campo = Ui.campo(this, "Nombre del grupo")
-        AlertDialog.Builder(this).setTitle("Nuevo grupo").setView(Ui.columna(this).apply { addView(campo) })
-            .setPositiveButton("Crear") { _, _ ->
-                enFondo({ Api.post("/api/grupos", "nombre" to campo.text.toString()) }) { r ->
-                    startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
-                }
-            }.setNegativeButton("Cancelar", null).show()
+        Ui.dialogo(this, "👥 Nuevo grupo", campo, "Crear", subtitulo = "Después puedes invitar con el enlace", alPrimario = {
+            enFondo({ Api.post("/api/grupos", "nombre" to campo.text.toString()) }) { r ->
+                startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
+            } })
     }
 
     private fun unirse() {
         val campo = Ui.campo(this, "Pega el enlace o código")
-        AlertDialog.Builder(this).setTitle("Unirme a un grupo").setView(Ui.columna(this).apply { addView(campo) })
-            .setPositiveButton("Unirme") { _, _ ->
-                enFondo({ Api.post("/api/unirse", "codigo" to campo.text.toString()) }) { r ->
-                    startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
-                }
-            }.setNegativeButton("Cancelar", null).show()
+        Ui.dialogo(this, "🔗 Unirme a un grupo", campo, "Unirme", subtitulo = "Pega el enlace o el código que te pasaron", alPrimario = {
+            enFondo({ Api.post("/api/unirse", "codigo" to campo.text.toString()) }) { r ->
+                startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
+            } })
     }
 
     companion object {

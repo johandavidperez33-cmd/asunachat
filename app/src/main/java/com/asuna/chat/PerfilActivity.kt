@@ -29,10 +29,11 @@ class PerfilActivity : Activity() {
         val av = Ui.avatar(this, 120, yo.optString("nombre"), yo.optString("foto").ifEmpty { null })
         val miFoto = yo.optString("foto").takeIf { !yo.isNull("foto") && it.isNotEmpty() }
         av.setOnClickListener {
-            AlertDialog.Builder(this).setItems(arrayOf("👁 Ver foto", "📷 Cambiar foto")) { _, i ->
-                if (i == 0) { if (miFoto != null) startActivity(Intent(this, FotoActivity::class.java).putExtra("foto", miFoto)) else Ui.aviso(this, "Aún no tienes foto") }
-                else startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 7)
-            }.show()
+            // 🖼️ Hoja moderna: ver, tomar con la cámara o elegir de la galería
+            Ui.hojaCirculos(this, listOfNotNull(
+                miFoto?.let { f -> Triple(R.drawable.ic_info, "Ver foto") { startActivity(Intent(this, FotoActivity::class.java).putExtra("foto", f)) } },
+                Triple(R.drawable.ic_cam, "Cámara") { startActivityForResult(Intent(this, CamaraActivity::class.java), 7) },
+                Triple(R.drawable.ic_img, "Galería") { startActivityForResult(Intent(Intent.ACTION_PICK).setType("image/*"), 7) }))
         }
         col.addView(av)
         col.addView(Ui.texto(this, "Toca la foto para verla o cambiarla", 12f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 16)) })

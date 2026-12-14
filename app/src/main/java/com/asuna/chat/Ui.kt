@@ -61,8 +61,8 @@ object Ui {
 
     fun campo(c: Context, pista: String) = EditText(c).apply {
         hint = pista; setHintTextColor(GRIS); setTextColor(TEXTO); textSize = 16f
-        background = fondo(PANEL2, dp(c, 12).toFloat())
-        setPadding(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 12))
+        background = fondo(0x1AFFFFFF, dp(c, 16).toFloat()).apply { setStroke(dp(c, 1), 0x30FFFFFF) }   // vidrio, como la app
+        setPadding(dp(c, 16), dp(c, 13), dp(c, 16), dp(c, 13))
     }
 
     fun columna(c: Context, relleno: Int = 16) = LinearLayout(c).apply {

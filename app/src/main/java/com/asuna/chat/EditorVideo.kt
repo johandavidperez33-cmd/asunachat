@@ -33,7 +33,31 @@ import java.nio.ByteBuffer
  */
 class EditorVideo(private val a: Activity, private val uri: Uri) {
     private val textura = TextureView(a)
-    val vista = FrameLayout(a).apply { addView(textura, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER)) }
+    private val boton = android.widget.ImageView(a).apply {
+        setImageResource(R.drawable.ic_play); setColorFilter(Color.WHITE); alpha = 0f
+        setPadding(Ui.dp(a, 18), Ui.dp(a, 18), Ui.dp(a, 18), Ui.dp(a, 18)); background = Ui.fondo(0x88000000.toInt(), Ui.dp(a, 36).toFloat()) }
+    var pausadoPorUsuario = false
+    val vista = FrameLayout(a).apply {
+        addView(textura, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        addView(boton, FrameLayout.LayoutParams(Ui.dp(a, 72), Ui.dp(a, 72), Gravity.CENTER))
+        setOnClickListener { alternar() }
+    }
+
+    /** ▶️ / ⏸️ al tocar el video. */
+    fun alternar() {
+        val j = jugador ?: return
+        try {
+            if (j.isPlaying) { j.pause(); pausadoPorUsuario = true; boton.setImageResource(R.drawable.ic_play); boton.animate().alpha(1f).setDuration(150).start() }
+            else { j.start(); pausadoPorUsuario = false; boton.setImageResource(R.drawable.ic_pausa); boton.alpha = 1f; boton.animate().alpha(0f).setStartDelay(500).setDuration(250).start() }
+        } catch (_: Exception) { }
+    }
+
+    /** Dónde se ve el video en la pantalla (para pegarle dibujos y stickers). */
+    fun rectVisible(): android.graphics.RectF {
+        val lp = textura.layoutParams; val w = (if (giro % 180 != 0) lp.height else lp.width).toFloat(); val h = (if (giro % 180 != 0) lp.width else lp.height).toFloat()
+        val l = (vista.width - w) / 2f; val t = (vista.height - h) / 2f
+        return android.graphics.RectF(l, t, l + w, t + h)
+    }
     private var jugador: MediaPlayer? = null
     private var duracion = 0L; private var anchoV = 0; private var altoV = 0; private var giroOriginal = 0
     var inicio = 0L; var fin = 0L
@@ -77,7 +101,7 @@ class EditorVideo(private val a: Activity, private val uri: Uri) {
             jugador = MediaPlayer().apply {
                 setDataSource(a, uri); setSurface(s); isLooping = false
                 setOnPreparedListener { it.seekTo(inicio.toInt()); it.start(); ajustar(); vigilar() }
-                setOnCompletionListener { it.seekTo(inicio.toInt()); it.start() }
+                setOnCompletionListener { it.seekTo(inicio.toInt()); if (!pausadoPorUsuario) it.start() }
                 setOnErrorListener { _, _, _ -> Ui.aviso(a, "No pude mostrar este video"); true }
                 prepareAsync()
             }
@@ -114,7 +138,7 @@ class EditorVideo(private val a: Activity, private val uri: Uri) {
     fun girar() { giro = (giro + 90) % 360; ajustar(); pintarInfo() }
     fun cambiado() = inicio > 0 || fin < duracion - 50 || mudo || giro != 0
     fun pausar() { try { jugador?.pause() } catch (_: Exception) { } }
-    fun seguir() { try { jugador?.start() } catch (_: Exception) { } }
+    fun seguir() { try { if (!pausadoPorUsuario) jugador?.start() } catch (_: Exception) { } }
     fun soltar() { reloj.removeCallbacksAndMessages(null); try { jugador?.release() } catch (_: Exception) { }; jugador = null }
 
     private fun pintarInfo() {
