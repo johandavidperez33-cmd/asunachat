@@ -150,11 +150,10 @@ class MainActivity : Activity() {
 
     private fun vacio(t: String) = Ui.texto(this, t, 15f, Ui.GRIS).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 30), Ui.dp(context, 60), Ui.dp(context, 30), 0) }
 
-    private fun menuNuevo() {
-        AlertDialog.Builder(this).setItems(arrayOf("💬 Nuevo chat", "👥 Nuevo grupo", "🔗 Unirme con enlace")) { _, i ->
-            when (i) { 0 -> nuevoChat(); 1 -> nuevoGrupo(); 2 -> unirse() }
-        }.show()
-    }
+    private fun menuNuevo() = Ui.hojaCirculos(this, listOf(
+        Triple(R.drawable.ic_chat, "Nuevo chat") { nuevoChat() },
+        Triple(R.drawable.ic_grupo, "Nuevo grupo") { nuevoGrupo() },
+        Triple(R.drawable.ic_link, "Unirme con enlace") { unirse() }))
 
     private fun nuevoChat() {
         val col = Ui.columna(this)

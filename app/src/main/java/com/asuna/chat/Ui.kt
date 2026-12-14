@@ -78,13 +78,55 @@ object Ui {
     /** Barra de arriba: ← título (subtítulo opcional). */
     fun barra(a: Activity, titulo: String, atras: Boolean = true): Pair<LinearLayout, TextView> {
         val b = fila(a).apply { setBackgroundColor(PANEL); setPadding(dp(a, 8), dp(a, 10), dp(a, 12), dp(a, 10)) }
-        if (atras) b.addView(texto(a, "←", 24f).apply { setPadding(dp(a, 8), 0, dp(a, 14), 0); setOnClickListener { a.finish() } })
+        if (atras) b.addView(icono(a, R.drawable.ic_atras, TEXTO, 26).apply {
+            setPadding(dp(a, 6), dp(a, 4), dp(a, 14), dp(a, 4)); setOnClickListener { a.finish() }
+        })
         val t = texto(a, titulo, 19f, negrita = true)
         b.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         return b to t
     }
 
     fun aviso(c: Context, t: String) = Toast.makeText(c, t, Toast.LENGTH_SHORT).show()
+
+    /** Ícono de línea (vector) pintado del color que se pida. */
+    fun icono(c: Context, res: Int, color: Int, tam: Int = 24) = ImageView(c).apply {
+        setImageResource(res); setColorFilter(color)
+        layoutParams = LinearLayout.LayoutParams(-2, -2)
+        minimumWidth = dp(c, tam); minimumHeight = dp(c, tam)
+    }
+
+    /** Hoja que sube desde abajo con botones redondos blancos (ícono + nombre). */
+    fun hojaCirculos(a: Activity, opciones: List<Triple<Int, String, () -> Unit>>) {
+        val d = android.app.Dialog(a)
+        val hoja = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(0xFF161616.toInt()); val r = dp(a, 24).toFloat(); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(1, 0xFF2A2A2A.toInt())
+            }
+            setPadding(dp(a, 14), dp(a, 10), dp(a, 14), dp(a, 28))
+        }
+        hoja.addView(View(a).apply { background = fondo(0xFF444444.toInt(), dp(a, 2).toFloat()) },
+            LinearLayout.LayoutParams(dp(a, 40), dp(a, 4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(a, 18) })
+        val filaOps = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((res, nombre, accion) in opciones) {
+            val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setOnClickListener { d.dismiss(); accion() } }
+            val circ = android.widget.FrameLayout(a).apply { background = fondo(0xFFF2F2F2.toInt(), dp(a, 28).toFloat()) }
+            circ.addView(icono(a, res, NEGRO), android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            col.addView(circ, LinearLayout.LayoutParams(dp(a, 56), dp(a, 56)))
+            col.addView(texto(a, nombre, 12f, 0xFFCCCCCC.toInt()).apply { gravity = Gravity.CENTER; setPadding(0, dp(a, 8), 0, 0) })
+            filaOps.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        hoja.addView(filaOps)
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        d.setContentView(hoja)
+        d.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM); setDimAmount(0.55f)
+        }
+        d.show()
+    }
 
     // ---------- 🕒 Horas ----------
     private val hora = SimpleDateFormat("h:mm a", Locale("es", "CO"))
@@ -100,9 +142,11 @@ object Ui {
     }
 
     // ---------- 👤 Avatar redondo (foto o inicial) ----------
-    fun avatar(c: Context, tam: Int, nombre: String, foto: String?): View {
+    fun avatar(c: Context, tam: Int, nombre: String, foto0: String?): View {
         val px = dp(c, tam)
-        if (!foto.isNullOrEmpty()) {
+        // optString() devuelve "null" (texto) cuando el dato viene vacío: eso no es una foto
+        val foto = foto0?.takeIf { it.isNotEmpty() && it != "null" }
+        if (foto != null) {
             val iv = ImageView(c).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true
                 background = fondo(PANEL2, px / 2f); layoutParams = LinearLayout.LayoutParams(px, px)
@@ -144,6 +188,7 @@ object Imagenes {
     private val hilos = Executors.newFixedThreadPool(3)
 
     fun poner(iv: ImageView, foto: String, ladoMax: Int = 1080) {
+        if (foto.isEmpty() || foto == "null") { iv.setImageDrawable(null); return }
         val clave = "$foto@$ladoMax"
         iv.tag = clave
         cache.get(clave)?.let { iv.setImageBitmap(it); return }

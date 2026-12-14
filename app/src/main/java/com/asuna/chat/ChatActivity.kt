@@ -33,6 +33,12 @@ class ChatActivity : Activity() {
     private val mensajes = mutableMapOf<Int, JSONObject>()
     private var primero = 0
     private var respondeA = 0
+    private lateinit var raiz: FrameLayout
+    private lateinit var botonMas: FrameLayout
+    private lateinit var iconoMas: ImageView
+    private var abanico: FrameLayout? = null
+    private var opcionesAbanico = listOf<Pair<View, Int>>()
+    private var marcada: View? = null
     private var ultimoEscribiendo = 0L
     private var subtituloBase = ""
     private val oyente: (JSONObject) -> Unit = { e -> alEvento(e) }
@@ -78,11 +84,14 @@ class ChatActivity : Activity() {
 
         // Escribir
         val abajo = Ui.fila(this).apply { setPadding(Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 8)) }
-        abajo.addView(Ui.texto(this, "+", 28f, Ui.TEXTO).apply {
-            gravity = Gravity.CENTER; background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 22).toFloat())
-            layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 44), Ui.dp(context, 44)).apply { rightMargin = Ui.dp(context, 6) }
-            setOnClickListener { menuAdjuntar() }
-        })
+        botonMas = FrameLayout(this).apply {
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 22).toFloat())
+            iconoMas = Ui.icono(context, R.drawable.ic_mas, Ui.TEXTO)
+            addView(iconoMas, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            // Tocar abre el abanico; mantener y deslizar elige sin soltar
+            setOnTouchListener { _, e -> tocarAbanico(e, desdeBoton = true); true }
+        }
+        abajo.addView(botonMas, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply { rightMargin = Ui.dp(this, 6) })
         campo = Ui.campo(this, "Mensaje").apply { maxLines = 5; background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 22).toFloat()) }
         campo.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) {
@@ -99,7 +108,9 @@ class ChatActivity : Activity() {
             setOnClickListener { enviar(campo.text.toString().trim(), null) }
         })
         col.addView(abajo)
-        setContentView(col)
+        raiz = FrameLayout(this)
+        raiz.addView(col, FrameLayout.LayoutParams(-1, -1))
+        setContentView(raiz)
 
         Eventos.escuchar(oyente)
         cargarInfo()
@@ -250,22 +261,110 @@ class ChatActivity : Activity() {
     // ---------- 📎 Adjuntar: imagen, video, audio o documento ----------
     class Adjunto(val base64: String, val nombre: String, val mime: String, val tipo: String)
 
-    private fun menuAdjuntar() {
-        val opciones = arrayOf("🖼️  Imagen", "🎬  Video", "🎵  Audio", "📄  Documento")
-        AlertDialog.Builder(this).setItems(opciones) { _, i ->
-            val tipo = arrayOf("image/*", "video/*", "audio/*", "*/*")[i]
-            val elegir = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(tipo)
-            startActivityForResult(elegir, 10 + i)
-        }.show()
+    // ---------- 🪭 Abanico de adjuntar (sale en arco desde el +) ----------
+    private val tiposAdjunto = listOf(
+        Triple(R.drawable.ic_img, "Imagen", 10), Triple(R.drawable.ic_cam, "Cámara", 14), Triple(R.drawable.ic_video, "Video", 11),
+        Triple(R.drawable.ic_audio, "Audio", 12), Triple(R.drawable.ic_doc, "Documento", 13))
+
+    private fun abrirAbanico() {
+        if (abanico != null) return
+        val capa = FrameLayout(this).apply { setBackgroundColor(0x99000000.toInt()); alpha = 0f }
+        val pos = IntArray(2); botonMas.getLocationInWindow(pos)
+        val raizPos = IntArray(2); raiz.getLocationInWindow(raizPos)
+        val cx = pos[0] - raizPos[0] + botonMas.width / 2f
+        val cy = pos[1] - raizPos[1] + botonMas.height / 2f
+        val radio = Ui.dp(this, 150).toFloat(); val tam = Ui.dp(this, 52)
+        val ops = mutableListOf<Pair<View, Int>>()
+        tiposAdjunto.forEachIndexed { i, (res, nombre, codigo) ->
+            // De arriba (−90°) hacia la derecha (−10°)
+            val ang = Math.toRadians(-90.0 + i * (80.0 / (tiposAdjunto.size - 1)))
+            val x = cx + radio * Math.cos(ang).toFloat(); val y = cy + radio * Math.sin(ang).toFloat()
+            val item = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+            val circ = FrameLayout(this).apply { background = Ui.fondo(0xFFF2F2F2.toInt(), tam / 2f); elevation = 10f }
+            circ.addView(Ui.icono(this, res, Ui.NEGRO), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            item.addView(circ, LinearLayout.LayoutParams(tam, tam))
+            item.addView(Ui.texto(this, nombre, 11f, Ui.TEXTO).apply { setShadowLayer(6f, 0f, 0f, Ui.NEGRO); setPadding(0, Ui.dp(context, 3), 0, 0) })
+            val ancho = Ui.dp(this, 80)
+            capa.addView(item, FrameLayout.LayoutParams(ancho, -2).apply { leftMargin = (x - ancho / 2f).toInt(); topMargin = (y - tam / 2f).toInt() })
+            // Animación: salen del + hacia su lugar, uno tras otro
+            item.translationX = cx - x; item.translationY = cy - y; item.scaleX = 0.3f; item.scaleY = 0.3f
+            item.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(i * 30L).setDuration(200).start()
+            ops.add(item to codigo)
+        }
+        capa.setOnTouchListener { _, e -> tocarAbanico(e, desdeBoton = false); true }
+        raiz.addView(capa, FrameLayout.LayoutParams(-1, -1))
+        capa.animate().alpha(1f).setDuration(150).start()
+        iconoMas.animate().rotation(45f).setDuration(180).start()
+        abanico = capa; opcionesAbanico = ops
     }
+
+    private fun cerrarAbanico() {
+        val capa = abanico ?: return
+        abanico = null; marcada = null
+        iconoMas.animate().rotation(0f).setDuration(180).start()
+        capa.animate().alpha(0f).setDuration(140).withEndAction { raiz.removeView(capa) }.start()
+    }
+
+    /** Qué opción hay bajo el dedo (en coordenadas de la pantalla). */
+    private fun opcionEn(xr: Float, yr: Float): Pair<View, Int>? = opcionesAbanico.firstOrNull { (v, _) ->
+        val p = IntArray(2); v.getLocationOnScreen(p)
+        val margen = Ui.dp(this, 10)
+        xr >= p[0] - margen && xr <= p[0] + v.width + margen && yr >= p[1] - margen && yr <= p[1] + v.height + margen
+    }
+
+    private fun marcar(v: View?) {
+        if (v == marcada) return
+        marcada?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(100)?.start()
+        v?.animate()?.scaleX(1.18f)?.scaleY(1.18f)?.setDuration(100)?.start()
+        marcada = v
+    }
+
+    private var abiertoEnEsteToque = false
+    private fun tocarAbanico(e: android.view.MotionEvent, desdeBoton: Boolean) {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                if (desdeBoton && abanico != null) { cerrarAbanico(); abiertoEnEsteToque = false; return }
+                if (desdeBoton) { abrirAbanico(); abiertoEnEsteToque = true }
+                marcar(opcionEn(e.rawX, e.rawY)?.first)
+            }
+            android.view.MotionEvent.ACTION_MOVE -> marcar(opcionEn(e.rawX, e.rawY)?.first)
+            android.view.MotionEvent.ACTION_UP -> {
+                val op = opcionEn(e.rawX, e.rawY)
+                if (op != null) { cerrarAbanico(); adjuntar(op.second) }
+                else if (!(desdeBoton && abiertoEnEsteToque)) cerrarAbanico()   // tocó fuera: se cierra
+                else marcar(null)                                                // fue un toque al +: queda abierto
+                abiertoEnEsteToque = false
+            }
+            android.view.MotionEvent.ACTION_CANCEL -> marcar(null)
+        }
+    }
+
+    private var fotoCamara: android.net.Uri? = null
+    private fun adjuntar(codigo: Int) {
+        if (codigo == 14) {
+            val f = java.io.File(java.io.File(cacheDir, "adjuntos").apply { mkdirs() }, "camara_${System.currentTimeMillis()}.jpg")
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.archivos", f)
+            fotoCamara = uri
+            val i = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            try { startActivityForResult(i, 14) } catch (_: Exception) { Ui.aviso(this, "No encontré la cámara") }
+            return
+        }
+        val tipo = mapOf(10 to "image/*", 11 to "video/*", 12 to "audio/*", 13 to "*/*")[codigo]!!
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(tipo), codigo)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() { if (abanico != null) cerrarAbanico() else super.onBackPressed() }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
-        val uri = data?.data ?: return
-        if (res != RESULT_OK || req !in 10..13) return
+        if (res != RESULT_OK) return
+        val uri = (if (req == 14) fotoCamara else data?.data) ?: return
+        if (req !in 10..14) return
         val texto = campo.text.toString().trim().also { campo.setText("") }
-        if (req == 10) {
+        if (req == 10 || req == 14) {
             Ui.aviso(this, "Enviando imagen…")
             enFondo({ Ui.fotoEnBase64(this, uri) ?: throw Api.Error(0, "No pude leer esa imagen") }) { enviar(texto, it) }
             return
