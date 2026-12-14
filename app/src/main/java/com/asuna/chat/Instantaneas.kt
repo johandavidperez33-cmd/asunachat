@@ -234,7 +234,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         else requestPermissions(arrayOf(android.Manifest.permission.CAMERA), 41)
     }
 
-    override fun onRequestPermissionsResult(req: Int, permisos: Array<out String>, r: IntArray) {
+    override fun onRequestPermissionsResult(req: Int, permisos: Array<String>, r: IntArray) {
         super.onRequestPermissionsResult(req, permisos, r)
         if (req == 41) { if (r.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) iniciarCamara() else Ui.aviso(this, "Sin permiso de cámara 📷") }
     }
@@ -349,7 +349,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         raiz.addView(escrito, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         escrito.postDelayed({ escrito.requestFocus(); getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(escrito, 0) }, 350)
         raiz.addView(barraArriba("Nueva instantánea", "Para: ${nombreAudiencia()} · se borra al verla").apply { tag = "vista_envio"
-            (getChildAt(0) as? View)?.setOnClickListener { fin() } }, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+            ((this as? android.view.ViewGroup)?.getChildAt(0))?.setOnClickListener { fin() } }, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         val fila = Ui.fila(this).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 30), Ui.dp(context, 14), Ui.dp(context, 28))
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xAA000000.toInt(), 0)) }
         val campo = escrito
