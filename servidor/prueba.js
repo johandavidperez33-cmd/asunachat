@@ -70,6 +70,29 @@ servidor.listen(0, async () => {
             await api('POST', `/api/chats/${g.id}/ajustes`, { enviar: 'todos' }, a.token);
             revisar((await api('POST', `/api/chats/${g.id}/mensajes`, { texto: 'ya puedo' }, b.token)).mensaje, 'todos envían otra vez');
         }
+        // 👑 Panel del owner (Ana es la primera cuenta = owner)
+        {
+            revisar((await api('GET', '/api/owner/resumen', null, b.token)).codigo === 403, 'el panel del owner no es para otros');
+            const res = await api('GET', '/api/owner/resumen', null, a.token);
+            revisar(res.usuarios >= 3, 'el owner ve el resumen');
+            const g = (await api('POST', '/api/grupos', { nombre: 'De Beto' }, b.token)).chat;
+            await api('POST', `/api/chats/${g.id}/agregar`, { usuario: 'ana' }, b.token);
+            revisar((await api('GET', `/api/chats/${g.id}`, null, a.token)).chat.rol === 'admin', 'el owner es admin en el grupo donde está');
+            const msj = (await api('POST', `/api/chats/${g.id}/mensajes`, { texto: 'mensaje feo' }, b.token)).mensaje;
+            revisar((await api('POST', '/api/reportar', { tipo: 'mensaje', id: msj.id, motivo: 'Ofensivo' }, a.token)).ok, 'reportar un mensaje');
+            revisar((await api('POST', '/api/reportar', { tipo: 'mensaje', id: msj.id }, c.token)).codigo === 404, 'no se reporta un mensaje que uno no ve');
+            const reps = await api('GET', '/api/owner/reportes', null, a.token);
+            const r = reps.reportes?.find(x => x.tipo === 'mensaje');
+            revisar(r && r.pruebas[0]?.texto === 'mensaje feo' && r.usuario?.usuario === 'beto', 'el owner ve el reporte con la prueba');
+            revisar((await api('POST', '/api/owner/borrar-mensaje', { id: msj.id }, a.token)).ok, 'el owner borra el mensaje reportado');
+            revisar((await api('POST', `/api/owner/reportes/${r.id}`, { estado: 'resuelto' }, a.token)).ok, 'marcar reporte resuelto');
+            revisar((await api('POST', '/api/owner/suspender', { usuario_id: b.yo.id }, c.token)).codigo === 403, 'otro no puede suspender');
+            const tmp = await api('POST', '/api/registro', { usuario: 'temporal', clave: 'secreta7', telefono: '573006666666' });
+            revisar((await api('POST', '/api/owner/suspender', { usuario_id: tmp.yo.id }, a.token)).suspendido === true, 'el owner suspende una cuenta');
+            revisar((await api('GET', '/api/yo', null, tmp.token)).codigo === 401, 'la cuenta suspendida queda fuera');
+            revisar((await api('POST', '/api/owner/suspender', { usuario_id: tmp.yo.id, suspender: false }, a.token)).suspendido === false, 'reactivar la cuenta');
+            revisar((await api('POST', '/api/owner/cerrar-grupo', { chat_id: g.id }, a.token)).ok && (await api('GET', `/api/chats/${g.id}`, null, b.token)).codigo === 404, 'el owner cierra un grupo');
+        }
         // 🚩 Reportar y 1️⃣ foto de una vez
         {
             const g = await api('POST', '/api/grupos', { nombre: 'Rep' }, a.token);

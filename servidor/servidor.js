@@ -85,7 +85,9 @@ for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez 
     ['mensajes', 'archivo TEXT'], ['mensajes', 'archivo_nombre TEXT'], ['mensajes', 'archivo_mime TEXT'], ['mensajes', 'archivo_tipo TEXT'], ['mensajes', 'archivo_tam INTEGER'], ['mensajes', 'sticker INTEGER'], ['instantaneas', "audiencia TEXT NOT NULL DEFAULT 'amigos'"], ['usuarios', 'telefono TEXT'],
     // ⚙️ Ajustes del grupo (como WhatsApp): quién envía, quién edita la info, quién agrega gente y si hay que aprobar a los nuevos
     ['chats', "aj_enviar TEXT NOT NULL DEFAULT 'todos'"], ['chats', "aj_editar TEXT NOT NULL DEFAULT 'todos'"],
-    ['chats', "aj_agregar TEXT NOT NULL DEFAULT 'admins'"], ['chats', 'aj_aprobar INTEGER NOT NULL DEFAULT 0'], ['chats', 'descripcion TEXT']]) {
+    ['chats', "aj_agregar TEXT NOT NULL DEFAULT 'admins'"], ['chats', 'aj_aprobar INTEGER NOT NULL DEFAULT 0'], ['chats', 'descripcion TEXT'],
+    // 🛡️ Moderación del owner: cuentas suspendidas y estado de cada reporte
+    ['usuarios', 'suspendido INTEGER NOT NULL DEFAULT 0'], ['reportes', "estado TEXT NOT NULL DEFAULT 'pendiente'"], ['reportes', 'chat_id INTEGER']]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
 }
 const q = (sql) => db.prepare(sql);
@@ -196,7 +198,8 @@ function privadoEntre(a, b) {
     return chat;
 }
 const miembro = (chatId, uid) => q('SELECT * FROM miembros WHERE chat_id = ? AND usuario_id = ?').get(chatId, uid);
-const esAdmin = (chatId, uid) => miembro(chatId, uid)?.rol === 'admin';
+// 👑 El owner tiene poderes de admin en cualquier grupo donde esté (y se muestra como "Owner")
+const esAdmin = (chatId, uid) => { const m = miembro(chatId, uid); return m?.rol === 'admin' || (!!m && esCreador(uid)); };
 
 function mensajeParaApp(m) {
     if (!m) return null;
@@ -239,7 +242,7 @@ function chatParaApp(chat, uid) {
     const ajustes = grupo ? { enviar: chat.aj_enviar || 'todos', editar: chat.aj_editar || 'todos', agregar: chat.aj_agregar || 'admins', aprobar: !!chat.aj_aprobar } : null;
     const solicitudes = grupo && yo?.rol === 'admin' ? q('SELECT COUNT(*) n FROM solicitudes WHERE chat_id = ?').get(chat.id).n : 0;
     return { id: chat.id, tipo: chat.tipo, nombre, foto: chat.tipo === 'privado' ? otro?.foto || null : chat.foto || null,
-        otro, miembros: n, rol: yo?.rol || null, ultimo, sinLeer, leidoPorTodos,
+        otro, miembros: n, rol: yo ? (esAdmin(chat.id, uid) ? 'admin' : yo.rol) : null, ultimo, sinLeer, leidoPorTodos,
         descripcion: grupo ? chat.descripcion || '' : '', ajustes, solicitudes };
 }
 
@@ -283,6 +286,7 @@ ruta('POST', '/api/entrar', ({ cuerpo, ip }) => {
         ? q('SELECT * FROM usuarios WHERE telefono = ?').get(dato.replace(/\D/g, '').replace(/^00/, ''))
         : q('SELECT * FROM usuarios WHERE usuario = ?').get(dato.toLowerCase());
     if (!u || !claveCorrecta(String(cuerpo.clave ?? ''), u.clave)) { anotarIntento(ip); falla(401, 'Usuario, número o contraseña incorrectos'); }
+    if (u.suspendido) falla(403, '🚫 Tu cuenta está suspendida por incumplir las normas de AsunaChat');
     const token = aleatorio();
     q('INSERT INTO sesiones (token, usuario_id, creado) VALUES (?,?,?)').run(token, u.id, ahora());
     return { token, yo: mio(u) };
@@ -392,7 +396,7 @@ function otroMiembro(chat, cuerpo) {
 ruta('GET', '/api/chats/(\\d+)', ({ yo, params }) => {
     const chat = chatDe(params, yo);
     const gente = q('SELECT u.id, u.usuario, u.nombre, m.rol FROM miembros m JOIN usuarios u ON u.id = m.usuario_id WHERE m.chat_id = ? ORDER BY m.rol, u.nombre')
-        .all(chat.id).map(u => ({ ...publico(u), rol: u.rol }));
+        .all(chat.id).map(u => ({ ...publico(u), rol: esCreador(u.id) ? 'owner' : u.rol }));
     return { chat: chatParaApp(chat, yo.id), miembros: gente, invitacion: chat.invitacion };
 });
 
@@ -635,12 +639,111 @@ ruta('GET', '/api/llamadas', ({ yo }) => ({
 
 // 🚩 Reportar a una persona o un grupo (queda guardado para revisarlo)
 ruta('POST', '/api/reportar', ({ yo, cuerpo }) => {
-    const tipo = cuerpo.tipo === 'grupo' ? 'grupo' : 'usuario';
+    const tipo = ['grupo', 'mensaje'].includes(cuerpo.tipo) ? cuerpo.tipo : 'usuario';
     const id = parseInt(cuerpo.id, 10) || 0;
-    const existe = tipo === 'grupo' ? q("SELECT 1 FROM chats WHERE id = ? AND tipo = 'grupo'").get(id) : q('SELECT 1 FROM usuarios WHERE id = ?').get(id);
+    let chatId = parseInt(cuerpo.chat_id, 10) || null;
+    let existe;
+    if (tipo === 'grupo') existe = q("SELECT 1 FROM chats WHERE id = ? AND tipo = 'grupo'").get(id);
+    else if (tipo === 'mensaje') {
+        // Solo se puede reportar un mensaje que uno mismo puede ver (de un chat donde está)
+        const m = q('SELECT chat_id FROM mensajes WHERE id = ?').get(id);
+        existe = m && miembro(m.chat_id, yo.id); if (m) chatId = m.chat_id;
+    } else existe = q('SELECT 1 FROM usuarios WHERE id = ?').get(id);
     if (!existe) falla(404, 'No encontré qué reportar');
-    q('INSERT INTO reportes (de, tipo, objetivo, motivo, creado) VALUES (?,?,?,?,?)').run(yo.id, tipo, id, String(cuerpo.motivo ?? '').slice(0, 200), ahora());
+    q('INSERT INTO reportes (de, tipo, objetivo, motivo, creado, chat_id) VALUES (?,?,?,?,?,?)').run(yo.id, tipo, id, String(cuerpo.motivo ?? '').slice(0, 200), ahora(), chatId);
+    const owner = q("SELECT MIN(id) id FROM usuarios WHERE usuario != 'asunaia'").get()?.id;
+    if (owner) avisar(owner, { tipo: 'reporte', de: publico(yo), que: tipo });
     return { ok: true };
+});
+
+// ---------- 👑 Panel del owner (solo la cuenta del creador) ----------
+function soloOwner(yo) { if (!esCreador(yo.id)) falla(403, 'Solo el owner de AsunaChat puede hacer eso'); }
+/** Pruebas de un reporte: SOLO lo que la persona que reportó ya podía ver (mensajes de chats donde está). */
+function pruebas(r) {
+    const conDe = (m) => mensajeParaApp(m);
+    if (r.tipo === 'mensaje') { const m = q('SELECT * FROM mensajes WHERE id = ?').get(r.objetivo); return m ? [conDe(m)] : []; }
+    if (r.tipo === 'grupo') return q('SELECT * FROM mensajes WHERE chat_id = ? AND sistema = 0 AND id IN (SELECT id FROM mensajes WHERE chat_id = ? ORDER BY id DESC LIMIT 15) ORDER BY id')
+        .all(r.objetivo, r.objetivo).filter(() => miembro(r.objetivo, r.de)).map(conDe);
+    // Persona: sus últimos mensajes en chats que comparte con quien reportó
+    return q(`SELECT m.* FROM mensajes m WHERE m.usuario_id = ? AND m.chat_id IN (SELECT chat_id FROM miembros WHERE usuario_id = ?)
+        ORDER BY m.id DESC LIMIT 15`).all(r.objetivo, r.de).reverse().map(conDe);
+}
+ruta('GET', '/api/owner/resumen', ({ yo }) => {
+    soloOwner(yo);
+    const dia = ahora() - DIA;
+    return {
+        usuarios: q('SELECT COUNT(*) n FROM usuarios').get().n,
+        enLinea: q('SELECT id FROM usuarios').all().filter(u => enLinea(u.id)).length,
+        nuevosHoy: q('SELECT COUNT(*) n FROM usuarios WHERE creado > ?').get(dia).n,
+        grupos: q("SELECT COUNT(*) n FROM chats WHERE tipo = 'grupo'").get().n,
+        mensajesHoy: q('SELECT COUNT(*) n FROM mensajes WHERE creado > ? AND sistema = 0').get(dia).n,
+        reportesPendientes: q("SELECT COUNT(*) n FROM reportes WHERE estado = 'pendiente'").get().n,
+        suspendidos: q('SELECT COUNT(*) n FROM usuarios WHERE suspendido = 1').get().n,
+    };
+});
+ruta('GET', '/api/owner/reportes', ({ yo, url }) => {
+    soloOwner(yo);
+    const estado = url.searchParams.get('estado') === 'resueltos' ? "estado != 'pendiente'" : "estado = 'pendiente'";
+    return { reportes: q(`SELECT * FROM reportes WHERE ${estado} ORDER BY id DESC LIMIT 100`).all().map(r => {
+        const quien = publico(q('SELECT * FROM usuarios WHERE id = ?').get(r.de));
+        const u = r.tipo === 'usuario' ? q('SELECT * FROM usuarios WHERE id = ?').get(r.objetivo) : null;
+        const g = r.tipo === 'grupo' ? q('SELECT * FROM chats WHERE id = ?').get(r.objetivo) : null;
+        const m = r.tipo === 'mensaje' ? q('SELECT * FROM mensajes WHERE id = ?').get(r.objetivo) : null;
+        const autor = m?.usuario_id ? q('SELECT * FROM usuarios WHERE id = ?').get(m.usuario_id) : null;
+        return { id: r.id, objetivo: r.objetivo, tipo: r.tipo, motivo: r.motivo || '', creado: r.creado, estado: r.estado, de: quien,
+            usuario: u ? { ...publico(u), suspendido: !!u.suspendido } : autor ? { ...publico(autor), suspendido: !!autor.suspendido } : null,
+            grupo: g ? { id: g.id, nombre: g.nombre, miembros: q('SELECT COUNT(*) n FROM miembros WHERE chat_id = ?').get(g.id).n } : null,
+            pruebas: pruebas(r) };
+    }) };
+});
+ruta('POST', '/api/owner/reportes/(\\d+)', ({ yo, params, cuerpo }) => {
+    soloOwner(yo);
+    const estado = ['resuelto', 'descartado', 'pendiente'].includes(cuerpo.estado) ? cuerpo.estado : 'resuelto';
+    q('UPDATE reportes SET estado = ? WHERE id = ?').run(estado, parseInt(params[1], 10));
+    return { ok: true };
+});
+ruta('GET', '/api/owner/usuarios', ({ yo, url }) => {
+    soloOwner(yo);
+    const t = String(url.searchParams.get('q') || '').trim().toLowerCase().replace(/[%_]/g, '');
+    const filas = t ? q('SELECT * FROM usuarios WHERE usuario LIKE ? OR nombre LIKE ? ORDER BY id DESC LIMIT 50').all(`%${t}%`, `%${t}%`)
+        : q('SELECT * FROM usuarios ORDER BY id DESC LIMIT 50').all();
+    return { usuarios: filas.map(u => ({ ...publico(u), suspendido: !!u.suspendido, creado: u.creado,
+        reportes: q("SELECT COUNT(*) n FROM reportes WHERE tipo = 'usuario' AND objetivo = ?").get(u.id).n })) };
+});
+ruta('POST', '/api/owner/suspender', ({ yo, cuerpo }) => {
+    soloOwner(yo);
+    const id = parseInt(cuerpo.usuario_id, 10) || 0;
+    if (id === yo.id) falla(400, 'No puedes suspender tu propia cuenta');
+    const u = q('SELECT * FROM usuarios WHERE id = ?').get(id);
+    if (!u) falla(404, 'Esa cuenta no existe');
+    const s = cuerpo.suspender === false ? 0 : 1;
+    q('UPDATE usuarios SET suspendido = ? WHERE id = ?').run(s, id);
+    if (s) { q('DELETE FROM sesiones WHERE usuario_id = ?').run(id); for (const r of conexiones.get(id) || []) { try { r.end(); } catch { } } }
+    return { ok: true, suspendido: !!s };
+});
+ruta('POST', '/api/owner/borrar-mensaje', ({ yo, cuerpo }) => {
+    soloOwner(yo);
+    const m = q('SELECT * FROM mensajes WHERE id = ?').get(parseInt(cuerpo.id, 10) || 0);
+    if (!m) falla(404, 'Ese mensaje ya no existe');
+    q("UPDATE mensajes SET borrado = 1, texto = '', foto = NULL, archivo = NULL WHERE id = ?").run(m.id);
+    avisarChat(m.chat_id, { tipo: 'borrado', chat: m.chat_id, id: m.id });
+    return { ok: true };
+});
+ruta('POST', '/api/owner/cerrar-grupo', ({ yo, cuerpo }) => {
+    soloOwner(yo);
+    const g = q("SELECT * FROM chats WHERE id = ? AND tipo = 'grupo'").get(parseInt(cuerpo.chat_id, 10) || 0);
+    if (!g) falla(404, 'Ese grupo ya no existe');
+    for (const m of q('SELECT usuario_id FROM miembros WHERE chat_id = ?').all(g.id)) avisar(m.usuario_id, { tipo: 'fuera', chat: g.id });
+    q('DELETE FROM chats WHERE id = ?').run(g.id);
+    return { ok: true };
+});
+// 📢 Aviso del owner a todas las personas conectadas (les sale como notificación)
+ruta('POST', '/api/owner/anuncio', ({ yo, cuerpo }) => {
+    soloOwner(yo);
+    const t = texto(cuerpo.texto, 1, 500, 'Anuncio');
+    let n = 0;
+    for (const [uid] of conexiones) { avisar(uid, { tipo: 'anuncio', texto: t, de: publico(yo) }); n++; }
+    return { ok: true, enviados: n };
 });
 
 // 🚫 Bloquear / desbloquear a alguien
@@ -1060,7 +1163,8 @@ function leerCuerpo(req) {
 }
 function usuarioDelToken(token) {
     if (!token) return null;
-    return q('SELECT u.* FROM sesiones s JOIN usuarios u ON u.id = s.usuario_id WHERE s.token = ?').get(token) || null;
+    const u = q('SELECT u.* FROM sesiones s JOIN usuarios u ON u.id = s.usuario_id WHERE s.token = ?').get(token) || null;
+    return u && u.suspendido ? null : u;   // 🚫 cuenta suspendida por el owner: no puede usar la app
 }
 
 const servidor = http.createServer(async (req, res) => {

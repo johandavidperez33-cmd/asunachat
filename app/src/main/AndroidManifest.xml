@@ -42,6 +42,7 @@
         <activity android:name=".InstantaneasActivity" android:theme="@style/TemaNegro" android:screenOrientation="portrait" />
         <receiver android:name=".InstaladorReceiver" android:exported="false" />
         <receiver android:name=".AccionNotificacion" android:exported="false" />
+        <activity android:name=".PanelOwnerActivity" android:theme="@style/TemaNegro" />
         <service android:name=".ServicioConexion" android:exported="false" android:foregroundServiceType="dataSync" />
         <receiver android:name=".AlEncender" android:exported="true">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
