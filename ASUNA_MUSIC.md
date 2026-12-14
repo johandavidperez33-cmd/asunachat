@@ -9,9 +9,15 @@ Toca una pista para reproducir los resultados actuales. La portada del minirrepr
 - [AndroidX Media3](https://github.com/androidx/media) 1.4.1, ExoPlayer y Session, licencia [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0). Misma versión que Transformer en la app. MediaSessionService mantiene la reproducción y la notificación multimedia.
 - [AndroidX Core KTX](https://github.com/androidx/androidx/tree/androidx-main/core) 1.13.1, Apache 2.0. La interfaz usa las vistas nativas y los estilos de AsunaChat.
 - [JUnit 4](https://github.com/junit-team/junit4) 4.13.2, EPL 1.0, solo para pruebas.
-- Life of Riley, Local Forecast, Monkeys Spinning Monkeys, Sneaky Snitch y Wallpaper, de Kevin MacLeod ([Incompetech](https://incompetech.com/music/royalty-free/licenses/)), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Grabaciones sin cambios. Las portadas de sustitución se dibujan en el teléfono.
+- [Incompetech](https://incompetech.com/music/royalty-free/pieces.json), 1.443 obras de Kevin MacLeod, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). El índice incluido conserva el nombre de archivo y título. Las grabaciones se reproducen sin cambios desde el proveedor.
+- [Audius](https://docs.audius.org/), tendencias y búsqueda de pistas públicas disponibles para streaming. Se excluyen las restringidas. Las portadas de sustitución se dibujan en el teléfono.
+- [Radio Browser](https://api.radio-browser.info/), búsqueda de emisoras por nombre. Solo flujos HTTPS MP3 y AAC sin HLS. La disponibilidad depende de cada emisora.
+- [Apple iTunes Search](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/), resultados con enlaces al servicio oficial. La reproducción externa puede requerir cuenta o suscripción.
+- JSON-java 20240303, solo para pruebas JVM.
 
-Las pistas remotas se solicitan directamente a Incompetech por HTTPS. El catálogo es limitado y depende de la disponibilidad del proveedor. Las búsquedas no generan solicitudes de red. No se añadieron rutas al servidor ni se modificó la música de estados y notas.
+**Explorar** combina tendencias o resultados de Audius, pistas guardadas e Incompetech. Desliza la fila de filtros para elegir un proveedor. **Más** amplía los resultados de Audius y radio. La cola contiene hasta 50 pistas alrededor de la seleccionada para limitar el uso de memoria.
+
+Al buscar en Explorar, Audius, Radio o Apple Music, la consulta se envía directamente al proveedor correspondiente tras una breve pausa. Los botones ↗ abren búsquedas externas en el servicio elegido. Mi música, Incompetech, favoritos y listas filtran localmente. No se añadieron rutas al servidor ni se modificó la música de estados y notas.
 
 ## Verificación previa a publicar
 

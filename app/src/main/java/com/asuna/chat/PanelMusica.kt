@@ -20,6 +20,102 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private val resultados = Ui.columna(a, 0)
     private val scroll = ListView(a)
     private var lista = ""
+    private val libres = mutableListOf<Pista>()
+    private val red = mutableListOf<Pista>()
+    private val ejecutor = java.util.concurrent.Executors.newFixedThreadPool(2)
+    private var solicitud: java.util.concurrent.Future<*>? = null
+    private var activa = false
+    private var generacion = 0
+    private var pagina = 0
+    private var estado = ""
+    private var hayMas = false
+    private val consultar = Runnable { cargar(0) }
+
+    fun abrir() {
+        if (activa) return
+        activa = true
+        ejecutor.execute {
+            val pistas = a.assets.open("incompetech.tsv").bufferedReader().useLines { Catalogos.libres(it) }
+            a.runOnUiThread {
+                if (!a.isDestroyed) {
+                    libres.addAll(pistas)
+                    pintar()
+                }
+            }
+        }
+        actualizar()
+    }
+
+    override fun onDetachedFromWindow() {
+        generacion++
+        removeCallbacks(consultar)
+        ejecutor.shutdownNow()
+        super.onDetachedFromWindow()
+    }
+
+    private fun actualizar() {
+        removeCallbacks(consultar)
+        solicitud?.cancel(true)
+        generacion++
+        red.clear()
+        hayMas = false
+        pagina = 0
+        estado = ""
+        if (activa && (lista.isEmpty() || lista in Catalogos.remotos)) {
+            val texto = buscar.text.toString().trim()
+            if (texto.isEmpty() && lista == Catalogos.APPLE) estado = "Escribe un artista, canción o álbum"
+            else if (texto.length == 1) estado = "Escribe al menos dos caracteres"
+            else {
+                estado = "Buscando en ${lista.ifEmpty { Catalogos.AUDIUS }}…"
+                postDelayed(consultar, if (texto.isEmpty()) 0L else 550L)
+            }
+        }
+        pintar()
+        scroll.setSelection(0)
+    }
+
+    private fun cargar(n: Int) {
+        val turno = ++generacion
+        val fuente = lista.ifEmpty { Catalogos.AUDIUS }
+        val consulta = buscar.text.toString().trim()
+        estado = "Buscando en $fuente…"
+        hayMas = false
+        pintar()
+        solicitud = ejecutor.submit {
+            val r = runCatching { Catalogos.consultar(fuente, consulta, n) }
+            a.runOnUiThread {
+                if (turno != generacion || a.isDestroyed) return@runOnUiThread
+                val nuevas = r.getOrNull().orEmpty().filter { p -> red.none { it.url == p.url } }
+                red.addAll(nuevas)
+                pagina = n
+                hayMas = nuevas.isNotEmpty() && fuente != Catalogos.APPLE
+                estado = when {
+                    r.isFailure -> "No se pudo consultar $fuente"
+                    nuevas.isEmpty() -> "Sin más resultados en $fuente"
+                    fuente == Catalogos.APPLE -> "Abrir en Apple Music ↗"
+                    consulta.isEmpty() && fuente == Catalogos.AUDIUS -> "Tendencias de Audius"
+                    else -> "$fuente · ${red.size} resultados"
+                }
+                pintar()
+            }
+        }
+    }
+
+    private fun externo(url: String) {
+        try {
+            a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: android.content.ActivityNotFoundException) {
+            Ui.aviso(a, "No hay navegador disponible")
+        }
+    }
+
+    private fun recordar(p: Pista) {
+        if (p !in red && p !in libres) return
+        if (biblioteca.none { it.url == p.url }) biblioteca.add(p)
+        prefs.edit().putString("audio:${p.url}",
+            JSONArray(listOf(p.titulo, p.artista, p.album)).toString()).apply()
+    }
+
     private fun dp(n: Int) = Ui.dp(a, n)
     private fun accion(t: String, activa: Boolean = false, click: () -> Unit) =
         Ui.texto(a, t, 14f, if (activa) Ui.NEGRO else Ui.TEXTO, true).apply {
@@ -48,7 +144,13 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             })
         })
         buscar.setSingleLine()
-        buscar.doAfterTextChanged { pintar() }
+        buscar.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+        buscar.setOnEditorActionListener { v, _, _ ->
+            a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                .hideSoftInputFromWindow(v.windowToken, 0)
+            true
+        }
+        buscar.doAfterTextChanged { actualizar() }
         addView(buscar)
         addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(filtros) })
         scroll.addHeaderView(resultados, null, false)
@@ -62,17 +164,17 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private fun seleccionar(key: String) {
         lista = key
         filtros.removeAllViews()
-        for (k in listOf("", "fav") + listas()) {
+        for (k in listOf("", "fav", Catalogos.RADIO, Catalogos.APPLE, Catalogos.AUDIUS, Catalogos.LIBRE, "local") + listas()) {
             val nombre = when (k) {
-                "" -> "Todo"
+                "" -> "Explorar"
+                "local" -> "Mi música"
                 "fav" -> "♥ Favoritos"
                 else -> k.removePrefix("lista:")
             }
             filtros.addView(accion(nombre, k == lista) { seleccionar(k) })
         }
         filtros.addView(accion("＋ Lista") { crear(null) })
-        scroll.setSelection(0)
-        pintar()
+        actualizar()
     }
 
     private fun crear(p: Pista?) {
@@ -82,6 +184,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             val key = "lista:$nombre"
             if (nombre.isBlank() || prefs.contains(key)) Ui.aviso(a, "Elige un nombre nuevo")
             else {
+                p?.let { recordar(it) }
                 prefs.edit().putStringSet(key, setOfNotNull(p?.url)).apply()
                 seleccionar(key)
             }
@@ -89,6 +192,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     }
 
     private fun alternar(key: String, p: Pista) {
+        recordar(p)
         prefs.edit().putStringSet(key, cambiarSeleccion(leer(key), p.url)).apply()
         pintar()
     }
@@ -115,7 +219,28 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         resultados.removeAllViews()
         val ids = leer(lista)
         val fav = leer("fav")
-        val cola = biblioteca.filter { (lista.isEmpty() || it.url in ids) && it.coincide(buscar.text.toString()) }
+        val q = buscar.text.toString().trim()
+        val cola = when (lista) {
+            "" -> (red + biblioteca.filter { it.coincide(q) } + libres.filter { it.coincide(q) }).distinctBy { it.url }
+            "local" -> biblioteca.filter { it.url.startsWith("content:") && it.coincide(q) }
+            Catalogos.LIBRE -> libres.filter { it.coincide(q) }
+            in Catalogos.remotos -> red.toList()
+            else -> biblioteca.filter { it.url in ids && it.coincide(q) }
+        }
+        if (q.isNotBlank() && (lista.isEmpty() || lista in Catalogos.remotos)) {
+            val links = Ui.fila(a)
+            Catalogos.enlaces(q).forEach { (nombre, url) ->
+                links.addView(accion("$nombre ↗") { externo(url) })
+            }
+            resultados.addView(HorizontalScrollView(a).apply { addView(links) })
+        }
+        if (estado.isNotEmpty()) {
+            resultados.addView(Ui.fila(a).apply {
+                addView(Ui.texto(a, estado, 13f, Ui.GRIS), LayoutParams(0, -2, 1f))
+                if (estado.startsWith("No se pudo")) addView(accion("Reintentar") { cargar(pagina) })
+                else if (hayMas) addView(accion("Más") { cargar(pagina + 1) })
+            })
+        }
         if (lista.startsWith("lista:")) resultados.addView(accion("Eliminar lista") {
             val key = lista
             Ui.dialogo(a, "¿Eliminar la lista?", Ui.texto(a, key.removePrefix("lista:")), "Eliminar", alPrimario = {
@@ -123,7 +248,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 seleccionar("")
             })
         })
-        if (cola.isEmpty()) resultados.addView(Ui.texto(a, "No hay canciones aquí", 16f, Ui.GRIS))
+        if (cola.isEmpty() && estado.isEmpty()) resultados.addView(Ui.texto(a, "No hay canciones aquí", 16f, Ui.GRIS))
         val pos = scroll.firstVisiblePosition
         val top = scroll.getChildAt(0)?.top ?: 0
         scroll.adapter = object : BaseAdapter() {
@@ -147,13 +272,21 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     addView(Ui.texto(a, p.titulo, 16f, Ui.TEXTO, true).apply { maxLines = 2 })
                     addView(Ui.texto(a, "${p.artista} · ${p.album}", 12f, Ui.GRIS).apply { maxLines = 2 })
                 }, LayoutParams(0, -2, 1f))
+                if (lista == Catalogos.APPLE) {
+                    addView(accion("Abrir ↗") { externo(p.url) })
+                    setOnClickListener { externo(p.url) }
+                    return@apply
+                }
                 addView(accion(if (p.url in fav) "♥" else "♡", p.url in fav) { alternar("fav", p) }
                     .apply { contentDescription = "Favorito: ${p.titulo}" })
                 addView(accion("⋯") { opciones(p) }.apply { contentDescription = "Listas y opciones" })
-                setOnClickListener { mini.reproducir(cola, i) }
+                setOnClickListener {
+                    val inicio = (i - 10).coerceAtLeast(0)
+                    mini.reproducir(cola.drop(inicio).take(50), i - inicio)
+                }
             }
 
-    private fun creditos() = Ui.texto(a, "Catálogo gratuito · Kevin MacLeod (incompetech.com)\nCC BY 4.0 · Grabaciones originales", 12f, Ui.GRIS).apply {
+    private fun creditos() = Ui.texto(a, "Audius · Radio Browser · Apple Music ↗\nIncompetech · Kevin MacLeod · CC BY 4.0", 12f, Ui.GRIS).apply {
             setPadding(0, dp(15), 0, dp(20))
             setOnClickListener { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://creativecommons.org/licenses/by/4.0/"))) }
         }
@@ -198,7 +331,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 edit.apply()
                 if (!a.isDestroyed) {
                     buscar.setText("")
-                    seleccionar("")
+                    seleccionar("local")
                     Ui.aviso(a, "Importadas: ${nuevas.size} de ${uris.size}")
                 }
             }

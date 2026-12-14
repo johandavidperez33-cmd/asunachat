@@ -339,6 +339,7 @@ class MainActivity : Activity() {
     private fun elegirPestana(i: Int, cargarAhora: Boolean = true) {
         pestana = i; verArchivados = false
         musica.visibility = if (i == 4) View.VISIBLE else View.GONE
+        if (i == 4) musica.abrir()
         secciones.visibility = if (i == 4) View.GONE else View.VISIBLE
         botonMas.visibility = secciones.visibility
         botonIA?.visibility = secciones.visibility

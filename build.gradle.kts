@@ -10,6 +10,7 @@ project(":app") {
             add("implementation", "androidx.media3:media3-exoplayer:1.4.1")
             add("implementation", "androidx.media3:media3-session:1.4.1")
             add("testImplementation", "junit:junit:4.13.2")
+            add("testImplementation", "org.json:json:20240303")
         }
     }
 }
