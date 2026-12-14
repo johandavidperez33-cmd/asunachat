@@ -7,6 +7,7 @@ const { DatabaseSync } = require('node:sqlite');
 const DATOS = process.env.DATOS || (require('fs').existsSync('/var/lib/asunachat') ? '/var/lib/asunachat' : path.join(__dirname, 'datos'));
 const db = new DatabaseSync(path.join(DATOS, 'asunachat.db'));
 db.exec('CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT)');
+const botId = parseInt(db.prepare("SELECT valor FROM ajustes WHERE clave = 'bot_id'").get()?.valor, 10) || 0;
 const actual = db.prepare("SELECT valor FROM ajustes WHERE clave = 'owner_id'").get()?.valor;
 const quien = process.argv.slice(2).join(' ').trim().replace(/^@/, '');
 
@@ -31,7 +32,7 @@ if (process.argv[2] === 'recuperar') {
 
 if (!quien) {
     console.log(`👑 Owner guardado ahora: ${actual ? '#' + actual : '(ninguno: se usa la primera cuenta)'}`);
-    for (const u of db.prepare("SELECT id, usuario, nombre, telefono FROM usuarios WHERE usuario NOT IN ('asunaia', 'asunabot') ORDER BY id LIMIT 30").all())
+    for (const u of db.prepare("SELECT id, usuario, nombre, telefono FROM usuarios WHERE usuario <> 'asunaia' AND id <> ? ORDER BY id LIMIT 30").all(botId))
         console.log(`  #${u.id}  @${u.usuario}  ${u.nombre}  ${u.telefono ? '+' + u.telefono : ''}`);
     console.log('\nPara elegir, usa el número de la izquierda: node ' + __filename + ' 5');
     process.exit(0);
@@ -43,6 +44,6 @@ const u = (/^#?\d{1,6}$/.test(quien) ? db.prepare(sel + 'id = ?').get(parseInt(q
     || db.prepare(sel + 'LOWER(usuario) = LOWER(?)').get(quien)
     || db.prepare(sel + 'LOWER(TRIM(nombre)) = LOWER(?)').get(quien)
     || (num.length >= 8 ? db.prepare(sel + 'telefono = ? OR telefono LIKE ?').get(num, '%' + num.slice(-10)) : null);
-if (!u || ['asunaia', 'asunabot'].includes(u.usuario)) { console.log(`❌ No encontré la cuenta "${quien}"`); process.exit(1); }
+if (!u || u.usuario === 'asunaia' || u.id === botId) { console.log(`❌ No encontré la cuenta "${quien}"`); process.exit(1); }
 db.prepare("INSERT INTO ajustes (clave, valor) VALUES ('owner_id', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor").run(String(u.id));
 console.log(`✅ @${u.usuario} (${u.nombre}) ahora es el Owner. Corre: systemctl restart asunachat`);

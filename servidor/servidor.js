@@ -147,17 +147,16 @@ const guardarAjuste = (k, v) => q('INSERT INTO ajustes (clave, valor) VALUES (?,
 let idCreador;
 function idDueno() {
     if (idCreador) return idCreador;
-    const valido = (id) => id && q("SELECT id FROM usuarios WHERE id = ? AND usuario NOT IN ('asunaia', 'asunabot') AND usuario NOT LIKE 'eliminada_%'").get(id)?.id;
+    const valido = (id) => id && q("SELECT id FROM usuarios WHERE id = ? AND id <> ? AND usuario <> 'asunaia' AND usuario NOT LIKE 'eliminada_%'").get(id, idBot())?.id;
     const tel = String(process.env.OWNER_TELEFONO || '').replace(/\D/g, '');
     idCreador = valido(parseInt(ajuste('owner_id'), 10))
         || (tel && q('SELECT id FROM usuarios WHERE telefono = ?').get(tel)?.id)
-        || q("SELECT MIN(id) id FROM usuarios WHERE usuario NOT IN ('asunaia', 'asunabot') AND usuario NOT LIKE 'eliminada_%'").get()?.id;
+        || q("SELECT MIN(id) id FROM usuarios WHERE id <> ? AND usuario <> 'asunaia' AND usuario NOT LIKE 'eliminada_%'").get(idBot())?.id;
     return idCreador;
 }
 function esCreador(id) { return !!id && id === idDueno(); }
 const insignias = (id) => ({ ...(esCreador(id) ? { verificado: true, creador: true } : { verificado: false, creador: false }), ...(id && id === idBot() ? { bot: true } : {}) });
-let _botId = 0;
-const idBot = () => _botId || (_botId = q("SELECT id FROM usuarios WHERE usuario = 'asunabot'").get()?.id || 0);
+const idBot = () => BOT_ID;   // (BOT_ID se crea más abajo; esto solo se usa al atender pedidos)
 const publico = (u) => u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null, info: u.info || '', ...insignias(u.id),
     enLinea: enLinea(u.id), ultimaVez: u.ultima_vez || null,
     // 💭 Nota (como Instagram): dura 24 h, sale encima de la foto en la lista de chats
@@ -498,12 +497,23 @@ const IA_ID = (() => {
 })();
 // ---------- 🤖 Bot Camaleón: el bot de WhatsApp también vive aquí como un contacto más ----------
 // El owner pide un código en su panel 👑 y en WhatsApp le escribe al bot: #asunachat vincular <dirección> <código>.
+// La cuenta del bot se guarda por su número (ajuste "bot_id"), NO por el nombre de usuario: si una persona ya
+// se llamaba @asunabot, esa cuenta es de la persona y el bot recibe otra (@botcamaleon).
 const BOT_ID = (() => {
-    const u = q("SELECT id FROM usuarios WHERE usuario = 'asunabot'").get();
-    if (u) return u.id;
-    return Number(q('INSERT INTO usuarios (usuario, nombre, clave, creado, info) VALUES (?,?,?,?,?)')
-        .run('asunabot', 'Bot Camaleón 🤖', cifrarClave(aleatorio(24)), ahora(), 'Escribe #menu para ver todo lo que sé hacer').lastInsertRowid);
+    const guardado = parseInt(ajuste('bot_id'), 10);
+    if (guardado && q('SELECT 1 FROM usuarios WHERE id = ?').get(guardado)) return guardado;
+    const viejo = q("SELECT id, nombre, telefono FROM usuarios WHERE usuario = 'asunabot'").get();
+    if (viejo && viejo.nombre === 'Bot Camaleón 🤖' && !viejo.telefono) { guardarAjuste('bot_id', viejo.id); return viejo.id; }
+    // 🩹 Una persona tenía @asunabot y el bot usaba su cuenta: se le cierran las sesiones (el bot tenía una) para que entre de nuevo
+    if (viejo) q('DELETE FROM sesiones WHERE usuario_id = ?').run(viejo.id);
+    let nombre = viejo ? 'botcamaleon' : 'asunabot';
+    for (let i = 2; q('SELECT 1 FROM usuarios WHERE usuario = ?').get(nombre); i++) nombre = 'botcamaleon' + i;
+    const id = Number(q('INSERT INTO usuarios (usuario, nombre, clave, creado, info) VALUES (?,?,?,?,?)')
+        .run(nombre, 'Bot Camaleón 🤖', cifrarClave(aleatorio(24)), ahora(), 'Escribe #menu para ver todo lo que sé hacer').lastInsertRowid);
+    guardarAjuste('bot_id', id);
+    return id;
 })();
+const BOT_USUARIO = q('SELECT usuario FROM usuarios WHERE id = ?').get(BOT_ID).usuario;
 const codigosBot = new Map();   // código → vence (ms)
 ruta('POST', '/api/owner/bot/codigo', ({ yo }) => {
     soloOwner(yo);
@@ -513,7 +523,7 @@ ruta('POST', '/api/owner/bot/codigo', ({ yo }) => {
 });
 ruta('GET', '/api/owner/bot', ({ yo }) => {
     soloOwner(yo);
-    return { vinculado: !!q('SELECT 1 FROM sesiones WHERE usuario_id = ?').get(BOT_ID), conectado: conexiones.has(BOT_ID), usuario: 'asunabot' };
+    return { vinculado: !!q('SELECT 1 FROM sesiones WHERE usuario_id = ?').get(BOT_ID), conectado: conexiones.has(BOT_ID), usuario: BOT_USUARIO };
 });
 ruta('POST', '/api/owner/bot/desvincular', ({ yo }) => {
     soloOwner(yo);
@@ -528,14 +538,14 @@ ruta('POST', '/api/bot/vincular', ({ cuerpo, ip }) => {
     q('DELETE FROM sesiones WHERE usuario_id = ?').run(BOT_ID);   // solo un bot vinculado a la vez
     const token = aleatorio();
     q('INSERT INTO sesiones (token, usuario_id, creado) VALUES (?,?,?)').run(token, BOT_ID, ahora());
-    return { token, bot: { id: BOT_ID, usuario: 'asunabot' } };
+    return { token, bot: { id: BOT_ID, usuario: BOT_USUARIO } };
 }, true);
 function soloBot(yo) { if (yo.id !== BOT_ID) falla(403, 'Solo para el bot'); }
 // 👑 El bot avisa cuál cuenta es la del Owner (por su número de WhatsApp): esa queda con la corona y el chulito
 ruta('POST', '/api/bot/owner', ({ yo, cuerpo }) => {
     soloBot(yo);
     const id = parseInt(cuerpo.usuario_id, 10) || 0;
-    const u = q("SELECT id FROM usuarios WHERE id = ? AND usuario NOT IN ('asunaia', 'asunabot')").get(id);
+    const u = q("SELECT id FROM usuarios WHERE id = ? AND id <> ? AND usuario <> 'asunaia'").get(id, BOT_ID);
     if (!u) falla(404, 'Esa cuenta no existe');
     guardarAjuste('owner_id', id); idCreador = id;
     return { ok: true };
