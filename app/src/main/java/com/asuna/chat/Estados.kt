@@ -484,19 +484,23 @@ class FotoAjustable(c: android.content.Context) : ImageView(c) {
     private fun inicial() {
         val b = foto ?: return
         if (width == 0) return
-        escalaMin = maxOf(width / b.width.toFloat(), height / b.height.toFloat())
-        m.reset(); m.postScale(escalaMin, escalaMin)
-        m.postTranslate((width - b.width * escalaMin) / 2f, (height - b.height * escalaMin) / 2f)
+        // Se puede achicar hasta que la foto entera quepa; empieza llenando la pantalla
+        escalaMin = minOf(width / b.width.toFloat(), height / b.height.toFloat())
+        val llena = maxOf(width / b.width.toFloat(), height / b.height.toFloat())
+        m.reset(); m.postScale(llena, llena)
+        m.postTranslate((width - b.width * llena) / 2f, (height - b.height * llena) / 2f)
         imageMatrix = m
     }
 
-    /** Que la foto siempre cubra todo (sin franjas negras). */
+    /** Si la foto es más grande que la pantalla no deja bordes vacíos; si es más pequeña queda centrada. */
     private fun ajustar() {
         val b = foto ?: return
         val r = android.graphics.RectF(0f, 0f, b.width.toFloat(), b.height.toFloat()); m.mapRect(r)
         var dx = 0f; var dy = 0f
-        if (r.left > 0) dx = -r.left else if (r.right < width) dx = width - r.right
-        if (r.top > 0) dy = -r.top else if (r.bottom < height) dy = height - r.bottom
+        if (r.width() <= width) dx = (width - r.width()) / 2f - r.left
+        else if (r.left > 0) dx = -r.left else if (r.right < width) dx = width - r.right
+        if (r.height() <= height) dy = (height - r.height()) / 2f - r.top
+        else if (r.top > 0) dy = -r.top else if (r.bottom < height) dy = height - r.bottom
         m.postTranslate(dx, dy); imageMatrix = m
     }
 
@@ -524,6 +528,11 @@ class FotoAjustable(c: android.content.Context) : ImageView(c) {
         val cv = android.graphics.Canvas(out)
         cv.drawColor(Color.BLACK)
         cv.scale(ancho / width.toFloat(), ancho / width.toFloat())
+        // Fondo: la misma foto llenando todo y oscurecida, para que los bordes no queden vacíos
+        val llena = maxOf(width / b.width.toFloat(), height / b.height.toFloat())
+        val fondo = android.graphics.Matrix().apply { postScale(llena, llena); postTranslate((width - b.width * llena) / 2f, (height - b.height * llena) / 2f) }
+        cv.drawBitmap(b, fondo, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = android.graphics.PorterDuffColorFilter(0x99000000.toInt(), android.graphics.PorterDuff.Mode.SRC_ATOP) })
         cv.drawBitmap(b, m, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG))
         return out
     }
