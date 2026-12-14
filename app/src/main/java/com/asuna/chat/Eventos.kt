@@ -48,7 +48,7 @@ object Eventos {
                     if (e.codigo == 401) { activo = false; break }
                 } catch (_: Exception) { }
                 try { Thread.sleep(espera) } catch (_: InterruptedException) { }
-                espera = minOf(espera * 2, 30000L)
+                espera = minOf(espera * 2, 5000L)   // se reconecta rápido (máx. 5 s)
             }
         }.apply { isDaemon = true; start() }
     }

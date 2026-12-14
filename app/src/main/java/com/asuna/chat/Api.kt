@@ -14,9 +14,11 @@ object Api {
     /** "local" = modo prueba: el servidor vive dentro del celular (sin internet). */
     const val SERVIDOR_POR_DEFECTO = "https://chat.162-35-44-231.sslip.io"
     lateinit var prefs: SharedPreferences
+    private var contexto: Context? = null
 
     fun iniciar(c: Context) {
         if (!::prefs.isInitialized) prefs = c.applicationContext.getSharedPreferences("asunachat", Context.MODE_PRIVATE)
+        contexto = c.applicationContext
         Imagenes.iniciar(c.applicationContext)
         ServidorLocal.iniciar(c.applicationContext)
         // La versión 1 traía una dirección de ejemplo que no existe: pasa al modo prueba
@@ -91,7 +93,7 @@ object Api {
         return con to BufferedReader(InputStreamReader(con.inputStream))
     }
 
-    fun cerrarSesion() { prefs.edit().remove("token").remove("yo").apply(); Eventos.parar() }
+    fun cerrarSesion() { prefs.edit().remove("token").remove("yo").apply(); Eventos.parar(); contexto?.let { ServicioConexion.parar(it) } }
 }
 
 /** Corre [trabajo] en otro hilo y entrega el resultado en la pantalla. Los errores salen como aviso. */

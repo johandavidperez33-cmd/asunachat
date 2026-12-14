@@ -100,6 +100,7 @@ class LlamadaActivity : Activity() {
     private var mudo = false
     private var altavoz = false
     private var camaraApagada = false
+    private val filtro = FiltroVideo()
 
     private val oyente: (JSONObject) -> Unit = { e -> if (e.optInt("llamada") == llamada && llamada != 0) alEvento(e) }
 
@@ -177,10 +178,18 @@ class LlamadaActivity : Activity() {
             botones.addView(boton(R.drawable.ic_video, "Cámara", 0x33FFFFFF) { v ->
                 camaraApagada = !camaraApagada; pistaVideo?.setEnabled(!camaraApagada); cerca.visibility = if (camaraApagada) View.INVISIBLE else View.VISIBLE
                 pintarBoton(v, camaraApagada) }, LinearLayout.LayoutParams(0, -2, 1f))
+            botones.addView(boton(R.drawable.ic_editar, "Filtros", 0x33FFFFFF) { elegirFiltro() }, LinearLayout.LayoutParams(0, -2, 1f))
             botones.addView(boton(R.drawable.ic_girar, "Girar", 0x33FFFFFF) {
                 camara?.switchCamera(null); frontal = !frontal; cerca.setMirror(frontal) }, LinearLayout.LayoutParams(0, -2, 1f))
         }
         botones.addView(boton(R.drawable.ic_llamada, "Colgar", 0xFFFF3B30.toInt()) { colgar() }, LinearLayout.LayoutParams(0, -2, 1f))
+    }
+
+    // ---------- 🎨 Filtros de cámara ----------
+    private fun elegirFiltro() {
+        val nombres = FiltroVideo.NOMBRES
+        android.app.AlertDialog.Builder(this).setTitle("Filtro de cámara")
+            .setSingleChoiceItems(nombres, filtro.modo) { d, i -> filtro.modo = i; d.dismiss(); Ui.aviso(this, "🎨 ${nombres[i]}") }.show()
     }
 
     // ---------- 🔔 Timbre ----------
@@ -304,6 +313,7 @@ class LlamadaActivity : Activity() {
                 camara = enum.createCapturer(nombre, null)
                 ayudante = SurfaceTextureHelper.create("camara", ctx)
                 val fuente = f.createVideoSource(false)
+                fuente.setVideoProcessor(filtro)
                 camara!!.initialize(ayudante, applicationContext, fuente.capturerObserver)
                 camara!!.startCapture(1280, 720, 30)
                 pistaVideo = f.createVideoTrack("video0", fuente).also { it.addSink(cerca) }

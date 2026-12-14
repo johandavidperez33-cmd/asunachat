@@ -57,6 +57,11 @@ class MainActivity : Activity() {
         barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { letterSpacing = -0.02f; maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
         barra.addView(FrameLayout(this).apply {
             background = vidrio(Ui.dp(context, 20).toFloat())
+            addView(Ui.icono(context, R.drawable.ic_refrescar, Color.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            setOnClickListener { Actualizador.revisar(this@MainActivity, true) }
+        }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
+        barra.addView(FrameLayout(this).apply {
+            background = vidrio(Ui.dp(context, 20).toFloat())
             addView(Ui.icono(context, R.drawable.ic_buscar, Color.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             setOnClickListener { BuscarActivity.chats = ultimosChats; startActivity(Intent(this@MainActivity, BuscarActivity::class.java)) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
@@ -166,7 +171,7 @@ class MainActivity : Activity() {
         Actualizador.revisar(this)
     }
 
-    override fun onResume() { super.onResume(); if (Api.hayCuenta()) { Eventos.iniciar(this); cargar() } }
+    override fun onResume() { super.onResume(); if (Api.hayCuenta()) { Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar() } }
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente) }
 
     private fun cargar() { cargarHistorias(); cargarChats() }
