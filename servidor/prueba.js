@@ -45,6 +45,31 @@ servidor.listen(0, async () => {
             const cambio = await api('POST', '/api/yo/telefono', { telefono: '+1 555 010 0001' }, c.token);
             revisar(cambio.yo?.telefono === '15550100001' && (await api('GET', '/api/yo', null, c.token)).yo.telefono === '15550100001', 'cambiar mi número');
         }
+        // ⚙️ Ajustes de grupo como WhatsApp
+        {
+            const g = (await api('POST', '/api/grupos', { nombre: 'Ajustes' }, a.token)).chat;
+            await api('POST', `/api/chats/${g.id}/agregar`, { usuario: 'beto' }, a.token);
+            revisar((await api('POST', `/api/chats/${g.id}/ajustes`, { enviar: 'admins' }, b.token)).codigo === 403, 'un miembro no cambia los ajustes');
+            const aj = await api('POST', `/api/chats/${g.id}/ajustes`, { enviar: 'admins', editar: 'admins', agregar: 'admins', aprobar: true }, a.token);
+            revisar(aj.chat?.ajustes?.enviar === 'admins' && aj.chat.ajustes.aprobar === true, 'admin cambia los ajustes');
+            revisar((await api('POST', `/api/chats/${g.id}/mensajes`, { texto: 'hola' }, b.token)).codigo === 403, 'solo admins envían: el miembro no puede');
+            revisar((await api('POST', `/api/chats/${g.id}/mensajes`, { texto: 'hola' }, a.token)).mensaje, 'solo admins envían: el admin sí puede');
+            revisar((await api('POST', `/api/chats/${g.id}/nombre`, { nombre: 'X' }, b.token)).codigo === 403, 'solo admins editan la info');
+            revisar((await api('POST', `/api/chats/${g.id}/agregar`, { usuario: 'caro' }, b.token)).codigo === 403, 'solo admins agregan');
+            const inv = (await api('GET', `/api/chats/${g.id}`, null, a.token)).invitacion;
+            const uni = await api('POST', '/api/unirse', { codigo: inv }, c.token);
+            revisar(uni.pendiente === true, 'con aprobación, unirse queda pendiente');
+            revisar((await api('GET', `/api/chats/${g.id}`, null, c.token)).codigo === 404, 'pendiente todavía no entra');
+            const sol = await api('GET', `/api/chats/${g.id}/solicitudes`, null, a.token);
+            revisar(sol.solicitudes?.length === 1 && sol.solicitudes[0].usuario === 'caro', 'el admin ve la solicitud');
+            revisar((await api('GET', `/api/chats/${g.id}/solicitudes`, null, b.token)).codigo === 403, 'un miembro no ve solicitudes');
+            revisar((await api('POST', `/api/chats/${g.id}/solicitudes`, { usuario_id: c.yo.id, aceptar: true }, a.token)).ok, 'aprobar solicitud');
+            revisar((await api('GET', `/api/chats/${g.id}`, null, c.token)).chat?.id === g.id, 'aprobado: ya está en el grupo');
+            revisar((await api('POST', `/api/chats/${g.id}/descripcion`, { descripcion: 'Reglas: respeto' }, a.token)).ok
+                && (await api('GET', `/api/chats/${g.id}`, null, b.token)).chat.descripcion === 'Reglas: respeto', 'descripción del grupo');
+            await api('POST', `/api/chats/${g.id}/ajustes`, { enviar: 'todos' }, a.token);
+            revisar((await api('POST', `/api/chats/${g.id}/mensajes`, { texto: 'ya puedo' }, b.token)).mensaje, 'todos envían otra vez');
+        }
         // 🚩 Reportar y 1️⃣ foto de una vez
         {
             const g = await api('POST', '/api/grupos', { nombre: 'Rep' }, a.token);

@@ -82,10 +82,15 @@ CREATE TABLE IF NOT EXISTS vistas (
 // Columnas nuevas (si la base ya existía, se agregan sin borrar nada)
 for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez INTEGER'], ['usuarios', 'info TEXT'], ['usuarios', 'nota TEXT'], ['usuarios', 'nota_creado INTEGER'], ['usuarios', 'instantanea TEXT'], ['usuarios', 'priv_estados TEXT'], ['vistas', 'reaccion TEXT'], ['usuarios', 'instantanea_creado INTEGER'],
     ['chats', 'foto TEXT'], ['mensajes', 'responde_a INTEGER'], ['mensajes', 'una_vez INTEGER NOT NULL DEFAULT 0'], ['mensajes', 'borrado INTEGER NOT NULL DEFAULT 0'],
-    ['mensajes', 'archivo TEXT'], ['mensajes', 'archivo_nombre TEXT'], ['mensajes', 'archivo_mime TEXT'], ['mensajes', 'archivo_tipo TEXT'], ['mensajes', 'archivo_tam INTEGER'], ['mensajes', 'sticker INTEGER'], ['instantaneas', "audiencia TEXT NOT NULL DEFAULT 'amigos'"], ['usuarios', 'telefono TEXT']]) {
+    ['mensajes', 'archivo TEXT'], ['mensajes', 'archivo_nombre TEXT'], ['mensajes', 'archivo_mime TEXT'], ['mensajes', 'archivo_tipo TEXT'], ['mensajes', 'archivo_tam INTEGER'], ['mensajes', 'sticker INTEGER'], ['instantaneas', "audiencia TEXT NOT NULL DEFAULT 'amigos'"], ['usuarios', 'telefono TEXT'],
+    // ⚙️ Ajustes del grupo (como WhatsApp): quién envía, quién edita la info, quién agrega gente y si hay que aprobar a los nuevos
+    ['chats', "aj_enviar TEXT NOT NULL DEFAULT 'todos'"], ['chats', "aj_editar TEXT NOT NULL DEFAULT 'todos'"],
+    ['chats', "aj_agregar TEXT NOT NULL DEFAULT 'admins'"], ['chats', 'aj_aprobar INTEGER NOT NULL DEFAULT 0'], ['chats', 'descripcion TEXT']]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
 }
 const q = (sql) => db.prepare(sql);
+// 🙋 Solicitudes para entrar a grupos que piden aprobación
+db.exec('CREATE TABLE IF NOT EXISTS solicitudes (chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, creado INTEGER NOT NULL, PRIMARY KEY (chat_id, usuario_id))');
 // 📱 Un número de teléfono = una sola cuenta (como WhatsApp)
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS usuarios_telefono ON usuarios(telefono) WHERE telefono IS NOT NULL');
 const ahora = () => Date.now();
@@ -230,8 +235,12 @@ function chatParaApp(chat, uid) {
     const n = q('SELECT COUNT(*) n FROM miembros WHERE chat_id = ?').get(chat.id).n;
     // ✓✓ Hasta qué mensaje lo leyeron TODOS los demás (mis mensajes con id <= esto salen en azul)
     const leidoPorTodos = q('SELECT MIN(leido) l FROM miembros WHERE chat_id = ? AND usuario_id != ?').get(chat.id, uid).l || 0;
+    const grupo = chat.tipo === 'grupo';
+    const ajustes = grupo ? { enviar: chat.aj_enviar || 'todos', editar: chat.aj_editar || 'todos', agregar: chat.aj_agregar || 'admins', aprobar: !!chat.aj_aprobar } : null;
+    const solicitudes = grupo && yo?.rol === 'admin' ? q('SELECT COUNT(*) n FROM solicitudes WHERE chat_id = ?').get(chat.id).n : 0;
     return { id: chat.id, tipo: chat.tipo, nombre, foto: chat.tipo === 'privado' ? otro?.foto || null : chat.foto || null,
-        otro, miembros: n, rol: yo?.rol || null, ultimo, sinLeer, leidoPorTodos };
+        otro, miembros: n, rol: yo?.rol || null, ultimo, sinLeer, leidoPorTodos,
+        descripcion: grupo ? chat.descripcion || '' : '', ajustes, solicitudes };
 }
 
 class Problema extends Error { constructor(codigo, msg) { super(msg); this.codigo = codigo; } }
@@ -344,6 +353,13 @@ ruta('POST', '/api/unirse', ({ yo, cuerpo }) => {
     const chat = codigo && q('SELECT * FROM chats WHERE invitacion = ? COLLATE NOCASE AND tipo = ?').get(codigo, 'grupo');
     if (!chat) falla(404, 'Ese enlace de invitación no existe o ya cambió');
     if (!miembro(chat.id, yo.id)) {
+        if (chat.aj_aprobar) {
+            // 🙋 El grupo pide aprobación: queda en espera hasta que un admin la acepte
+            q('INSERT OR IGNORE INTO solicitudes (chat_id, usuario_id, creado) VALUES (?,?,?)').run(chat.id, yo.id, ahora());
+            for (const a of q("SELECT usuario_id FROM miembros WHERE chat_id = ? AND rol = 'admin'").all(chat.id))
+                avisar(a.usuario_id, { tipo: 'solicitud', chat: chat.id, nombre: chat.nombre, de: publico(yo) });
+            return { pendiente: true, nombre: chat.nombre };
+        }
         q('INSERT INTO miembros (chat_id, usuario_id, unido) VALUES (?,?,?)').run(chat.id, yo.id, ahora());
         avisoSistema(chat.id, `${yo.nombre} se unió con el enlace`);
     }
@@ -359,6 +375,12 @@ function chatDe(params, yo) {
 function soloAdmin(chat, yo) {
     if (chat.tipo !== 'grupo') falla(400, 'Eso es solo para grupos');
     if (!esAdmin(chat.id, yo.id)) falla(403, 'Solo los admins del grupo pueden hacer eso');
+}
+/** ⚙️ ¿Puede [yo] hacer [que] ('editar' | 'agregar') en el grupo? Depende de los ajustes que pusieron los admins. */
+function permiso(chat, yo, que) {
+    if (chat.tipo !== 'grupo') falla(400, 'Eso es solo para grupos');
+    if ((chat['aj_' + que] || (que === 'agregar' ? 'admins' : 'todos')) === 'admins' && !esAdmin(chat.id, yo.id))
+        falla(403, que === 'editar' ? 'Solo los admins pueden cambiar la info del grupo' : 'Solo los admins pueden agregar personas');
 }
 function otroMiembro(chat, cuerpo) {
     const uid = parseInt(cuerpo.usuario_id, 10) || 0;
@@ -392,6 +414,7 @@ ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
         if (otro && q('SELECT 1 FROM bloqueos WHERE (usuario_id = ? AND bloqueado_id = ?) OR (usuario_id = ? AND bloqueado_id = ?)').get(yo.id, otro.u, otro.u, yo.id))
             falla(403, 'No se puede enviar: hay un bloqueo en este chat');
     }
+    if (chat.tipo === 'grupo' && chat.aj_enviar === 'admins' && !esAdmin(chat.id, yo.id)) falla(403, 'Solo los admins pueden enviar mensajes en este grupo');
     const t = String(cuerpo.texto ?? '').trim().slice(0, MAX_TEXTO);
     if (!t && !cuerpo.foto && !cuerpo.archivo && !cuerpo.foto_subida && !cuerpo.archivo_subida) falla(400, 'El mensaje está vacío');
     // 📤 Fotos y archivos que ya se subieron por /api/subir (sin base64: rápido y sin gastar memoria)
@@ -638,10 +661,61 @@ ruta('POST', '/api/chats/(\\d+)/leido', ({ yo, params }) => {
 });
 
 ruta('POST', '/api/chats/(\\d+)/nombre', ({ yo, params, cuerpo }) => {
-    const chat = chatDe(params, yo); soloAdmin(chat, yo);
+    const chat = chatDe(params, yo); permiso(chat, yo, 'editar');
     const nombre = texto(cuerpo.nombre, 1, 50, 'Nombre del grupo');
     q('UPDATE chats SET nombre = ? WHERE id = ?').run(nombre, chat.id);
     avisoSistema(chat.id, `${yo.nombre} cambió el nombre del grupo a "${nombre}"`);
+    return { ok: true };
+});
+
+// 📝 Descripción del grupo
+ruta('POST', '/api/chats/(\\d+)/descripcion', ({ yo, params, cuerpo }) => {
+    const chat = chatDe(params, yo); permiso(chat, yo, 'editar');
+    const d = String(cuerpo.descripcion ?? '').trim().slice(0, 500);
+    q('UPDATE chats SET descripcion = ? WHERE id = ?').run(d || null, chat.id);
+    avisoSistema(chat.id, `${yo.nombre} cambió la descripción del grupo`);
+    return { ok: true };
+});
+
+// ⚙️ Ajustes del grupo (solo admins), como en WhatsApp
+ruta('POST', '/api/chats/(\\d+)/ajustes', ({ yo, params, cuerpo }) => {
+    const chat = chatDe(params, yo); soloAdmin(chat, yo);
+    const quien = (v, antes) => v === 'admins' || v === 'todos' ? v : antes;
+    const enviar = quien(cuerpo.enviar, chat.aj_enviar), editar = quien(cuerpo.editar, chat.aj_editar), agregar = quien(cuerpo.agregar, chat.aj_agregar);
+    const aprobar = cuerpo.aprobar === undefined ? chat.aj_aprobar : (cuerpo.aprobar ? 1 : 0);
+    q('UPDATE chats SET aj_enviar = ?, aj_editar = ?, aj_agregar = ?, aj_aprobar = ? WHERE id = ?').run(enviar, editar, agregar, aprobar, chat.id);
+    if (enviar !== chat.aj_enviar) avisoSistema(chat.id, enviar === 'admins' ? `${yo.nombre} cambió los ajustes: solo los admins pueden enviar mensajes` : `${yo.nombre} cambió los ajustes: todos pueden enviar mensajes`);
+    if (editar !== chat.aj_editar) avisoSistema(chat.id, editar === 'admins' ? `${yo.nombre} cambió los ajustes: solo los admins pueden editar la info del grupo` : `${yo.nombre} cambió los ajustes: todos pueden editar la info del grupo`);
+    if (agregar !== chat.aj_agregar) avisoSistema(chat.id, agregar === 'admins' ? `${yo.nombre} cambió los ajustes: solo los admins pueden agregar personas` : `${yo.nombre} cambió los ajustes: todos pueden agregar personas`);
+    if (aprobar !== chat.aj_aprobar) {
+        avisoSistema(chat.id, aprobar ? `${yo.nombre} activó la aprobación de nuevos miembros` : `${yo.nombre} desactivó la aprobación de nuevos miembros`);
+        // Al apagar la aprobación, los que esperaban entran
+        if (!aprobar) for (const s of q('SELECT s.usuario_id, u.nombre FROM solicitudes s JOIN usuarios u ON u.id = s.usuario_id WHERE s.chat_id = ?').all(chat.id)) {
+            q('INSERT OR IGNORE INTO miembros (chat_id, usuario_id, unido) VALUES (?,?,?)').run(chat.id, s.usuario_id, ahora());
+            avisoSistema(chat.id, `${s.nombre} se unió al grupo`);
+        }
+        if (!aprobar) q('DELETE FROM solicitudes WHERE chat_id = ?').run(chat.id);
+    }
+    return { chat: chatParaApp(q('SELECT * FROM chats WHERE id = ?').get(chat.id), yo.id) };
+});
+
+// 🙋 Solicitudes pendientes (solo admins): ver, aceptar o rechazar
+ruta('GET', '/api/chats/(\\d+)/solicitudes', ({ yo, params }) => {
+    const chat = chatDe(params, yo); soloAdmin(chat, yo);
+    return { solicitudes: q('SELECT u.*, s.creado pedido FROM solicitudes s JOIN usuarios u ON u.id = s.usuario_id WHERE s.chat_id = ? ORDER BY s.creado').all(chat.id)
+        .map(u => ({ ...publico(u), pedido: u.pedido })) };
+});
+ruta('POST', '/api/chats/(\\d+)/solicitudes', ({ yo, params, cuerpo }) => {
+    const chat = chatDe(params, yo); soloAdmin(chat, yo);
+    const uid = parseInt(cuerpo.usuario_id, 10) || 0;
+    const u = q('SELECT u.* FROM solicitudes s JOIN usuarios u ON u.id = s.usuario_id WHERE s.chat_id = ? AND s.usuario_id = ?').get(chat.id, uid);
+    if (!u) falla(404, 'Esa solicitud ya no existe');
+    q('DELETE FROM solicitudes WHERE chat_id = ? AND usuario_id = ?').run(chat.id, uid);
+    if (cuerpo.aceptar) {
+        q('INSERT OR IGNORE INTO miembros (chat_id, usuario_id, unido) VALUES (?,?,?)').run(chat.id, uid, ahora());
+        avisoSistema(chat.id, `${yo.nombre} aprobó a ${u.nombre}`);
+        avisar(uid, { tipo: 'aprobado', chat: chat.id, nombre: chat.nombre });
+    }
     return { ok: true };
 });
 
@@ -653,9 +727,13 @@ ruta('POST', '/api/chats/(\\d+)/invitacion', ({ yo, params }) => {
 });
 
 ruta('POST', '/api/chats/(\\d+)/agregar', ({ yo, params, cuerpo }) => {
-    const chat = chatDe(params, yo); soloAdmin(chat, yo);
-    const u = q('SELECT * FROM usuarios WHERE usuario = ?').get(String(cuerpo.usuario ?? '').trim().toLowerCase());
+    const chat = chatDe(params, yo); permiso(chat, yo, 'agregar');
+    const dato = String(cuerpo.usuario ?? '').trim();
+    const u = pareceTelefono(dato)   // 📱 por @usuario o por número
+        ? q('SELECT * FROM usuarios WHERE telefono = ?').get(dato.replace(/\D/g, '').replace(/^00/, ''))
+        : q('SELECT * FROM usuarios WHERE usuario = ?').get(dato.toLowerCase().replace(/^@/, ''));
     if (!u) falla(404, 'No existe ese usuario');
+    q('DELETE FROM solicitudes WHERE chat_id = ? AND usuario_id = ?').run(chat.id, u.id);
     if (miembro(chat.id, u.id)) falla(409, `${u.nombre} ya está en el grupo`);
     q('INSERT INTO miembros (chat_id, usuario_id, unido) VALUES (?,?,?)').run(chat.id, u.id, ahora());
     avisoSistema(chat.id, `${yo.nombre} agregó a ${u.nombre}`);
@@ -756,7 +834,7 @@ ruta('POST', '/api/yo/instantanea', ({ yo, cuerpo }) => {
     return { yo: publico(q('SELECT * FROM usuarios WHERE id = ?').get(yo.id)) };
 });
 ruta('POST', '/api/chats/(\\d+)/foto', ({ yo, params, cuerpo }) => {
-    const chat = chatDe(params, yo); soloAdmin(chat, yo);
+    const chat = chatDe(params, yo); permiso(chat, yo, 'editar');
     const foto = cuerpo.foto ? guardarFoto(cuerpo.foto) : null;
     q('UPDATE chats SET foto = ? WHERE id = ?').run(foto, chat.id);
     borrarFoto(chat.foto);
