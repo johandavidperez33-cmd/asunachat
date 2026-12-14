@@ -26,7 +26,7 @@ import org.json.JSONObject
  * - Llamadas que suenan con el timbre del celular aunque la app esté cerrada, con "Contestar" y "Rechazar".
  */
 object Notificaciones {
-    private const val CANAL_MENSAJES = "mensajes_v2"
+    private const val CANAL_MENSAJES = "mensajes_v3"   // v3: con burbujas flotantes
     private const val CANAL_LLAMADAS = "llamadas_timbre"
     private const val CANAL_GRUPOS = "grupos_avisos"
     const val ROSA = 0xFFFF6FAE.toInt()
@@ -38,9 +38,10 @@ object Notificaciones {
 
     private fun canales(c: Context) {
         val nm = nm(c)
-        try { nm.deleteNotificationChannel("mensajes"); nm.deleteNotificationChannel("llamadas") } catch (_: Exception) { }   // los canales viejos
+        try { nm.deleteNotificationChannel("mensajes"); nm.deleteNotificationChannel("mensajes_v2"); nm.deleteNotificationChannel("llamadas") } catch (_: Exception) { }   // los canales viejos
         nm.createNotificationChannel(NotificationChannel(CANAL_MENSAJES, "Mensajes", NotificationManager.IMPORTANCE_HIGH).apply {
-            enableLights(true); lightColor = ROSA; enableVibration(true); vibrationPattern = longArrayOf(0, 180, 90, 180) })
+            enableLights(true); lightColor = ROSA; enableVibration(true); vibrationPattern = longArrayOf(0, 180, 90, 180)
+            if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
         nm.createNotificationChannel(NotificationChannel(CANAL_GRUPOS, "Avisos de grupos", NotificationManager.IMPORTANCE_DEFAULT))
         // 📞 Las llamadas usan el timbre del celular (como una llamada normal)
         nm.createNotificationChannel(NotificationChannel(CANAL_LLAMADAS, "Llamadas", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -123,8 +124,29 @@ object Notificaciones {
             .setCategory(Notification.CATEGORY_MESSAGE).setNumber(lista.size)
             .setGroup("chats").setOnlyAlertOnce(!sonar)
             .addAction(accionResponder).addAction(accionLeido)
+            .apply { burbuja(c, this, chat, if (grupo) info?.optString("nombre") ?: "Grupo" else ultimo.first) }
             .build()
         try { nm(c).notify(chat, n) } catch (_: SecurityException) { }
+    }
+
+    /**
+     * 🫧 Burbuja flotante (como Messenger, Android 11+): el chat queda en un circulito encima de cualquier app;
+     * al tocarlo se abre la conversación en una ventanita. Android pide un "atajo" de conversación por chat.
+     */
+    private fun burbuja(c: Context, b: Notification.Builder, chat: Int, nombre: String) {
+        if (Build.VERSION.SDK_INT < 30) return
+        try {
+            val icono = circulo(c, nombre)
+            val atajo = android.content.pm.ShortcutInfo.Builder(c, "chat_$chat").setLongLived(true).setShortLabel(nombre.ifBlank { "Chat" })
+                .setIcon(icono).setPerson(Person.Builder().setName(nombre).setIcon(icono).build())
+                .setIntent(Intent(c, ChatActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra("chat", chat))
+                .setCategories(setOf("com.asuna.chat.CONVERSACION")).build()
+            c.getSystemService(android.content.pm.ShortcutManager::class.java)?.pushDynamicShortcut(atajo)
+            val abrir = PendingIntent.getActivity(c, 500000 + chat, Intent(c, BurbujaActivity::class.java).putExtra("chat", chat).putExtra("burbuja", true),
+                PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
+            b.setShortcutId("chat_$chat").setBubbleMetadata(Notification.BubbleMetadata.Builder(abrir, icono)
+                .setDesiredHeight(640).setSuppressNotification(false).build())
+        } catch (_: Exception) { }
     }
 
     /** Se abrió el chat (o se marcó leído): se quita su notificación. */

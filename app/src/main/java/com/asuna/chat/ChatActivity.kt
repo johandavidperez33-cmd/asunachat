@@ -20,7 +20,7 @@ import android.widget.TextView
 import org.json.JSONObject
 
 /** Una conversación: burbujas, ✓✓, responder, borrar, fotos, "escribiendo…". */
-class ChatActivity : Activity() {
+open class ChatActivity : Activity() {
     private var chatId = 0
     private var chat = JSONObject()
     private lateinit var titulo: TextView
@@ -1457,3 +1457,6 @@ class VideoActivity : Activity() {
         }
     }
 }
+
+/** 🫧 El mismo chat, pero dentro de la burbuja flotante (Android lo abre en una ventanita encima de otras apps). */
+class BurbujaActivity : ChatActivity()

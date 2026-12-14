@@ -329,6 +329,15 @@ servidor.listen(0, async () => {
                 ctl2.abort(); await new Promise(r => setTimeout(r, 100));
             } else revisar(false, 'crear chat privado para probar entregado');
         }
+        // 🗑️ Eliminar cuenta (solo owner)
+        {
+            const dd = c;
+            const did = (await api('GET', '/api/yo', null, dd.token)).yo?.id;
+            revisar((await api('POST', '/api/owner/eliminar-cuenta', { usuario_id: did }, b.token)).codigo === 403, 'solo el owner elimina cuentas');
+            { const rr = await api('POST', '/api/owner/eliminar-cuenta', { usuario_id: did }, a.token); if (!rr.ok) console.log(rr); revisar(rr.ok, 'el owner elimina una cuenta'); }
+            revisar((await api('GET', '/api/yo', null, dd.token)).codigo === 401, 'la cuenta eliminada queda fuera');
+            revisar((await api('POST', '/api/entrar', { usuario: 'caro', clave: 'secreta3' })).codigo >= 400, 'la cuenta eliminada no puede entrar');
+        }
         ctl.abort();
     } catch (e) { fallos++; console.log('❌ La prueba explotó:', e); }
     console.log(fallos ? `🔴 ${fallos} fallo(s), ${ok} bien` : `🟢 Todo bien (${ok} revisiones)`);

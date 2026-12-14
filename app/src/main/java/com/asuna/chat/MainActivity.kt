@@ -58,6 +58,15 @@ class MainActivity : Activity() {
                 "Activar", "Ahora no", alPrimario = {
                     try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:$packageName"))) } catch (_: Exception) { }
                 })
+        } else if (!getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+            && System.currentTimeMillis() - Api.prefs.getLong("pidioBateria", 0) > 3 * 86_400_000L) {
+            // 🔋 Sin esto Android "duerme" la app y los mensajes llegan tarde: se pide (y se recuerda cada 3 días si dice que no)
+            Api.prefs.edit().putLong("pidioBateria", System.currentTimeMillis()).apply()
+            Ui.dialogo(this, "🔋 Mensajes siempre al instante", Ui.texto(this, "Permite que AsunaChat siga conectada en segundo plano. Así, con wifi o datos, te llegan los mensajes y las llamadas aunque no tengas la app abierta.", 15f),
+                "Permitir", "Ahora no", alPrimario = {
+                    try { startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
+                    catch (_: Exception) { try { startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (_: Exception) { } }
+                })
         }
 
         // Fondo oscuro con manchas suaves (estilo vidrio)
@@ -321,7 +330,7 @@ class MainActivity : Activity() {
             (v.getChildAt(1) as TextView).apply { setTextColor(color); setTypeface(null, if (k == i) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL) }
         }
         filaHistorias.visibility = if (i == 0) View.VISIBLE else View.GONE
-        botonesEstado.visibility = if (i == 1) View.VISIBLE else View.GONE
+        botonesEstado.visibility = if (i == 1) View.VISIBLE else View.GONE; botonesEstado.alpha = 1f
         if (cargarAhora) pintarLista()
     }
 
@@ -513,6 +522,9 @@ class MainActivity : Activity() {
     private fun desenfocar(si: Boolean) {
         botonIA?.animate()?.alpha(if (si) 0f else 1f)?.setDuration(150)?.withEndAction { botonIA?.visibility = if (si) View.INVISIBLE else View.VISIBLE }?.start()
         if (!si) botonIA?.visibility = View.VISIBLE
+        // ✎ y 📷 de Estados también se esconden con el + abierto (como el de la IA)
+        botonesEstado.let { b -> if (si) b.animate().alpha(0f).setDuration(150).withEndAction { b.visibility = View.GONE }.start()
+            else if (pestana == 1) { b.visibility = View.VISIBLE; b.animate().alpha(1f).setDuration(150).start() } }
         for (i in 0 until raiz.childCount) {
             val v = raiz.getChildAt(i)
             if (v === botonMas || v === abanico) continue
