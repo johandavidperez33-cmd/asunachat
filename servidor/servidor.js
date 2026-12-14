@@ -125,7 +125,14 @@ setInterval(() => { for (const s of conexiones.values()) for (const res of s) re
 
 // ---------- 🧩 Ayudantes ----------
 const enLinea = (uid) => conexiones.has(uid) || uid === IA_ID;
-const publico = (u) => u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null, info: u.info || '',
+// ✔️ El creador de AsunaChat (la primera cuenta que se creó, sin contar a Asuna IA): chulito azul y etiqueta "Creador"
+let idCreador;
+function esCreador(id) {
+    if (!idCreador) idCreador = q("SELECT MIN(id) id FROM usuarios WHERE usuario != 'asunaia'").get()?.id;
+    return !!id && id === idCreador;
+}
+const insignias = (id) => esCreador(id) ? { verificado: true, creador: true } : { verificado: false, creador: false };
+const publico = (u) => u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null, info: u.info || '', ...insignias(u.id),
     enLinea: enLinea(u.id), ultimaVez: u.ultima_vez || null,
     // 💭 Nota (como Instagram): dura 24 h, sale encima de la foto en la lista de chats
     nota: u.nota && u.nota_creado > Date.now() - DIA ? u.nota : null,
@@ -194,7 +201,7 @@ function mensajeParaApp(m) {
         const r = q('SELECT m.*, u.nombre FROM mensajes m LEFT JOIN usuarios u ON u.id = m.usuario_id WHERE m.id = ?').get(m.responde_a);
         if (r) resp = { id: r.id, nombre: r.nombre || '', texto: r.borrado ? '🚫 Mensaje eliminado' : (r.texto || (r.foto ? '📷 Foto' : r.archivo ? (r.archivo_tipo === 'voz' ? '🎤 Nota de voz' : '📎 ' + (r.archivo_nombre || 'Archivo')) : '')) };
     }
-    return { id: m.id, chat: m.chat_id, de: u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null },
+    return { id: m.id, chat: m.chat_id, de: u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null, ...insignias(u.id) },
         texto: m.borrado ? '' : (m.texto || ''), foto: m.borrado ? null : (m.foto || null), borrado: !!m.borrado,
         archivo: (m.archivo && !m.borrado) ? { url: m.archivo, nombre: m.archivo_nombre || 'archivo', mime: m.archivo_mime || '', tipo: m.archivo_tipo || 'documento', tam: m.archivo_tam || 0 } : null,
         responde: resp, sistema: !!m.sistema, sticker: !!m.sticker && !m.borrado, unaVez: !!m.una_vez && !m.borrado, veces: m.borrado ? 0 : (m.una_vez || 0), creado: m.creado, reacciones: reaccionesDe(m.id) };

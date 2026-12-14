@@ -27,6 +27,8 @@ servidor.listen(0, async () => {
         revisar((await api('POST', '/api/registro', { usuario: 'x', clave: '1' })).codigo === 400, 'usuario/clave cortos se rechazan');
         revisar((await api('POST', '/api/entrar', { usuario: 'ana', clave: 'mala' })).codigo === 401, 'contraseña mala se rechaza');
         revisar((await api('POST', '/api/entrar', { usuario: 'Ana', clave: 'secreta1' })).token, 'entrar con mayúsculas');
+        // ✔️ La primera cuenta (el creador) tiene chulito y etiqueta; las demás no
+        revisar(a.yo?.verificado === true && a.yo?.creador === true && b.yo?.verificado === false, 'chulito de verificado solo para el creador');
         // 📱 Teléfono como WhatsApp
         revisar(a.yo && a.yo.telefono === '573001111111', 'el número se guarda limpio (con código de país)');
         revisar((await api('POST', '/api/registro', { usuario: 'sinnum', clave: 'secreta9' })).codigo === 400, 'crear cuenta sin número se rechaza');

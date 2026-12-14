@@ -46,7 +46,9 @@ class InfoChatActivity : Activity() {
             else ver()
         }
         col.addView(av)
-        col.addView(Ui.texto(this, chat.optString("nombre"), 24f, negrita = true).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 12), 0, 0) })
+        val otroI = chat.optJSONObject("otro")?.takeIf { !grupo }
+        col.addView(Ui.texto(this, "", 24f, negrita = true).apply { text = Ui.conInsignia(context, chat.optString("nombre"), otroI, 24f); gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 12), 0, 0) })
+        if (otroI?.optBoolean("creador") == true) col.addView(Ui.etiquetaCreador(this), LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(this@InfoChatActivity, 6); bottomMargin = Ui.dp(this@InfoChatActivity, 4) })
 
         if (!grupo) {
             val o = chat.optJSONObject("otro") ?: return
@@ -103,7 +105,7 @@ class InfoChatActivity : Activity() {
             val f = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8)) }
             f.addView(Ui.avatar(this, 42, m.optString("nombre"), m.optString("foto").ifEmpty { null }))
             val yo = m.optInt("id") == Api.miId
-            f.addView(Ui.texto(this, "  " + (if (yo) "Tú" else m.optString("nombre")) + "  ·  @" + m.optString("usuario"), 15f), LinearLayout.LayoutParams(0, -2, 1f))
+            f.addView(Ui.texto(this, "", 15f).apply { text = android.text.SpannableStringBuilder("  ").append(Ui.conInsignia(context, if (yo) "Tú" else m.optString("nombre"), m)).append("  ·  @" + m.optString("usuario") + if (m.optBoolean("creador")) "  👑" else "") }, LinearLayout.LayoutParams(0, -2, 1f))
             if (m.optString("rol") == "admin") f.addView(Ui.texto(this, "Admin", 12f, Ui.VERDE, true))
             if (admin && !yo) f.setOnClickListener { opcionesMiembro(m) }
             col.addView(f, LinearLayout.LayoutParams(-1, -2))
