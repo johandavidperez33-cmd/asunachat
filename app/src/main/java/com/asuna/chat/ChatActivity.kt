@@ -252,8 +252,8 @@ open class ChatActivity : Activity() {
         web.webViewClient = object : android.webkit.WebViewClient() {
             override fun shouldOverrideUrlLoading(view: android.webkit.WebView, req: android.webkit.WebResourceRequest): Boolean {
                 val u = req.url
-                return u.scheme != "https" || u.host != "johandavidperez33-cmd.github.io" ||
-                    u.port != -1 || u.userInfo != null || !(u.path ?: "").startsWith("/asuna-menu/")
+                return u.scheme != "https" || u.host != "asunabot.com" ||
+                    u.port != -1 || u.userInfo != null || !(u.path ?: "").startsWith("/menu/")
             }
         }
         val dialog = android.app.AlertDialog.Builder(this)
@@ -546,10 +546,10 @@ open class ChatActivity : Activity() {
             else if (textoVisible.isNotEmpty()) caja.addView(Ui.texto(this, textoVisible, tamLetra, tinta).apply { typeface = letra; tag = "texto"; setLineSpacing(0f, 1.05f)
                 if (esMedia) { maxWidth = Ui.dp(context, 244); setPadding(Ui.dp(context, 6), Ui.dp(context, 5), Ui.dp(context, 6), 0) } })
             // Menú del bot: solo el catálogo HTTPS conocido, nunca HTML arbitrario del chat.
-            val catalogo = "https://johandavidperez33-cmd.github.io/asuna-menu/"
+            val catalogo = "https://asunabot.com/menu/"
             if (!mio && de?.optBoolean("bot") == true &&
                 (textoVisible.contains(catalogo) || Regex("(?i)(click|clic|toca|pulsa)\\s+(aqu[ií]|ak[ií])").containsMatchIn(textoVisible))) {
-                caja.addView(Ui.texto(this, "Abrir menú de Asuna", 16f, 0xFFB388FF.toInt(), true).apply {
+                caja.addView(Ui.texto(this, "Click aquí", 16f, 0xFFB388FF.toInt(), true).apply {
                     setPadding(Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12))
                     setOnClickListener { abrirMenuAsuna(catalogo) }
                 })
