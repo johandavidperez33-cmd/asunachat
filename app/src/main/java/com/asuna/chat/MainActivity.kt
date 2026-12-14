@@ -21,6 +21,15 @@ import org.json.JSONObject
 class MainActivity : Activity() {
     private lateinit var lista: LinearLayout
     private lateinit var historias: LinearLayout
+    private lateinit var filaHistorias: View
+    private lateinit var raiz: FrameLayout
+    private lateinit var botonMas: FrameLayout
+    private lateinit var iconoMas: android.widget.ImageView
+    private var abanico: FrameLayout? = null
+    private val pestanas = mutableListOf<LinearLayout>()
+    private var pestana = 0
+    private var ultimosChats = JSONArray()
+    private var ultimasHistorias = JSONArray()
     private val oyente: (JSONObject) -> Unit = { e ->
         when (e.optString("tipo")) {
             "mensaje", "leido", "fuera", "borrado", "presencia" -> cargarChats()
@@ -34,31 +43,62 @@ class MainActivity : Activity() {
         if (!Api.hayCuenta()) { startActivity(Intent(this, EntrarActivity::class.java)); finish(); return }
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
 
-        val raiz = FrameLayout(this)
+        // Fondo oscuro con manchas suaves (estilo vidrio)
+        raiz = FrameLayout(this).apply { background = resources.getDrawable(R.drawable.fondo_inicio, theme) }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val barra = Ui.fila(this).apply { setBackgroundColor(Ui.PANEL); setPadding(Ui.dp(context, 18), Ui.dp(context, 14), Ui.dp(context, 12), 0) }
-        barra.addView(Ui.texto(this, "AsunaChat", 22f, Ui.ROSA, true), LinearLayout.LayoutParams(0, -2, 1f))
+        val barra = Ui.fila(this).apply { setPadding(Ui.dp(context, 18), Ui.dp(context, 18), Ui.dp(context, 14), Ui.dp(context, 8)) }
+        barra.addView(Ui.texto(this, "AsunaChat", 28f, Color.WHITE, true).apply { letterSpacing = -0.02f }, LinearLayout.LayoutParams(0, -2, 1f))
+        barra.addView(FrameLayout(this).apply {
+            background = vidrio(Ui.dp(context, 20).toFloat())
+            addView(Ui.icono(context, R.drawable.ic_buscar, Color.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            setOnClickListener { nuevoChat() }
+        }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
         val yo = Api.yo
-        barra.addView(Ui.avatar(this, 34, yo.optString("nombre"), yo.optString("foto").ifEmpty { null }).apply {
+        barra.addView(Ui.avatar(this, 40, yo.optString("nombre"), yo.optString("foto").ifEmpty { null }).apply {
             setOnClickListener { startActivity(Intent(this@MainActivity, PerfilActivity::class.java)) }
         })
         col.addView(barra)
-        barra.setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 10))
-        // 📸 Historias arriba, en fila (como Instagram / Telegram)
-        historias = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(Ui.dp(context, 10), Ui.dp(context, 4), Ui.dp(context, 10), Ui.dp(context, 10)) }
+        // 📸 Historias arriba, en fila
+        historias = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(Ui.dp(context, 10), Ui.dp(context, 4), Ui.dp(context, 10), Ui.dp(context, 8)) }
         val contenido = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        contenido.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; setBackgroundColor(Ui.PANEL); addView(historias) })
-        contenido.addView(View(this).apply { setBackgroundColor(0xFF1E1E1E.toInt()) }, LinearLayout.LayoutParams(-1, 1))
-        lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, Ui.dp(context, 90)) }
+        filaHistorias = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(historias) }
+        contenido.addView(filaHistorias)
+        lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 4), Ui.dp(context, 12), Ui.dp(context, 120)) }
         contenido.addView(lista)
-        col.addView(ScrollView(this).apply { addView(contenido) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(ScrollView(this).apply { addView(contenido); isVerticalScrollBarEnabled = false }, LinearLayout.LayoutParams(-1, 0, 1f))
         raiz.addView(col)
 
-        val mas = Ui.texto(this, "+", 30f, Ui.NEGRO).apply {
-            gravity = Gravity.CENTER; background = Ui.fondo(Ui.ROSA, Ui.dp(context, 30).toFloat()); elevation = 8f
-            setOnClickListener { menuNuevo() }
+        // Barra de abajo de vidrio: Mensajes · Estados · + · Llamadas · Grupos
+        val dock = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = vidrio(Ui.dp(context, 28).toFloat(), 0x2EFFFFFF); elevation = 6f
         }
-        raiz.addView(mas, FrameLayout.LayoutParams(Ui.dp(this, 60), Ui.dp(this, 60), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 24)) })
+        val nombres = listOf(Triple(R.drawable.ic_chat, "Mensajes", 0), Triple(R.drawable.ic_estados, "Estados", 1), null,
+            Triple(R.drawable.ic_llamada, "Llamadas", 2), Triple(R.drawable.ic_grupo, "Grupos", 3))
+        for (n in nombres) {
+            if (n == null) { dock.addView(View(this), LinearLayout.LayoutParams(Ui.dp(this, 70), 1)); continue }
+            val (ic, t, idx) = n
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                addView(Ui.icono(context, ic, Ui.GRIS, 20).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20)) })
+                addView(Ui.texto(context, t, 10f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 2), 0, 0) })
+                setOnClickListener { elegirPestana(idx) }
+            }
+            pestanas.add(item)
+            dock.addView(item, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+        raiz.addView(dock, FrameLayout.LayoutParams(-1, Ui.dp(this, 56), Gravity.BOTTOM).apply {
+            setMargins(Ui.dp(this@MainActivity, 14), 0, Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 16)) })
+        // + grande en el medio, sobresale de la barra
+        botonMas = FrameLayout(this).apply {
+            background = Ui.fondo(0xFFF7F7F7.toInt(), Ui.dp(context, 31).toFloat()); elevation = 14f
+            iconoMas = Ui.icono(context, R.drawable.ic_mas, Ui.NEGRO, 30)
+            addView(iconoMas, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            setOnClickListener { if (abanico == null) abrirAbanico() else cerrarAbanico() }
+        }
+        raiz.addView(botonMas, FrameLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = Ui.dp(this@MainActivity, 38) })
+        elegirPestana(0, cargarAhora = false)
         setContentView(raiz)
         Eventos.iniciar(this)
         Eventos.escuchar(oyente)
@@ -69,20 +109,121 @@ class MainActivity : Activity() {
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente) }
 
     private fun cargar() { cargarHistorias(); cargarChats() }
-    private fun cargarChats(): Unit = enFondo({ Api.get("/api/chats").getJSONArray("chats") }) { pintarChats(it) }
-    private fun cargarHistorias(): Unit = enFondo({ Api.get("/api/estados").getJSONArray("estados") }) { pintarHistorias(it) }
+    private fun cargarChats(): Unit = enFondo({ Api.get("/api/chats").getJSONArray("chats") }) { ultimosChats = it; pintarLista() }
+    private fun cargarHistorias(): Unit = enFondo({ Api.get("/api/estados").getJSONArray("estados") }) { ultimasHistorias = it; pintarHistorias(it); if (pestana == 1) pintarLista() }
 
-    private fun pintarChats(chats: JSONArray) {
+    /** Vidrio: blanco muy transparente con borde claro. */
+    private fun vidrio(radio: Float, relleno: Int = 0x1AFFFFFF) = android.graphics.drawable.GradientDrawable().apply {
+        cornerRadius = radio; setColor(relleno); setStroke(Ui.dp(this@MainActivity, 1), 0x38FFFFFF)
+    }
+
+    private fun elegirPestana(i: Int, cargarAhora: Boolean = true) {
+        pestana = i
+        pestanas.forEachIndexed { k, v ->
+            val color = if (k == i) Color.WHITE else Ui.GRIS
+            (v.getChildAt(0) as android.widget.ImageView).setColorFilter(color)
+            (v.getChildAt(1) as TextView).apply { setTextColor(color); setTypeface(null, if (k == i) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL) }
+        }
+        filaHistorias.visibility = if (i == 0) View.VISIBLE else View.GONE
+        if (cargarAhora) pintarLista()
+    }
+
+    private fun pintarLista() {
+        when (pestana) {
+            1 -> pintarEstados()
+            2 -> { lista.removeAllViews(); lista.addView(vacio("📞\nLas llamadas llegan pronto.")) }
+            3 -> pintarChats(JSONArray((0 until ultimosChats.length()).map { ultimosChats.getJSONObject(it) }.filter { it.optString("tipo") == "grupo" }),
+                "Todavía no estás en ningún grupo.\nToca + para crear uno o unirte con un enlace.")
+            else -> pintarChats(ultimosChats)
+        }
+    }
+
+    /** Pestaña Estados: una tarjeta por persona. */
+    private fun pintarEstados() {
         lista.removeAllViews()
-        if (chats.length() == 0) lista.addView(vacio("Todavía no tienes chats.\nToca + para escribirle a alguien o crear un grupo."))
+        val todos = (0 until ultimasHistorias.length()).map { ultimasHistorias.getJSONObject(it) }
+        val mio = todos.firstOrNull { it.optBoolean("mio") }
+        lista.addView(tarjeta(Api.yo.optString("nombre"), Api.yo.optString("foto").ifEmpty { null }, "Mi estado",
+            if (mio == null) "Toca para publicar" else "${mio.getJSONArray("estados").length()} publicado(s)", "", 0) {
+            if (mio != null) abrirHistoria(mio) else startActivity(Intent(this, NuevoEstadoActivity::class.java)) })
+        for (g in todos.filter { !it.optBoolean("mio") }) {
+            val u = g.getJSONObject("usuario"); val est = g.getJSONArray("estados")
+            val ult = est.getJSONObject(est.length() - 1)
+            val sinVer = (0 until est.length()).count { !est.getJSONObject(it).optBoolean("visto") }
+            lista.addView(tarjeta(u.optString("nombre"), u.optString("foto").ifEmpty { null }, u.optString("nombre"),
+                Ui.haceCuanto(ult.optLong("creado")), "", sinVer) { abrirHistoria(g) })
+        }
+        if (todos.none { !it.optBoolean("mio") }) lista.addView(vacio("Nadie ha publicado estados hoy."))
+    }
+
+    /** Tarjeta de vidrio de una fila (chat o estado). */
+    private fun tarjeta(nombre: String, foto: String?, titulo: String, sub: String, hora: String, sinLeer: Int, accion: () -> Unit): View {
+        val f = Ui.fila(this).apply {
+            background = vidrio(Ui.dp(context, 22).toFloat()); setPadding(Ui.dp(context, 12), Ui.dp(context, 11), Ui.dp(context, 14), Ui.dp(context, 11))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(context, 8) }
+            setOnClickListener { accion() }
+        }
+        f.addView(Ui.avatar(this, 48, nombre, foto))
+        val medio = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 8), 0) }
+        medio.addView(Ui.texto(this, titulo, 15.5f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        medio.addView(Ui.texto(this, sub, 13.5f, 0xFFC8C8C8.toInt()).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        f.addView(medio, LinearLayout.LayoutParams(0, -2, 1f))
+        val der = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
+        der.addView(Ui.texto(this, hora, 12f, 0xFFDDDDDD.toInt()))
+        if (sinLeer > 0) der.addView(Ui.texto(this, "$sinLeer", 12f, Ui.NEGRO, true).apply {
+            gravity = Gravity.CENTER; minWidth = Ui.dp(context, 22); background = Ui.fondo(Color.WHITE, Ui.dp(context, 11).toFloat())
+            setPadding(Ui.dp(context, 6), Ui.dp(context, 1), Ui.dp(context, 6), Ui.dp(context, 1))
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(context, 4) }
+        })
+        f.addView(der)
+        return f
+    }
+
+    // ---------- 🪭 Abanico del + (como el de adjuntar) ----------
+    private fun abrirAbanico() {
+        if (abanico != null) return
+        val capa = FrameLayout(this).apply { setBackgroundColor(0xA6000000.toInt()); alpha = 0f; isClickable = true; setOnClickListener { cerrarAbanico() } }
+        val pos = IntArray(2); botonMas.getLocationInWindow(pos); val rp = IntArray(2); raiz.getLocationInWindow(rp)
+        val cx = pos[0] - rp[0] + botonMas.width / 2f; val cy = pos[1] - rp[1] + botonMas.height / 2f
+        val radio = Ui.dp(this, 128).toFloat(); val tam = Ui.dp(this, 62)
+        val ops = listOf(Triple(R.drawable.ic_chat, "Chat") { nuevoChat() }, Triple(R.drawable.ic_grupo, "Grupo") { nuevoGrupo() },
+            Triple(R.drawable.ic_cam, "Historia") { startActivity(Intent(this, NuevoEstadoActivity::class.java)) }, Triple(R.drawable.ic_link, "Unirme") { unirse() })
+        ops.forEachIndexed { i, (ic, nombre, hacer) ->
+            val ang = Math.toRadians(-160.0 + i * (140.0 / (ops.size - 1)))   // arco encima del +
+            val x = cx + radio * Math.cos(ang).toFloat(); val y = cy + radio * Math.sin(ang).toFloat()
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = Ui.fondo(0xFFF2F2F2.toInt(), tam / 2f); elevation = 10f
+                addView(Ui.icono(context, ic, Ui.NEGRO, 20).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20)) })
+                addView(TextView(context).apply {
+                    text = nombre; setTextColor(Ui.NEGRO); setTypeface(typeface, android.graphics.Typeface.BOLD); gravity = Gravity.CENTER; maxLines = 1; includeFontPadding = false
+                    setAutoSizeTextTypeUniformWithConfiguration(6, 10, 1, android.util.TypedValue.COMPLEX_UNIT_SP); setPadding(Ui.dp(context, 3), Ui.dp(context, 2), Ui.dp(context, 3), 0)
+                }, LinearLayout.LayoutParams(-1, Ui.dp(this@MainActivity, 14)))
+                setOnClickListener { cerrarAbanico(); hacer() }
+            }
+            capa.addView(item, FrameLayout.LayoutParams(tam, tam).apply { leftMargin = (x - tam / 2f).toInt(); topMargin = (y - tam / 2f).toInt() })
+            item.translationX = cx - x; item.translationY = cy - y; item.scaleX = 0.3f; item.scaleY = 0.3f
+            item.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(i * 30L).setDuration(220).start()
+        }
+        raiz.addView(capa, raiz.indexOfChild(botonMas), FrameLayout.LayoutParams(-1, -1))
+        capa.animate().alpha(1f).setDuration(150).start()
+        iconoMas.animate().rotation(45f).setDuration(180).start()
+        abanico = capa
+    }
+
+    private fun cerrarAbanico() {
+        val capa = abanico ?: return
+        abanico = null
+        iconoMas.animate().rotation(0f).setDuration(180).start()
+        capa.animate().alpha(0f).setDuration(140).withEndAction { raiz.removeView(capa) }.start()
+    }
+
+    override fun onBackPressed() { if (abanico != null) cerrarAbanico() else super.onBackPressed() }
+
+    private fun pintarChats(chats: JSONArray, siVacio: String = "Todavía no tienes chats.\nToca + para escribirle a alguien o crear un grupo.") {
+        lista.removeAllViews()
+        if (chats.length() == 0) lista.addView(vacio(siVacio))
         for (i in 0 until chats.length()) {
             val c = chats.getJSONObject(i)
-            val f = Ui.fila(this).apply { setPadding(Ui.dp(context, 16), Ui.dp(context, 10), Ui.dp(context, 16), Ui.dp(context, 10)) }
-            val av = Ui.avatar(this, 50, c.optString("nombre"), c.optString("foto").ifEmpty { null })
-            f.addView(av)
-            val medio = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 14), 0, Ui.dp(context, 8), 0) }
-            val titulo = (if (c.optString("tipo") == "grupo") "👥 " else "") + c.optString("nombre")
-            medio.addView(Ui.texto(this, titulo, 16f, negrita = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
             val u = c.optJSONObject("ultimo")
             val vista = if (u == null) "" else {
                 val mio = u.optJSONObject("de")?.optInt("id") == Api.miId
@@ -90,18 +231,9 @@ class MainActivity : Activity() {
                 val quien = if (c.optString("tipo") == "grupo" && !mio && u.optJSONObject("de") != null) u.getJSONObject("de").optString("nombre") + ": " else ""
                 marca + quien + resumen(u)
             }
-            medio.addView(Ui.texto(this, vista, 14f, Ui.GRIS).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-            f.addView(medio, LinearLayout.LayoutParams(0, -2, 1f))
-            val der = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
-            val sinLeer = c.optInt("sinLeer")
-            der.addView(Ui.texto(this, u?.let { Ui.horaCorta(it.optLong("creado")) } ?: "", 12f, if (sinLeer > 0) Ui.ROSA else Ui.GRIS))
-            if (sinLeer > 0) der.addView(Ui.texto(this, "$sinLeer", 12f, Ui.NEGRO, true).apply {
-                gravity = Gravity.CENTER; minWidth = Ui.dp(context, 22); background = Ui.fondo(Ui.ROSA, Ui.dp(context, 11).toFloat())
-                setPadding(Ui.dp(context, 6), Ui.dp(context, 2), Ui.dp(context, 6), Ui.dp(context, 2))
-            })
-            f.addView(der)
-            f.setOnClickListener { startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", c.optInt("id"))) }
-            lista.addView(f)
+            lista.addView(tarjeta(c.optString("nombre"), c.optString("foto").ifEmpty { null }, c.optString("nombre"), vista,
+                u?.let { Ui.horaCorta(it.optLong("creado")) } ?: "", c.optInt("sinLeer")) {
+                startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", c.optInt("id"))) })
         }
     }
 
@@ -158,7 +290,7 @@ class MainActivity : Activity() {
         return col
     }
 
-    private fun vacio(t: String) = Ui.texto(this, t, 15f, Ui.GRIS).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 30), Ui.dp(context, 60), Ui.dp(context, 30), 0) }
+    private fun vacio(t: String) = Ui.texto(this, t, 15f, 0xFFBBBBBB.toInt()).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 30), Ui.dp(context, 60), Ui.dp(context, 30), 0) }
 
     private fun menuNuevo() = Ui.hojaCirculos(this, listOf(
         Triple(R.drawable.ic_chat, "Nuevo chat") { nuevoChat() },

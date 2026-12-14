@@ -43,7 +43,6 @@ class ChatActivity : Activity() {
     private lateinit var botonEmoji: ImageView
     private lateinit var botonSticker: ImageView
     private var panelStickers = false
-    private var stickerNuevo = ""
     private var ultimoEscribiendo = 0L
     private var subtituloBase = ""
     private val oyente: (JSONObject) -> Unit = { e -> alEvento(e) }
@@ -242,8 +241,15 @@ class ChatActivity : Activity() {
         val reac = m.optJSONArray("reacciones")
         if (reac != null && reac.length() > 0 && !m.optBoolean("borrado")) {
             val emojis = (0 until reac.length()).map { reac.getJSONObject(it).optString("emoji") }
-            val texto = emojis.distinct().take(4).joinToString("") + if (emojis.size > 1) " ${emojis.size}" else ""
-            envoltura.addView(Ui.texto(this, texto, 13f, Ui.TEXTO).apply {
+            val conSticker = emojis.mapNotNull { Stickers.deReaccion(it) }.distinct().take(3)
+            val soloEmojis = emojis.filter { Stickers.deReaccion(it) == null }
+            val texto = soloEmojis.distinct().take(4).joinToString("") + if (emojis.size > 1) " ${emojis.size}" else ""
+            if (conSticker.isNotEmpty()) envoltura.addView(Ui.fila(this).apply {
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = -Ui.dp(context, 14); if (mio) rightMargin = Ui.dp(context, 4) else leftMargin = Ui.dp(context, 4) }
+                for (id in conSticker) addView(ImageView(context).apply { setImageBitmap(Stickers.imagen(context, id)) }, LinearLayout.LayoutParams(Ui.dp(context, 44), Ui.dp(context, 44)))
+                setOnClickListener { reaccionar(m, "sticker:" + conSticker[0]) }
+            })
+            if (soloEmojis.isNotEmpty()) envoltura.addView(Ui.texto(this, texto, 13f, Ui.TEXTO).apply {
                 background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 12).toFloat()).apply { setStroke(Ui.dp(context, 2), Ui.FONDO) }
                 setPadding(Ui.dp(context, 7), Ui.dp(context, 2), Ui.dp(context, 7), Ui.dp(context, 2))
                 layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = -Ui.dp(context, 6); if (mio) rightMargin = Ui.dp(context, 10) else leftMargin = Ui.dp(context, 10) }
@@ -302,7 +308,18 @@ class ChatActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 30), Ui.dp(context, 30)).apply { leftMargin = Ui.dp(context, 4) }
             setOnClickListener { masEmojis(m) }
         })
-        pila.addView(emojis, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = Ui.dp(this@ChatActivity, 8) })
+        pila.addView(emojis, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = Ui.dp(this@ChatActivity, 6) })
+        // Reaccionar con un sticker (se desliza de lado)
+        val filaSt = Ui.fila(this).apply { setPadding(Ui.dp(context, 6), Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 4)) }
+        for (id in Stickers.todos(this)) filaSt.addView(ImageView(this).apply {
+            setImageBitmap(Stickers.imagen(context, id)); setPadding(Ui.dp(context, 3), 0, Ui.dp(context, 3), 0)
+            setOnClickListener { reaccionar(m, "sticker:$id"); cerrarMenu() }
+        }, LinearLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 46)))
+        val stickersReac = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; visibility = View.GONE; elevation = 12f
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 26).toFloat()); addView(filaSt)
+        }
+        pila.addView(stickersReac, LinearLayout.LayoutParams(Ui.dp(this, 300), -2).apply { bottomMargin = Ui.dp(this@ChatActivity, 8) })
 
         // El mensaje, nítido
         val copia = burbuja(m)
@@ -348,14 +365,14 @@ class ChatActivity : Activity() {
         val yMsg = (p[1] - r[1]).toFloat()
         pila.y = yMsg
         fun acomodar() = pila.post {
-            val arriba = if (emojis.visibility == View.VISIBLE) emojis.height + Ui.dp(this, 8) else 0
+            val arriba = if (emojis.visibility == View.VISIBLE) emojis.height + stickersReac.height + Ui.dp(this, 14) else 0
             val maxY = (raiz.height - pila.height - Ui.dp(this, 16)).toFloat()
             pila.animate().y((yMsg - arriba).coerceAtMost(maxY).coerceAtLeast(Ui.dp(this, 24).toFloat())).setDuration(180).start()
         }
         acomodar()
         mas.setOnClickListener {
-            mas.visibility = View.GONE; emojis.visibility = View.VISIBLE; acciones.visibility = View.VISIBLE
-            for (v in listOf(emojis, acciones)) { v.alpha = 0f; v.scaleX = 0.85f; v.scaleY = 0.85f; v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start() }
+            mas.visibility = View.GONE; emojis.visibility = View.VISIBLE; stickersReac.visibility = View.VISIBLE; acciones.visibility = View.VISIBLE
+            for (v in listOf(emojis, stickersReac, acciones)) { v.alpha = 0f; v.scaleX = 0.85f; v.scaleY = 0.85f; v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start() }
             acomodar()
         }
         capa.animate().alpha(1f).setDuration(160).start()
@@ -552,16 +569,6 @@ class ChatActivity : Activity() {
         super.onActivityResult(req, res, data)
         if (res != RESULT_OK) return
         val uri = (if (req == 14) fotoCamara else data?.data) ?: return
-        if (req == 20) {
-            enFondo({ Stickers.crear(this, uri) }) { id ->
-                stickerNuevo = id
-                AlertDialog.Builder(this).setTitle("Sticker creado ✨").setMessage("¿Le pones un audio? Sonará cuando lo toquen.")
-                    .setPositiveButton("Ponerle audio") { _, _ -> startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("audio/*"), 21) }
-                    .setNegativeButton("Así está bien") { _, _ -> refrescarStickers() }.show()
-            }
-            return
-        }
-        if (req == 21) { enFondo({ Stickers.ponerAudio(this, stickerNuevo, uri) }) { Ui.aviso(this, "🔊 Sticker con audio listo"); refrescarStickers() }; return }
         if (req !in 10..14) return
         val texto = campo.text.toString().trim().also { campo.setText("") }
         if (req == 10 || req == 14) {
@@ -645,8 +652,6 @@ class ChatActivity : Activity() {
         botonEmoji.setColorFilter(if (!stickers) Ui.TEXTO else Ui.GRIS); botonSticker.setColorFilter(if (stickers) Ui.TEXTO else Ui.GRIS)
     }
 
-    private fun refrescarStickers() { panel.visibility = View.GONE; abrirPanel(true) }
-
     private fun cerrarPanel() {
         if (panel.visibility != View.VISIBLE) return
         panel.visibility = View.GONE
@@ -670,38 +675,20 @@ class ChatActivity : Activity() {
     private fun vistaStickers(): View {
         val grilla = android.widget.GridLayout(this).apply { columnCount = 4; setPadding(Ui.dp(context, 8), Ui.dp(context, 8), Ui.dp(context, 8), Ui.dp(context, 8)) }
         val celda = (resources.displayMetrics.widthPixels - Ui.dp(this, 16)) / 4
-        fun lp() = android.widget.GridLayout.LayoutParams().apply { width = celda; height = celda }
-        // ➕ Crear sticker con una imagen (y si quiero, un audio)
-        grilla.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; layoutParams = lp()
-            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 14).toFloat()).apply { setStroke(Ui.dp(context, 1), 0xFF3A3A3A.toInt()) }
-            addView(Ui.icono(context, R.drawable.ic_mas, Ui.TEXTO, 26))
-            addView(Ui.texto(context, "Crear", 11f, Ui.GRIS))
-            setOnClickListener { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 20) }
+        for (id in Stickers.todos(this)) grilla.addView(ImageView(this).apply {
+            layoutParams = android.widget.GridLayout.LayoutParams().apply { width = celda; height = celda }
+            setPadding(Ui.dp(context, 8), Ui.dp(context, 8), Ui.dp(context, 8), Ui.dp(context, 8))
+            scaleType = ImageView.ScaleType.FIT_CENTER; setImageBitmap(Stickers.imagen(context, id))
+            setOnClickListener { enviarSticker(id) }
         })
-        for (st in Stickers.todos(this)) grilla.addView(FrameLayout(this).apply {
-            layoutParams = lp(); setPadding(Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6))
-            addView(ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setImageBitmap(android.graphics.BitmapFactory.decodeFile(st.imagen.path)) }, FrameLayout.LayoutParams(-1, -1))
-            if (st.audio != null) addView(Ui.texto(context, "🔊", 12f), FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END))
-            setOnClickListener { enviarSticker(st) }
-            setOnLongClickListener {
-                AlertDialog.Builder(this@ChatActivity).setMessage("¿Borrar este sticker?").setPositiveButton("Borrar") { _, _ -> Stickers.borrar(this@ChatActivity, st.id); refrescarStickers() }
-                    .setNegativeButton("Cancelar", null).show(); true
-            }
-        })
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(Ui.texto(this, "Toca para enviar · mantén para borrar · 🔊 = con audio", 12f, Ui.GRIS).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 8), 0, 0) })
-        col.addView(grilla)
-        return ScrollView(this).apply { addView(col) }
+        return ScrollView(this).apply { addView(grilla) }
     }
 
-    private fun enviarSticker(st: Stickers.Sticker) {
+    private fun enviarSticker(id: String) {
         val resp = respondeA; responder(null)
         enFondo({
-            val img = android.util.Base64.encodeToString(st.imagen.readBytes(), android.util.Base64.NO_WRAP)
-            val aud = st.audio?.let { android.util.Base64.encodeToString(it.readBytes(), android.util.Base64.NO_WRAP) }
-            Api.post("/api/chats/$chatId/mensajes", "foto" to img, "sticker" to true, "responde_a" to (if (resp > 0) resp else null),
-                "archivo" to aud, "nombre" to (if (aud != null) st.audioNombre else null), "mime" to (if (aud != null) st.audioMime else null), "tipo" to (if (aud != null) "audio" else null))
+            val img = android.util.Base64.encodeToString(Stickers.bytes(this, id), android.util.Base64.NO_WRAP)
+            Api.post("/api/chats/$chatId/mensajes", "foto" to img, "sticker" to true, "responde_a" to (if (resp > 0) resp else null))
         }) { r -> agregar(r.getJSONObject("mensaje")); pintarChecks(); bajar() }
     }
 
