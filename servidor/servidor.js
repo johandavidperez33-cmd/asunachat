@@ -145,15 +145,12 @@ const enLinea = (uid) => conexiones.has(uid) || uid === IA_ID;
 db.exec('CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT)');
 const ajuste = (k) => q('SELECT valor FROM ajustes WHERE clave = ?').get(k)?.valor;
 const guardarAjuste = (k, v) => q('INSERT INTO ajustes (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor').run(k, String(v));
-let idCreador;
 function idDueno() {
-    if (idCreador) return idCreador;
     const valido = (id) => id && q("SELECT id FROM usuarios WHERE id = ? AND id <> ? AND usuario <> 'asunaia' AND usuario NOT LIKE 'eliminada_%'").get(id, idBot())?.id;
     const tel = String(process.env.OWNER_TELEFONO || '').replace(/\D/g, '');
-    idCreador = valido(parseInt(ajuste('owner_id'), 10))
-        || (tel && q('SELECT id FROM usuarios WHERE telefono = ?').get(tel)?.id)
-        || q("SELECT MIN(id) id FROM usuarios WHERE id <> ? AND usuario <> 'asunaia' AND usuario NOT LIKE 'eliminada_%'").get(idBot())?.id;
-    return idCreador;
+    // La identidad configurada por el operador tiene prioridad; nunca elegir un usuario al azar.
+    if (tel) return valido(q('SELECT id FROM usuarios WHERE telefono = ?').get(tel)?.id) || null;
+    return valido(parseInt(ajuste('owner_id'), 10)) || null;
 }
 function esCreador(id) { return !!id && id === idDueno(); }
 const insignias = (id) => ({ ...(esCreador(id) ? { verificado: true, creador: true } : { verificado: false, creador: false }), ...(id && id === idBot() ? { bot: true } : {}) });
@@ -587,7 +584,7 @@ ruta('POST', '/api/bot/owner', ({ yo, cuerpo }) => {
     const id = parseInt(cuerpo.usuario_id, 10) || 0;
     const u = q("SELECT id FROM usuarios WHERE id = ? AND id <> ? AND usuario <> 'asunaia'").get(id, BOT_ID);
     if (!u) falla(404, 'Esa cuenta no existe');
-    guardarAjuste('owner_id', id); idCreador = id;
+    if (id !== idDueno()) falla(403, 'El bot no puede transferir la propiedad de AsunaChat');
     return { ok: true };
 });
 // El bot necesita el número de cada persona: así su dinero y permisos son los mismos que en WhatsApp
