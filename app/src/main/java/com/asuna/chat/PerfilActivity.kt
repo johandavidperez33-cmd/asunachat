@@ -114,57 +114,83 @@ class PerfilActivity : Activity() {
     // ---------- 📇 Contactos ----------
     private fun verContactos() {
         enFondo({ Api.get("/api/contactos").getJSONArray("contactos") }) { lista ->
-            val col = Ui.columna(this, 4)
-            var d: AlertDialog? = null
-            if (lista.length() == 0) col.addView(Ui.texto(this, "Aún no tienes contactos. Agrégalos por su @usuario.", 14f, Ui.GRIS).apply { setPadding(0, 0, 0, Ui.dp(context, 10)) })
-            for (i in 0 until lista.length()) { val c = lista.getJSONObject(i)
-                col.addView(Ui.fila(this).apply { setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8))
-                    addView(Ui.avatar(context, 42, c.optString("alias").ifEmpty { c.optString("nombre") }, c.optString("foto").takeIf { !c.isNull("foto") && it.isNotEmpty() }))
-                    addView(Ui.columna(context, 0).apply { setPadding(Ui.dp(context, 12), 0, 0, 0)
-                        addView(Ui.texto(context, c.optString("alias").takeIf { !c.isNull("alias") && it.isNotEmpty() } ?: c.optString("nombre"), 15f, android.graphics.Color.WHITE, true))
-                        addView(Ui.texto(context, "@" + c.optString("usuario"), 12f, Ui.GRIS)) }, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
-                    setOnClickListener { d?.dismiss(); enFondo({ Api.post("/api/privado", "usuario" to c.optString("usuario")).getJSONObject("chat") }) {
-                        startActivity(Intent(this@PerfilActivity, ChatActivity::class.java).putExtra("chat", it.optInt("id"))) } }
-                    setOnLongClickListener { AlertDialog.Builder(this@PerfilActivity).setMessage("¿Quitar de tus contactos?").setPositiveButton("Quitar") { _, _ ->
-                        d?.dismiss(); enFondo({ Api.post("/api/contactos/${c.optInt("id")}/borrar") }) { verContactos() } }.setNegativeButton("Cancelar", null).show(); true }
-                }) }
-            d = AlertDialog.Builder(this).setTitle("📇 Contactos").setView(android.widget.ScrollView(this).apply { addView(col) })
-                .setPositiveButton("➕ Agregar") { _, _ -> agregarContacto() }.setNegativeButton("Cerrar", null).show()
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val filas = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            var d: android.app.Dialog? = null
+            fun pintar(filtro: String) {
+                filas.removeAllViews()
+                var hay = false
+                for (i in 0 until lista.length()) { val c = lista.getJSONObject(i)
+                    val nombre = c.optString("alias").takeIf { !c.isNull("alias") && it.isNotEmpty() } ?: c.optString("nombre")
+                    if (filtro.isNotEmpty() && !nombre.lowercase().contains(filtro) && !c.optString("usuario").contains(filtro)) continue
+                    hay = true
+                    filas.addView(Ui.fila(this).apply {
+                        setPadding(Ui.dp(context, 4), Ui.dp(context, 9), Ui.dp(context, 4), Ui.dp(context, 9))
+                        background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, Ui.fondo(android.graphics.Color.WHITE, Ui.dp(context, 14).toFloat()))
+                        addView(Ui.avatar(context, 46, nombre, c.optString("foto").takeIf { !c.isNull("foto") && it.isNotEmpty() }), LinearLayout.LayoutParams(Ui.dp(context, 46), Ui.dp(context, 46)))
+                        addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, 0, 0)
+                            addView(Ui.texto(context, nombre, 16f, android.graphics.Color.WHITE, true))
+                            addView(Ui.texto(context, "@" + c.optString("usuario") + (if (c.optBoolean("enLinea")) "  ·  en línea" else ""), 13f, if (c.optBoolean("enLinea")) Ui.VERDE else Ui.GRIS)) },
+                            LinearLayout.LayoutParams(0, -2, 1f))
+                        addView(Ui.icono(context, R.drawable.ic_chat, Ui.GRIS, 20))
+                        setOnClickListener { d?.dismiss(); enFondo({ Api.post("/api/privado", "usuario" to c.optString("usuario")).getJSONObject("chat") }) {
+                            startActivity(Intent(this@PerfilActivity, ChatActivity::class.java).putExtra("chat", it.optInt("id"))) } }
+                        setOnLongClickListener { Ui.dialogo(this@PerfilActivity, "Quitar contacto", Ui.texto(this@PerfilActivity, "¿Quitar a $nombre de tus contactos?", 15f, Ui.GRIS), "Quitar", alPrimario = {
+                            d?.dismiss(); enFondo({ Api.post("/api/contactos/${c.optInt("id")}/borrar") }) { verContactos() } }); true }
+                    }) }
+                if (!hay) filas.addView(Ui.texto(this, if (lista.length() == 0) "Aún no tienes contactos.\nAgrégalos con su @usuario." else "Nadie con ese nombre", 14f, Ui.GRIS).apply {
+                    gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 24), 0, Ui.dp(context, 24)) }, LinearLayout.LayoutParams(-1, -2))
+            }
+            if (lista.length() > 0) col.addView(Ui.buscador(this, "Buscar contacto") { pintar(it) }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@PerfilActivity, 8) })
+            col.addView(ScrollView(this).apply { addView(filas) }, LinearLayout.LayoutParams(-1, minOf(Ui.dp(this, 380), Ui.dp(this, 66) * maxOf(2, lista.length()))))
+            pintar("")
+            d = Ui.dialogo(this, "Contactos", col, "＋ Agregar", "Cerrar", { agregarContacto() }, "${lista.length()} guardado" + if (lista.length() == 1) "" else "s")
         }
     }
 
     private fun agregarContacto() {
-        val col = Ui.columna(this)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val u = Ui.campo(this, "@usuario"); val n = Ui.campo(this, "Nombre (opcional)")
         col.addView(u); col.addView(n); Ui.margen(n, this, arriba = 10)
-        AlertDialog.Builder(this).setTitle("➕ Nuevo contacto").setView(col)
-            .setPositiveButton("Guardar") { _, _ -> enFondo({ Api.post("/api/contactos", "usuario" to u.text.toString(), "nombre" to n.text.toString()) }) {
-                Ui.aviso(this, "📇 Contacto guardado"); verContactos() } }
-            .setNegativeButton("Cancelar", null).show()
+        Ui.dialogo(this, "Nuevo contacto", col, "Guardar", "Cancelar", {
+            enFondo({ Api.post("/api/contactos", "usuario" to u.text.toString(), "nombre" to n.text.toString()) }) { Ui.aviso(this, "📇 Contacto guardado"); verContactos() }
+        }, "Escribe el usuario de la persona en AsunaChat")
     }
 
     // ---------- 🔒 Privacidad de estados ----------
     private fun privacidad() {
         enFondo({ Triple(Api.get("/api/yo/privacidad"), Api.get("/api/chats").getJSONArray("chats"), Api.get("/api/contactos").getJSONArray("contactos")) }) { (p, chats, cont) ->
-            val modos = arrayOf("todos", "contactos", "excepto", "solo")
-            val nombres = arrayOf("Todos mis chats", "Solo mis contactos", "Mis chats, excepto…", "Solo compartir con…")
+            val modos = listOf("todos", "contactos", "excepto", "solo")
+            val nombres = listOf("Todos mis chats" to "Cualquiera con quien hablas", "Solo mis contactos" to "Los que guardaste en Contactos",
+                "Mis chats, excepto…" to "Eliges a quién ocultárselos", "Solo compartir con…" to "Eliges quién los ve")
             var elegido = modos.indexOf(p.optString("modo", "todos")).coerceAtLeast(0)
-            AlertDialog.Builder(this).setTitle("🔒 ¿Quién ve mis estados?").setSingleChoiceItems(nombres, elegido) { _, i -> elegido = i }
-                .setPositiveButton("Siguiente") { _, _ ->
-                    if (elegido < 2) { guardarPriv(modos[elegido], null); return@setPositiveButton }
-                    // Gente para elegir: contactos + personas de mis chats
-                    val gente = LinkedHashMap<Int, String>()
-                    for (i in 0 until cont.length()) cont.getJSONObject(i).let { gente[it.optInt("id")] = it.optString("alias").takeIf { a -> a.isNotEmpty() && a != "null" } ?: it.optString("nombre") }
-                    for (i in 0 until chats.length()) chats.getJSONObject(i).optJSONObject("otro")?.let { o -> if (o.optString("usuario") != "asunaia") gente.putIfAbsent(o.optInt("id"), o.optString("nombre")) }
-                    val ids = gente.keys.toList()
-                    val antes = (0 until p.getJSONArray("lista").length()).map { p.getJSONArray("lista").getJSONObject(it).optInt("id") }.toSet()
-                    val marcas = BooleanArray(ids.size) { ids[it] in antes }
-                    if (ids.isEmpty()) { Ui.aviso(this, "No tienes personas para elegir"); return@setPositiveButton }
-                    AlertDialog.Builder(this).setTitle(if (elegido == 2) "Ocultar mis estados a…" else "Mostrar mis estados solo a…")
-                        .setMultiChoiceItems(gente.values.toTypedArray(), marcas) { _, i, si -> marcas[i] = si }
-                        .setPositiveButton("Guardar") { _, _ -> guardarPriv(modos[elegido], ids.filterIndexed { i, _ -> marcas[i] }) }
-                        .setNegativeButton("Cancelar", null).show()
-                }.setNegativeButton("Cancelar", null).show()
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val filas = mutableListOf<LinearLayout>()
+            nombres.forEachIndexed { i, (t, sub) ->
+                val f = Ui.opcion(this, t, sub, marcado = i == elegido, radio = true) { elegido = i
+                    filas.forEachIndexed { k, v -> @Suppress("UNCHECKED_CAST") (v.getTag(R.id.marcar_radio) as (Boolean) -> Unit)(k == i) } }
+                filas.add(f); col.addView(f)
+            }
+            Ui.dialogo(this, "¿Quién ve mis estados?", col, "Siguiente", "Cancelar", {
+                if (elegido < 2) { guardarPriv(modos[elegido], null); return@dialogo }
+                // Gente para elegir: contactos + personas de mis chats
+                val gente = LinkedHashMap<Int, Pair<String, String?>>()
+                for (i in 0 until cont.length()) cont.getJSONObject(i).let { gente[it.optInt("id")] = (it.optString("alias").takeIf { a -> a.isNotEmpty() && a != "null" } ?: it.optString("nombre")) to it.optString("foto").takeIf { f -> !it.isNull("foto") && f.isNotEmpty() } }
+                for (i in 0 until chats.length()) chats.getJSONObject(i).optJSONObject("otro")?.let { o -> if (o.optString("usuario") != "asunaia") gente.putIfAbsent(o.optInt("id"), o.optString("nombre") to o.optString("foto").takeIf { f -> !o.isNull("foto") && f.isNotEmpty() }) }
+                if (gente.isEmpty()) { Ui.aviso(this, "No tienes personas para elegir"); return@dialogo }
+                val lista = p.getJSONArray("lista"); val antes = (0 until lista.length()).map { lista.getJSONObject(it).optInt("id") }.toSet()
+                val marcados = antes.toMutableSet()
+                val caja = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                val gfilas = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                fun pintar(filtro: String) { gfilas.removeAllViews()
+                    for ((id, par) in gente) { if (filtro.isNotEmpty() && !par.first.lowercase().contains(filtro)) continue
+                        gfilas.addView(Ui.opcion(this, par.first, null, par.first, par.second, marcado = id in marcados, radio = false) { v -> if (v.tag as Boolean) marcados.add(id) else marcados.remove(id) }) } }
+                pintar("")
+                caja.addView(Ui.buscador(this, "Buscar") { pintar(it) }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@PerfilActivity, 8) })
+                caja.addView(ScrollView(this).apply { addView(gfilas) }, LinearLayout.LayoutParams(-1, minOf(Ui.dp(this, 360), Ui.dp(this, 62) * maxOf(2, gente.size))))
+                Ui.dialogo(this, if (elegido == 2) "Ocultar mis estados a…" else "Mostrar mis estados solo a…", caja, "Guardar", "Cancelar",
+                    { guardarPriv(modos[elegido], marcados.toList()) })
+            }, "Elige quién puede ver lo que publicas")
         }
     }
 

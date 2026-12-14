@@ -97,6 +97,64 @@ object Ui {
     }
 
     /** Hoja que sube desde abajo con botones redondos blancos (ícono + nombre). */
+    /**
+     * 💎 Ventana elegante (oscura, bordes redondos, botones tipo píldora) para reemplazar los cuadros grises de Android.
+     * Devuelve el diálogo por si hay que cerrarlo desde adentro.
+     */
+    fun dialogo(a: Activity, titulo: String, contenido: View, primario: String? = null, secundario: String? = "Cancelar",
+                alPrimario: (() -> Unit)? = null, subtitulo: String? = null, alto: Int = 0): android.app.Dialog {
+        val d = android.app.Dialog(a)
+        val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL
+            background = fondo(0xFF161618.toInt(), dp(a, 26).toFloat()).apply { setStroke(1, 0x22FFFFFF) }
+            setPadding(dp(a, 22), dp(a, 22), dp(a, 22), dp(a, 18)) }
+        col.addView(texto(a, titulo, 20f, android.graphics.Color.WHITE, true))
+        if (subtitulo != null) col.addView(texto(a, subtitulo, 13f, GRIS).apply { setPadding(0, dp(a, 4), 0, 0) })
+        col.addView(contenido, LinearLayout.LayoutParams(-1, if (alto > 0) dp(a, alto) else -2).apply { topMargin = dp(a, 14) })
+        val fila = fila(a).apply { gravity = Gravity.END; setPadding(0, dp(a, 16), 0, 0) }
+        fun pildora(t: String, lleno: Boolean, hacer: () -> Unit) = texto(a, t, 15f, if (lleno) NEGRO else android.graphics.Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; setPadding(dp(a, 20), dp(a, 11), dp(a, 20), dp(a, 11))
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x44888888),
+                fondo(if (lleno) android.graphics.Color.WHITE else 0x00000000, dp(a, 22).toFloat()).apply { if (!lleno) setStroke(dp(a, 1), 0x55FFFFFF) }, null)
+            setOnClickListener { hacer() } }
+        if (secundario != null) fila.addView(pildora(secundario, false) { d.dismiss() })
+        if (primario != null) fila.addView(pildora(primario, true) { d.dismiss(); alPrimario?.invoke() }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(a, 10) })
+        if (secundario != null || primario != null) col.addView(fila, LinearLayout.LayoutParams(-1, -2))
+        d.setContentView(col)
+        d.window?.apply { setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0)); setLayout((a.resources.displayMetrics.widthPixels * 0.9f).toInt(), -2)
+            setDimAmount(0.7f); attributes = attributes.apply { windowAnimations = android.R.style.Animation_Dialog } }
+        d.show()
+        return d
+    }
+
+    /** Fila para elegir (círculo o cuadrito a la derecha), con avatar opcional. */
+    fun opcion(a: Activity, titulo: String, sub: String? = null, avatarNombre: String? = null, avatarFoto: String? = null, marcado: Boolean, radio: Boolean, alTocar: (View) -> Unit): LinearLayout =
+        fila(a).apply {
+            setPadding(dp(a, 6), dp(a, 10), dp(a, 6), dp(a, 10)); tag = marcado
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, fondo(android.graphics.Color.WHITE, dp(a, 14).toFloat()))
+            if (avatarNombre != null) addView(avatar(a, 40, avatarNombre, avatarFoto), LinearLayout.LayoutParams(dp(a, 40), dp(a, 40)).apply { rightMargin = dp(a, 12) })
+            addView(LinearLayout(a).apply { orientation = LinearLayout.VERTICAL
+                addView(texto(a, titulo, 16f, android.graphics.Color.WHITE, avatarNombre != null))
+                if (sub != null) addView(texto(a, sub, 13f, GRIS)) }, LinearLayout.LayoutParams(0, -2, 1f))
+            val marca = View(a)
+            fun pintar(si: Boolean) { marca.background = fondo(if (si) android.graphics.Color.WHITE else 0, dp(a, if (radio) 11 else 6).toFloat()).apply {
+                setStroke(dp(a, 2), if (si) android.graphics.Color.WHITE else 0x77FFFFFF) } }
+            pintar(marcado)
+            addView(marca, LinearLayout.LayoutParams(dp(a, 22), dp(a, 22)))
+            setOnClickListener { v -> if (!radio) { tag = !(tag as Boolean); pintar(tag as Boolean) }; alTocar(v) }
+            if (radio) setTag(R.id.marcar_radio, { si: Boolean -> tag = si; pintar(si) })
+        }
+
+    /** Campo de búsqueda con lupa (píldora). */
+    fun buscador(a: Activity, pista: String, alCambiar: (String) -> Unit) = fila(a).apply {
+        background = fondo(0xFF242426.toInt(), dp(a, 22).toFloat()); setPadding(dp(a, 14), 0, dp(a, 10), 0)
+        addView(icono(a, R.drawable.ic_buscar, GRIS, 18))
+        addView(android.widget.EditText(a).apply { hint = pista; setHintTextColor(GRIS); setTextColor(android.graphics.Color.WHITE); textSize = 15f; background = null; maxLines = 1; inputType = android.text.InputType.TYPE_CLASS_TEXT
+            setPadding(dp(a, 10), dp(a, 11), 0, dp(a, 11))
+            addTextChangedListener(object : android.text.TextWatcher { override fun afterTextChanged(s: android.text.Editable?) { alCambiar(s.toString().trim().lowercase()) }
+                override fun beforeTextChanged(s: CharSequence?, x: Int, y: Int, z: Int) {}; override fun onTextChanged(s: CharSequence?, x: Int, y: Int, z: Int) {} }) },
+            LinearLayout.LayoutParams(0, -2, 1f))
+    }
+
     fun hojaCirculos(a: Activity, opciones: List<Triple<Int, String, () -> Unit>>) {
         val d = android.app.Dialog(a)
         val hoja = LinearLayout(a).apply {

@@ -266,6 +266,16 @@ class ChatActivity : Activity() {
         }
     }
 
+    /** Si el mensaje es una respuesta o reacción a un estado: (detalle del estado, texto restante, es reacción). */
+    private fun citaEstado(t: String): Triple<String, String, Boolean>? {
+        val primera = t.substringBefore('\n')
+        val reac = primera.contains("Reaccionó a tu estado")
+        if (!primera.startsWith("↩️ Respondió a tu estado") && !reac) return null
+        val detalle = primera.substringAfter("a tu estado").trim().ifEmpty { "Estado" }
+        val resto = if (reac) primera.substringBefore(" Reaccionó").trim() else t.substringAfter('\n', "").trim()
+        return Triple(detalle, resto, reac)
+    }
+
     private fun burbuja(m: JSONObject): View {
         if (m.optBoolean("sistema")) return Ui.texto(this, m.optString("texto"), 12f, Ui.GRIS).apply {
             gravity = Gravity.CENTER; setPadding(Ui.dp(context, 12), Ui.dp(context, 6), Ui.dp(context, 12), Ui.dp(context, 6))
@@ -371,7 +381,20 @@ class ChatActivity : Activity() {
                     else -> caja.addView(vistaArchivo(a, tinta))
                 }
             }
-            if (m.optString("texto").isNotEmpty()) caja.addView(Ui.texto(this, m.optString("texto"), tamLetra, tinta).apply { typeface = letra; tag = "texto"; setLineSpacing(0f, 1.05f)
+            // 📸 Respuesta / reacción a un estado: cuadrito de cita como WhatsApp
+            val cita = citaEstado(m.optString("texto"))
+            if (cita != null) caja.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = Ui.fondo(if (mio) 0x1A000000 else 0x1FFFFFFF, Ui.dp(context, 7).toFloat()); clipToOutline = true
+                addView(View(context).apply { setBackgroundColor(Ui.colorNombre(de?.optString("nombre") ?: "")) }, LinearLayout.LayoutParams(Ui.dp(context, 4), -1))
+                addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 9), Ui.dp(context, 6), Ui.dp(context, 12), Ui.dp(context, 6))
+                    addView(Ui.texto(context, if (mio) "Estado de ${chat.optString("nombre")}" else "Tu estado", 13f, Ui.colorNombre(de?.optString("nombre") ?: ""), true))
+                    addView(Ui.texto(context, cita.first, 13f, (tinta and 0x00FFFFFF) or 0xBB000000.toInt()).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }) })
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(context, 4); topMargin = Ui.dp(context, 1) }
+            })
+            val textoVisible = cita?.second ?: m.optString("texto")
+            if (cita?.third == true) caja.addView(Ui.texto(this, textoVisible, 34f, tinta).apply { setPadding(Ui.dp(context, 2), 0, 0, 0) })
+            else if (textoVisible.isNotEmpty()) caja.addView(Ui.texto(this, textoVisible, tamLetra, tinta).apply { typeface = letra; tag = "texto"; setLineSpacing(0f, 1.05f)
                 if (esMedia) { maxWidth = Ui.dp(context, 244); setPadding(Ui.dp(context, 6), Ui.dp(context, 5), Ui.dp(context, 6), 0) } })
             Traductor.hechas[m.optInt("id")]?.let { tr ->
                 caja.addView(Ui.texto(this, "🌐 $tr", tamLetra - 2f, (tinta and 0x00FFFFFF) or 0xCC000000.toInt()).apply {
@@ -385,8 +408,8 @@ class ChatActivity : Activity() {
         if (soloTexto && textoV != null) {
             val idx = caja.indexOfChild(textoV); caja.removeView(textoV)
             val ch = Estilo.chulito(this)
-            val relleno = estrella(m) + Ui.hora12(m.optLong("creado")) + (if (mio) "  " + (if (ch.leido.length > ch.enviado.length) ch.leido else ch.enviado) else "")
-            textoV.text = android.text.SpannableStringBuilder(m.optString("texto")).append("\u2004\u2004").append(relleno,
+            val relleno = estrella(m) + Ui.hora12(m.optLong("creado")) + (if (mio) "\u2009" + (if (ch.leido.length > ch.enviado.length) ch.leido else ch.enviado) else "")
+            textoV.text = android.text.SpannableStringBuilder(textoV.text.toString()).append("\u2004\u2004").append(relleno,
                 android.text.style.ForegroundColorSpan(Color.TRANSPARENT), android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE).also {
                 it.setSpan(android.text.style.RelativeSizeSpan(11f / tamLetra), it.length - relleno.length, it.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
             textoV.maxWidth = (resources.displayMetrics.widthPixels * 0.72f).toInt()
@@ -443,8 +466,14 @@ class ChatActivity : Activity() {
             val pie = vistas[id]?.findViewWithTag<TextView>("pie") ?: continue
             val leido = id <= hasta
             val ch = Estilo.chulito(this)
-            pie.text = estrella(m) + Ui.hora12(m.optLong("creado")) + "  " + if (leido) ch.leido else ch.enviado
-            pie.setTextColor(if (leido) ch.color else (estiloMio.texto and 0x00FFFFFF) or 0x99000000.toInt())
+            // Como WhatsApp: la hora en gris y los chulitos pegaditos, de color solo si ya se leyó
+            val gris = if (pie.currentTextColor == Color.WHITE) Color.WHITE else (estiloMio.texto and 0x00FFFFFF) or 0x99000000.toInt()
+            val marca = if (leido) ch.leido else ch.enviado
+            pie.text = android.text.SpannableStringBuilder(estrella(m) + Ui.hora12(m.optLong("creado")) + "\u2009").also { sb ->
+                val i = sb.length; sb.append(marca)
+                sb.setSpan(android.text.style.ForegroundColorSpan(if (leido) ch.color else gris), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(android.text.style.RelativeSizeSpan(1.12f), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
+            pie.setTextColor(gris)
         }
     }
 

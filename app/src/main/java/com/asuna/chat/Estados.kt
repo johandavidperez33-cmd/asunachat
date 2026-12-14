@@ -32,13 +32,14 @@ class EstadoActivity : Activity() {
     private lateinit var cargando: ProgressBar
     private lateinit var extra: View          // 👁 (mío) o reacciones + responder (de otros)
     private var ojo: android.widget.TextView? = null
+    private var campoResp: android.widget.EditText? = null   // mientras se escribe una respuesta, el estado se queda quieto
     private val g by lazy { grupo!! }
     private val estados by lazy { g.getJSONArray("estados") }
     private val mio by lazy { g.optBoolean("mio") }
 
     private val paso = object : Runnable {
         override fun run() {
-            if (!pausa) { progreso += 2; barras[indice].progress = progreso; if (progreso >= 100) { siguiente(); return } }
+            if (!pausa && campoResp?.hasFocus() != true && campoResp?.text.isNullOrEmpty()) { progreso += 2; barras[indice].progress = progreso; if (progreso >= 100) { siguiente(); return } }
             reloj.postDelayed(this, 100)   // 5 segundos por estado
         }
     }
@@ -85,7 +86,7 @@ class EstadoActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             setPadding(Ui.dp(context, 18), Ui.dp(context, 4), Ui.dp(context, 18), Ui.dp(context, 4))
             addView(Ui.icono(context, icono, Color.WHITE, 26))
-            addView(Ui.texto(context, nombre, 11f, Color.WHITE).apply { setPadding(0, Ui.dp(context, 3), 0, 0) })
+            addView(Ui.texto(context, nombre, 12f, Color.WHITE).apply { setPadding(0, Ui.dp(context, 4), 0, 0); maxLines = 1 }, LinearLayout.LayoutParams(-2, -2))
             setOnClickListener { hacer() }
         })
         accion(R.drawable.ic_descargar, "Guardar") {
@@ -102,8 +103,8 @@ class EstadoActivity : Activity() {
         if (mio) {
             // 👁 Quién vio mi estado
             ojo = Ui.texto(this, "👁 0", 15f, Color.WHITE, true).apply {
-                gravity = Gravity.CENTER; background = Ui.fondo(0x66000000, Ui.dp(context, 20).toFloat())
-                setPadding(Ui.dp(context, 18), Ui.dp(context, 8), Ui.dp(context, 18), Ui.dp(context, 8))
+                gravity = Gravity.CENTER; background = Ui.fondo(0x55000000, Ui.dp(context, 22).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x55FFFFFF) }
+                setPadding(Ui.dp(context, 20), Ui.dp(context, 9), Ui.dp(context, 20), Ui.dp(context, 9)); elevation = 4f
                 setOnClickListener { verVistos(estados.getJSONObject(indice)) }
             }
             extra = ojo!!
@@ -124,6 +125,7 @@ class EstadoActivity : Activity() {
                 setPadding(Ui.dp(context, 18), Ui.dp(context, 10), Ui.dp(context, 18), Ui.dp(context, 10))
                 setOnFocusChangeListener { _, f -> pausa = f }
             }
+            campoResp = campo
             fila.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
             fila.addView(FrameLayout(this).apply {
                 background = Ui.fondo(Color.WHITE, Ui.dp(context, 22).toFloat())
@@ -170,7 +172,7 @@ class EstadoActivity : Activity() {
         texto.text = e.optString("texto")
         val vistas = e.optJSONArray("vistas")
         pie.text = Ui.haceCuanto(e.optLong("creado"))
-        ojo?.text = "👁 ${vistas?.length() ?: 0}"
+        ojo?.text = (vistas?.length() ?: 0).let { n -> "👁  " + if (n == 1) "1 vista" else "$n vistas" }
         if (f == null) { empezar(e); return }
         // Como WhatsApp: primero se descarga, y la barra solo avanza cuando la foto ya se ve
         cargando.visibility = View.VISIBLE
@@ -218,7 +220,7 @@ class EstadoActivity : Activity() {
     private fun responder(t: String) {
         val e = estados.getJSONObject(indice)
         Thread { val ok = try { Api.post("/api/estados/${e.optInt("id")}/responder", "texto" to t); true } catch (_: Exception) { false }
-            runOnUiThread { pausa = false; Ui.aviso(this, if (ok) "💬 Respuesta enviada" else "No se pudo enviar") } }.start()
+            runOnUiThread { Ui.aviso(this, if (ok) "💬 Respuesta enviada" else "No se pudo enviar") } }.start()
     }
 
     private fun siguiente() { if (indice < estados.length() - 1) { indice++; mostrar() } else finish() }
