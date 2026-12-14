@@ -1,0 +1,125 @@
+// 🧪 Prueba del servidor de AsunaChat: arranca un servidor con datos temporales y simula 3 personas.
+// Uso: node servidor/prueba.js   (termina con 🟢 o 🔴)
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+process.env.DATOS = fs.mkdtempSync(path.join(os.tmpdir(), 'asunachat-'));
+process.env.PUERTO = '0';
+const { servidor } = require('./servidor');
+
+let fallos = 0, ok = 0;
+const revisar = (cond, que) => { if (cond) ok++; else { fallos++; console.log('❌ ' + que); } };
+
+servidor.listen(0, async () => {
+    const base = `http://127.0.0.1:${servidor.address().port}`;
+    const api = async (metodo, ruta, cuerpo, token) => {
+        const r = await fetch(base + ruta, { method: metodo, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+            body: cuerpo ? JSON.stringify(cuerpo) : undefined, signal: AbortSignal.timeout(5000) });
+        return { codigo: r.status, ...(await r.json()) };
+    };
+    try {
+        // Cuentas
+        const a = await api('POST', '/api/registro', { usuario: 'ana', nombre: 'Ana', clave: 'secreta1' });
+        const b = await api('POST', '/api/registro', { usuario: 'beto', nombre: 'Beto', clave: 'secreta2' });
+        const c = await api('POST', '/api/registro', { usuario: 'caro', nombre: 'Caro', clave: 'secreta3' });
+        revisar(a.token && b.token && c.token, 'registro de 3 personas');
+        revisar((await api('POST', '/api/registro', { usuario: 'ANA', clave: 'otra123' })).codigo === 409, 'usuario repetido se rechaza');
+        revisar((await api('POST', '/api/registro', { usuario: 'x', clave: '1' })).codigo === 400, 'usuario/clave cortos se rechazan');
+        revisar((await api('POST', '/api/entrar', { usuario: 'ana', clave: 'mala' })).codigo === 401, 'contraseña mala se rechaza');
+        revisar((await api('POST', '/api/entrar', { usuario: 'Ana', clave: 'secreta1' })).token, 'entrar con mayúsculas');
+        revisar((await api('GET', '/api/chats')).codigo === 401, 'sin sesión no se ve nada');
+
+        // Tiempo real: Beto escucha
+        const recibidos = [];
+        const ctl = new AbortController();
+        fetch(`${base}/eventos?token=${b.token}`, { signal: ctl.signal }).then(async (r) => {
+            const lector = r.body.getReader(); const dec = new TextDecoder();
+            for (;;) { const { value, done } = await lector.read(); if (done) break;
+                for (const l of dec.decode(value).split('\n')) if (l.startsWith('data: ')) recibidos.push(JSON.parse(l.slice(6))); }
+        }).catch(() => {});
+        await new Promise(r => setTimeout(r, 200));
+
+        // Chat privado
+        const p = await api('POST', '/api/privado', { usuario: 'beto' }, a.token);
+        revisar(p.chat?.nombre === 'Beto', 'chat privado lleva el nombre del otro');
+        const p2 = await api('POST', '/api/privado', { usuario: 'ana' }, b.token);
+        revisar(p2.chat?.id === p.chat.id, 'el privado no se duplica');
+        await api('POST', `/api/chats/${p.chat.id}/mensajes`, { texto: 'Hola Beto' }, a.token);
+        await new Promise(r => setTimeout(r, 200));
+        revisar(recibidos.some(e => e.tipo === 'mensaje' && e.mensaje.texto === 'Hola Beto'), 'Beto recibe el mensaje al instante');
+        const chatsB = await api('GET', '/api/chats', null, b.token);
+        revisar(chatsB.chats[0]?.sinLeer === 1, 'Beto ve 1 sin leer');
+        await api('POST', `/api/chats/${p.chat.id}/leido`, {}, b.token);
+        revisar((await api('GET', '/api/chats', null, b.token)).chats[0]?.sinLeer === 0, 'marcar leído');
+        revisar((await api('GET', `/api/chats/${p.chat.id}/mensajes`, null, c.token)).codigo === 404, 'Caro no puede leer un privado ajeno');
+        revisar((await api('POST', `/api/chats/${p.chat.id}/mensajes`, { texto: '   ' }, a.token)).codigo === 400, 'mensaje vacío se rechaza');
+
+        // Foto
+        const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4b90000000049454e44ae426082', 'hex');
+        const f = await api('POST', `/api/chats/${p.chat.id}/mensajes`, { foto: png.toString('base64') }, a.token);
+        revisar(f.mensaje?.foto, 'enviar foto');
+        revisar((await fetch(`${base}/fotos/${f.mensaje.foto}`)).status === 200, 'la foto se puede ver');
+        revisar((await api('POST', `/api/chats/${p.chat.id}/mensajes`, { foto: Buffer.from('hola').toString('base64') }, a.token)).codigo === 400, 'archivo que no es foto se rechaza');
+
+        // Grupo
+        const g = (await api('POST', '/api/grupos', { nombre: 'Los panas' }, a.token)).chat;
+        revisar(g?.rol === 'admin', 'quien crea el grupo es admin');
+        const info = await api('GET', `/api/chats/${g.id}`, null, a.token);
+        const unir = await api('POST', '/api/unirse', { codigo: 'asunachat://unirse/' + info.invitacion }, b.token);
+        revisar(unir.chat?.id === g.id, 'unirse con el enlace');
+        revisar((await api('GET', `/api/chats/${g.id}`, null, b.token)).invitacion === null, 'un miembro normal no ve el enlace');
+        revisar((await api('POST', `/api/chats/${g.id}/agregar`, { usuario: 'caro' }, b.token)).codigo === 403, 'un miembro normal no puede agregar');
+        revisar((await api('POST', `/api/chats/${g.id}/agregar`, { usuario: 'caro' }, a.token)).ok, 'el admin agrega a Caro');
+        revisar((await api('POST', `/api/chats/${g.id}/agregar`, { usuario: 'caro' }, a.token)).codigo === 409, 'no se agrega dos veces');
+        revisar((await api('POST', `/api/chats/${g.id}/expulsar`, { usuario_id: a.yo.id }, b.token)).codigo === 403, 'un miembro no puede expulsar');
+        revisar((await api('POST', `/api/chats/${g.id}/expulsar`, { usuario_id: c.yo.id }, a.token)).ok, 'el admin expulsa a Caro');
+        revisar((await api('GET', `/api/chats/${g.id}/mensajes`, null, c.token)).codigo === 404, 'Caro expulsada ya no lee el grupo');
+        revisar((await api('POST', `/api/chats/${g.id}/admin`, { usuario_id: a.yo.id, admin: false }, a.token)).codigo === 400, 'el único admin no se puede quitar');
+        const viejo = info.invitacion;
+        await api('POST', `/api/chats/${g.id}/invitacion`, {}, a.token);
+        revisar((await api('POST', '/api/unirse', { codigo: viejo }, c.token)).codigo === 404, 'el enlace viejo deja de servir');
+        await api('POST', `/api/chats/${g.id}/salir`, {}, a.token);
+        const g2 = await api('GET', `/api/chats/${g.id}`, null, b.token);
+        revisar(g2.chat?.rol === 'admin', 'si el admin se va, el siguiente queda de admin');
+        const ms = (await api('GET', `/api/chats/${g.id}/mensajes`, null, b.token)).mensajes;
+        revisar(ms.some(m => m.sistema && /salió/.test(m.texto)), 'aviso de "salió del grupo"');
+        revisar((await api('GET', '/api/buscar?q=car', null, a.token)).usuarios?.[0]?.usuario === 'caro', 'buscar personas');
+
+        // ✓✓ leído, responder, escribiendo, borrar
+        const m1 = (await api('POST', `/api/chats/${p.chat.id}/mensajes`, { texto: '¿Vienes?' }, a.token)).mensaje;
+        revisar((await api('GET', '/api/chats', null, a.token)).chats.find(x => x.id === p.chat.id).leidoPorTodos < m1.id, 'sin leer: una sola ✓');
+        await api('POST', `/api/chats/${p.chat.id}/leido`, {}, b.token);
+        revisar((await api('GET', '/api/chats', null, a.token)).chats.find(x => x.id === p.chat.id).leidoPorTodos >= m1.id, 'leído: ✓✓ azul');
+        const r1 = (await api('POST', `/api/chats/${p.chat.id}/mensajes`, { texto: 'Sí', responde_a: m1.id }, b.token)).mensaje;
+        revisar(r1.responde?.texto === '¿Vienes?', 'responder a un mensaje');
+        await api('POST', `/api/chats/${p.chat.id}/escribiendo`, {}, a.token);
+        await new Promise(r => setTimeout(r, 150));
+        revisar(recibidos.some(e => e.tipo === 'escribiendo' && e.nombre === 'Ana'), 'Beto ve "Ana está escribiendo"');
+        revisar((await api('POST', `/api/mensajes/${m1.id}/borrar`, {}, b.token)).codigo === 403, 'no se borra el mensaje de otro');
+        await api('POST', `/api/mensajes/${m1.id}/borrar`, {}, a.token);
+        const tras = (await api('GET', `/api/chats/${p.chat.id}/mensajes`, null, b.token)).mensajes.find(x => x.id === m1.id);
+        revisar(tras.borrado && tras.texto === '', 'borrar para todos');
+        revisar((await api('GET', '/api/chats', null, a.token)).chats.find(x => x.id === p.chat.id).otro.enLinea === true, 'Beto sale "en línea"');
+
+        // 📸 Estados de 24 h
+        await api('POST', '/api/estados', { texto: 'Buen día 🌸', color: '#112233' }, a.token);
+        await api('POST', '/api/estados', { foto: png.toString('base64') }, a.token);
+        const eb = (await api('GET', '/api/estados', null, b.token)).estados;
+        revisar(eb.length === 1 && eb[0].estados.length === 2 && !eb[0].estados[0].visto, 'Beto ve los 2 estados de Ana sin ver');
+        await api('POST', `/api/estados/${eb[0].estados[0].id}/visto`, {}, b.token);
+        const ea = (await api('GET', '/api/estados', null, a.token)).estados;
+        revisar(ea[0].mio && ea[0].estados[0].vistas?.[0] === 'Beto', 'Ana ve que Beto vio su estado');
+        const d = await api('POST', '/api/registro', { usuario: 'dani', clave: 'secreta4' });
+        revisar((await api('GET', '/api/estados', null, d.token)).estados.length === 0, 'un desconocido no ve los estados');
+        revisar((await api('POST', `/api/estados/${eb[0].estados[0].id}/visto`, {}, d.token)).codigo === 404, 'un desconocido no puede abrir un estado');
+        revisar((await api('POST', '/api/estados', { texto: '' }, a.token)).codigo === 400, 'estado vacío se rechaza');
+
+        // 👤 Perfil
+        revisar((await api('POST', '/api/yo/foto', { foto: png.toString('base64') }, a.token)).yo?.foto, 'foto de perfil');
+        revisar((await api('POST', '/api/yo/info', { info: 'Disponible' }, a.token)).yo?.info === 'Disponible', 'info del perfil');
+        ctl.abort();
+    } catch (e) { fallos++; console.log('❌ La prueba explotó:', e); }
+    console.log(fallos ? `🔴 ${fallos} fallo(s), ${ok} bien` : `🟢 Todo bien (${ok} revisiones)`);
+    servidor.close(); fs.rmSync(process.env.DATOS, { recursive: true, force: true });
+    process.exit(fallos ? 1 : 0);
+});

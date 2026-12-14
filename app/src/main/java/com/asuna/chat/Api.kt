@@ -1,0 +1,88 @@
+package com.asuna.chat
+
+import android.app.Activity
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Conversación con el servidor de AsunaChat. */
+object Api {
+    const val SERVIDOR_POR_DEFECTO = "http://192.168.1.10:8200"
+    lateinit var prefs: SharedPreferences
+
+    fun iniciar(c: Context) { if (!::prefs.isInitialized) prefs = c.applicationContext.getSharedPreferences("asunachat", Context.MODE_PRIVATE) }
+
+    var servidor: String
+        get() = prefs.getString("servidor", SERVIDOR_POR_DEFECTO)!!.trimEnd('/')
+        set(v) = prefs.edit().putString("servidor", v.trim().trimEnd('/')).apply()
+    var token: String
+        get() = prefs.getString("token", "")!!
+        set(v) = prefs.edit().putString("token", v).apply()
+    var yo: JSONObject
+        get() = JSONObject(prefs.getString("yo", "{}")!!)
+        set(v) = prefs.edit().putString("yo", v.toString()).apply()
+    val miId get() = yo.optInt("id", 0)
+    fun hayCuenta() = token.isNotEmpty()
+
+    class Error(val codigo: Int, mensaje: String) : Exception(mensaje)
+
+    private fun abrir(ruta: String, metodo: String): HttpURLConnection =
+        (URL(servidor + ruta).openConnection() as HttpURLConnection).apply {
+            requestMethod = metodo; connectTimeout = 10000; readTimeout = 30000
+            if (token.isNotEmpty()) setRequestProperty("Authorization", "Bearer $token")
+        }
+
+    /** Hace una petición. Llamar SIEMPRE fuera del hilo de la pantalla. */
+    fun pedir(metodo: String, ruta: String, cuerpo: JSONObject? = null): JSONObject {
+        val con = abrir(ruta, metodo)
+        try {
+            if (cuerpo != null) {
+                con.doOutput = true; con.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                con.outputStream.use { it.write(cuerpo.toString().toByteArray()) }
+            }
+            val codigo = con.responseCode
+            val flujo = if (codigo in 200..299) con.inputStream else con.errorStream
+            val texto = flujo?.bufferedReader()?.use { it.readText() } ?: "{}"
+            val json = try { JSONObject(texto) } catch (e: Exception) { JSONObject() }
+            if (codigo !in 200..299) throw Error(codigo, json.optString("error", "Error $codigo"))
+            return json
+        } catch (e: Error) { throw e
+        } catch (e: Exception) { throw Error(0, "No hay conexión con el servidor")
+        } finally { con.disconnect() }
+    }
+    fun get(ruta: String) = pedir("GET", ruta)
+    fun post(ruta: String, vararg datos: Pair<String, Any?>) = pedir("POST", ruta, JSONObject().apply { datos.forEach { (k, v) -> put(k, v) } })
+
+    fun bytes(ruta: String): ByteArray {
+        val con = abrir(ruta, "GET")
+        try { return con.inputStream.use { it.readBytes() } } finally { con.disconnect() }
+    }
+
+    /** Lector de eventos en tiempo real (devuelve líneas "data: …"). */
+    fun eventos(): Pair<HttpURLConnection, BufferedReader> {
+        val con = abrir("/eventos", "GET").apply { readTimeout = 60000 }
+        if (con.responseCode == 401) { con.disconnect(); throw Error(401, "Sesión vencida") }
+        return con to BufferedReader(InputStreamReader(con.inputStream))
+    }
+
+    fun cerrarSesion() { prefs.edit().remove("token").remove("yo").apply(); Eventos.parar() }
+}
+
+/** Corre [trabajo] en otro hilo y entrega el resultado en la pantalla. Los errores salen como aviso. */
+fun <T> Activity.enFondo(trabajo: () -> T, listo: (T) -> Unit = {}) {
+    Thread {
+        try {
+            val r = trabajo()
+            runOnUiThread { if (!isFinishing) listo(r) }
+        } catch (e: Api.Error) {
+            runOnUiThread {
+                if (e.codigo == 401) { Api.cerrarSesion(); startActivity(android.content.Intent(this, EntrarActivity::class.java)); finishAffinity() }
+                else Ui.aviso(this, e.message ?: "Error")
+            }
+        } catch (e: Exception) { runOnUiThread { Ui.aviso(this, e.message ?: "Error") } }
+    }.start()
+}
