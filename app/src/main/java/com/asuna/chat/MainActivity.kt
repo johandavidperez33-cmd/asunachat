@@ -486,7 +486,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setOnClickListener { accion() }
             layoutParams = LinearLayout.LayoutParams(ancho, -2).apply { rightMargin = Ui.dp(context, 4) }
         }
-        val marco = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 30), 0, 0) }
+        val marco = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 46), 0, 0) }
         marco.addView(Ui.avatar(this, 62, nombre, foto), FrameLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         // Burbuja de pensamiento: globo + dos puntitos que bajan hacia la foto
         val globo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START }
@@ -499,7 +499,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(Ui.dp(this, 8), Ui.dp(this, 8)).apply { leftMargin = Ui.dp(this@MainActivity, 16); topMargin = -Ui.dp(this@MainActivity, 2) })
         globo.addView(View(this).apply { background = Ui.fondo(0xFF2C2C2E.toInt(), Ui.dp(context, 2).toFloat()) },
             LinearLayout.LayoutParams(Ui.dp(this, 4), Ui.dp(this, 4)).apply { leftMargin = Ui.dp(this@MainActivity, 13) })
-        marco.addView(globo, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = -Ui.dp(this@MainActivity, 6) })
+        marco.addView(globo, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         if (mio) marco.addView(Ui.texto(this, "+", 14f, Ui.NEGRO, true).apply {
             gravity = Gravity.CENTER; background = Ui.fondo(Color.WHITE, Ui.dp(context, 10).toFloat()).apply { setStroke(Ui.dp(context, 2), 0xFF111114.toInt()) }
         }, FrameLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20), Gravity.BOTTOM or Gravity.END).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
