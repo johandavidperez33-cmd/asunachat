@@ -395,7 +395,7 @@ class MainActivity : Activity() {
             // 📋 Con 2 o más estados sale la lista para verlos, editarlos, ocultarlos o borrarlos
             when { mio == null -> startActivity(Intent(this, NuevoEstadoActivity::class.java))
                 mio.getJSONArray("estados").length() >= 2 -> misEstados(mio)
-                else -> abrirHistoria(mio) } }.apply {
+                else -> abrirHistoria(mio) } }.apply { this as LinearLayout
             if (mio != null) addView(Ui.icono(context, R.drawable.ic_puntos, Color.WHITE, 22).apply {
                 setPadding(Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 10)); setOnClickListener { misEstados(mio) } },
                 LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 44), Ui.dp(this@MainActivity, 44))) })
