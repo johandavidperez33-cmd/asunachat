@@ -271,6 +271,7 @@ object Imagenes {
     fun iniciar(c: android.content.Context) { if (carpeta == null) carpeta = java.io.File(c.cacheDir, "fotos").apply { mkdirs() } }
     private fun archivo(foto: String) = carpeta?.let { java.io.File(it, foto.replace(Regex("[^A-Za-z0-9._-]"), "_")) }
     fun descargada(foto: String) = archivo(foto)?.exists() == true
+    fun destino(foto: String) = archivo(foto)
 
     /** Baja (o lee de la memoria / del celular) la foto y avisa cuando está lista. Nunca bloquea la pantalla. */
     fun cargar(foto: String, ladoMax: Int = 1080, listo: (Bitmap?) -> Unit) {

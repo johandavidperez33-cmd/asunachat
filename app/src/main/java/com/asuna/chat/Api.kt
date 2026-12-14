@@ -128,6 +128,26 @@ object Api {
     fun get(ruta: String) = pedir("GET", ruta)
     fun post(ruta: String, vararg datos: Pair<String, Any?>) = pedir("POST", ruta, JSONObject().apply { datos.forEach { (k, v) -> put(k, v) } })
 
+    /** ⬇️ Baja un archivo a disco por partes, avisando el % (para la barra de descarga). */
+    fun descargar(ruta: String, destino: java.io.File, progreso: (Int) -> Unit) {
+        if (esLocal) { destino.writeBytes(ServidorLocal.foto(ruta)); progreso(100); return }
+        val parte = java.io.File(destino.path + ".part")
+        val con = abrir(ruta, "GET").apply { readTimeout = 60000 }
+        try {
+            if (con.responseCode !in 200..299) throw Error(con.responseCode, "No se pudo descargar")
+            val total = con.contentLengthLong; var leido = 0L; var ultimo = -1
+            con.inputStream.use { ent -> parte.outputStream().use { sal ->
+                val buf = ByteArray(64 * 1024)
+                while (true) { val n = ent.read(buf); if (n < 0) break; sal.write(buf, 0, n); leido += n
+                    if (total > 0) { val p = (leido * 100 / total).toInt(); if (p != ultimo) { ultimo = p; progreso(p) } } }
+            } }
+            if (!parte.renameTo(destino)) { parte.copyTo(destino, true); parte.delete() }
+            progreso(100)
+        } catch (e: Error) { parte.delete(); throw e
+        } catch (e: Exception) { parte.delete(); throw Error(0, motivo(e))
+        } finally { con.disconnect() }
+    }
+
     fun bytes(ruta: String): ByteArray {
         if (esLocal) return ServidorLocal.foto(ruta)
         val con = abrir(ruta, "GET")

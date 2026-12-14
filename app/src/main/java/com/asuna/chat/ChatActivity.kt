@@ -356,23 +356,47 @@ class ChatActivity : Activity() {
                 caja.addView(FrameLayout(this).apply {
                     tag = "medio"; background = Ui.fondo(0xFF000000.toInt(), Ui.dp(context, 7).toFloat()); clipToOutline = true
                     addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this, foto, 720) }, FrameLayout.LayoutParams(-1, -1))
+                    val icBoton = Ui.icono(context, if (archivoLocal(a).exists()) R.drawable.ic_play else R.drawable.ic_descargar, Color.WHITE, 30)
                     addView(FrameLayout(context).apply {
                         background = Ui.fondo(0x99000000.toInt(), Ui.dp(context, 28).toFloat())
-                        addView(Ui.icono(context, R.drawable.ic_play, Color.WHITE, 30), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                        addView(icBoton, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
                     }, FrameLayout.LayoutParams(Ui.dp(context, 56), Ui.dp(context, 56), Gravity.CENTER))
-                    addView(Ui.texto(context, "🎬 " + tamano(a.optLong("tam")), 11f, Color.WHITE).apply {
-                        background = Ui.fondo(0x88000000.toInt(), Ui.dp(context, 8).toFloat()); setPadding(Ui.dp(context, 6), Ui.dp(context, 2), Ui.dp(context, 6), Ui.dp(context, 2))
-                    }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(Ui.dp(context, 6), 0, 0, Ui.dp(context, 6)) })
-                    setOnClickListener { startActivity(Intent(this@ChatActivity, VideoActivity::class.java).putExtra("url", a.optString("url"))) }
+                    val etiqueta = Ui.texto(context, "🎬 " + tamano(a.optLong("tam")), 11f, Color.WHITE).apply {
+                        background = Ui.fondo(0x88000000.toInt(), Ui.dp(context, 8).toFloat()); setPadding(Ui.dp(context, 6), Ui.dp(context, 2), Ui.dp(context, 6), Ui.dp(context, 2)) }
+                    addView(etiqueta, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(Ui.dp(context, 6), 0, 0, Ui.dp(context, 14)) })
+                    val barra = barraFina(true)
+                    addView(barra, FrameLayout.LayoutParams(-1, Ui.dp(context, 4), Gravity.BOTTOM).apply { setMargins(Ui.dp(context, 8), 0, Ui.dp(context, 8), Ui.dp(context, 6)) })
+                    setOnClickListener {
+                        if (archivoLocal(a).exists()) startActivity(Intent(this@ChatActivity, VideoActivity::class.java).putExtra("url", a.optString("url")))
+                        else descargarCon(a.optString("url"), barra, etiqueta, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }) { icBoton.setImageResource(R.drawable.ic_play) }
+                    }
                 }, LinearLayout.LayoutParams(Ui.dp(this, 250), Ui.dp(this, 300)))
             } else if (foto != null) caja.addView(FrameLayout(this).apply {
                 tag = "medio"; background = Ui.fondo(0xFF1A1A1A.toInt(), Ui.dp(context, 7).toFloat()); clipToOutline = true
-                addView(ImageView(context).apply {
+                val img = ImageView(context).apply {
                     adjustViewBounds = true; maxHeight = Ui.dp(context, 340); scaleType = ImageView.ScaleType.CENTER_CROP
                     minimumHeight = Ui.dp(context, 150)
-                    Imagenes.poner(this, foto, 900)
-                }, FrameLayout.LayoutParams(-1, -2))
-                setOnClickListener { startActivity(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto)) }
+                }
+                addView(img, FrameLayout.LayoutParams(-1, -2))
+                // Mis fotos y las ya bajadas se ven solas; las recibidas se bajan tocando ⬇️ (con barra)
+                if (mio || Imagenes.descargada(foto)) Imagenes.poner(img, foto, 900) else {
+                    img.minimumHeight = Ui.dp(context, 200)
+                    val capa = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+                    capa.addView(FrameLayout(context).apply { background = Ui.fondo(0x99000000.toInt(), Ui.dp(context, 28).toFloat())
+                        addView(Ui.icono(context, R.drawable.ic_descargar, Color.WHITE, 28), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)) },
+                        LinearLayout.LayoutParams(Ui.dp(context, 56), Ui.dp(context, 56)))
+                    val pctF = Ui.texto(context, "Foto", 12f, Color.WHITE).apply { setPadding(0, Ui.dp(context, 6), 0, 0) }
+                    capa.addView(pctF)
+                    addView(capa, FrameLayout.LayoutParams(-1, Ui.dp(context, 200)))
+                    val barra = barraFina(true)
+                    addView(barra, FrameLayout.LayoutParams(-1, Ui.dp(context, 4), Gravity.BOTTOM).apply { setMargins(Ui.dp(context, 8), 0, Ui.dp(context, 8), Ui.dp(context, 6)) })
+                    capa.setOnClickListener {
+                        val dest = Imagenes.destino(foto) ?: return@setOnClickListener
+                        descargarCon("f:$foto", barra, pctF, { p -> Api.descargar("/fotos/$foto", dest, p) }) {
+                            removeView(capa); img.minimumHeight = Ui.dp(context, 150); Imagenes.poner(img, foto, 900) }
+                    }
+                }
+                setOnClickListener { if (mio || Imagenes.descargada(foto)) startActivity(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto)) }
             }, LinearLayout.LayoutParams(Ui.dp(this, 250), -2))
             if (!m.optBoolean("sticker")) m.optJSONObject("archivo")?.let { a ->
                 when {
@@ -680,6 +704,28 @@ class ChatActivity : Activity() {
         android.graphics.BitmapFactory.decodeFile(f.path, op)
     } catch (_: Throwable) { null }
 
+    /** 📄 Documento o audio enviándose: tarjeta pequeña (igual a como lo recibe el otro) con barra. */
+    private fun archivoEnviando(nombre: String, tam: Long, tipo: String, texto: String): View? = try {
+        val envoltura = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, 4) } }
+        val b = Ui.dp(this, 4)
+        val caja = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = Estilo.whatsapp(context, estiloMio, true, false); setPadding(b, b, b, b)
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = Ui.dp(context, 50) } }
+        val tinta = estiloMio.texto
+        val f = Ui.fila(this).apply { background = Ui.fondo(if (tinta == Ui.NEGRO) 0x14000000 else 0x18FFFFFF, Ui.dp(context, 12).toFloat())
+            setPadding(Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 14), Ui.dp(context, 10)) }
+        f.addView(Ui.texto(this, if (tipo == "audio") "🎵" else "📄", 24f, tinta).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36)))
+        val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 10), 0, 0, 0) }
+        txt.addView(Ui.texto(this, nombre, 14f, tinta, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
+        txt.addView(Ui.texto(this, "Enviando… · " + tamano(tam), 12f, if (tinta == Ui.NEGRO) 0xFF6E6E6E.toInt() else Ui.GRIS).apply { tag = "pct" })
+        txt.addView(barraFina(tinta != Ui.NEGRO).apply { tag = "barra"; visibility = View.VISIBLE }, LinearLayout.LayoutParams(-1, Ui.dp(this, 4)).apply { topMargin = Ui.dp(this@ChatActivity, 6) })
+        f.addView(txt, LinearLayout.LayoutParams(Ui.dp(this, 190), -2))
+        caja.addView(f)
+        if (texto.isNotEmpty()) caja.addView(Ui.texto(this, texto, tamLetra, tinta).apply { setPadding(Ui.dp(context, 6), Ui.dp(context, 5), Ui.dp(context, 6), Ui.dp(context, 3)); maxWidth = Ui.dp(context, 244) })
+        caja.addView(Ui.texto(this, "🕓", 11f, tinta).apply { gravity = Gravity.END; tag = "pie"; setPadding(0, 0, Ui.dp(context, 6), Ui.dp(context, 2)) }, LinearLayout.LayoutParams(-1, -2))
+        envoltura.addView(caja); lista.addView(envoltura); bajar(); envoltura
+    } catch (_: Throwable) { null }
+
     private fun mediaEnviando(bm: android.graphics.Bitmap?, texto: String, video: Boolean): View? = try {
         val envoltura = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, 4) } }
@@ -852,15 +898,20 @@ class ChatActivity : Activity() {
      */
     private fun enviarSubiendo(texto: String, veces: Int, fotoArchivo: java.io.File?, uri: android.net.Uri?, nombre: String, mime: String, tipo: String,
                                tam: Long, miniB64: String?, vista: android.graphics.Bitmap?, borrarAlFinal: Boolean = false) {
-        val temporal = mediaEnviando(vista, texto, tipo == "video")
+        val compacto = fotoArchivo == null && vista == null && tipo != "video"
+        val temporal = if (compacto) archivoEnviando(nombre, tam, tipo, texto) else mediaEnviando(vista, texto, tipo == "video")
         val pct = temporal?.findViewWithTag<TextView>("pct")
-        val aviso = { p: Int, que: String -> runOnUiThread { pct?.text = "$que $p%" } }
+        val barraEnv = temporal?.findViewWithTag<ProgressBar>("barra")
+        val aviso = { p: Int, que: String -> runOnUiThread { barraEnv?.progress = p; pct?.text = if (compacto) "$p% · " + tamano(tam) else "$que $p%" } }
         Thread {
             try {
                 val fotoId = fotoArchivo?.let { f -> Api.subir("foto", { f.inputStream() }, f.length(), "foto.jpg", "image/jpeg") { aviso(it, "📤") } }
                 val archId = uri?.let { u -> Api.subir("archivo", { contentResolver.openInputStream(u) ?: throw Api.Error(0, "No pude leer el archivo") }, tam, nombre, mime) { aviso(it, if (tipo == "video") "🎥" else "📤") } }
                 val r = Api.post("/api/chats/$chatId/mensajes", "texto" to texto, "foto_subida" to fotoId, "archivo_subida" to archId, "tipo" to tipo,
                     "foto" to (if (fotoId == null) miniB64 else null), "una_vez" to (if (veces > 0) veces else null))
+                // 📁 Lo que yo envío queda ya "descargado" en mi celular (no tengo que volver a bajarlo)
+                try { val arch = r.getJSONObject("mensaje").optJSONObject("archivo")
+                    if (arch != null && uri != null) contentResolver.openInputStream(uri)?.use { e -> archivoLocal(arch).outputStream().use { e.copyTo(it) } } } catch (_: Exception) { }
                 if (borrarAlFinal) fotoArchivo?.delete()
                 runOnUiThread { temporal?.let { lista.removeView(it) }; agregar(r.getJSONObject("mensaje")); pintarChecks(); bajar() }
             } catch (e: Exception) {
@@ -1075,7 +1126,9 @@ class ChatActivity : Activity() {
         val seg = Regex("voz_(\\d+)").find(a.optString("nombre"))?.groupValues?.get(1)?.toIntOrNull() ?: 0
         val f = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, Ui.dp(context, 4), 0, Ui.dp(context, 2)) }
         val boton = Ui.icono(this, R.drawable.ic_play, tinta, 30)
-        f.addView(boton, LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)))
+        val cargando = ProgressBar(this).apply { visibility = View.GONE; indeterminateTintList = android.content.res.ColorStateList.valueOf(tinta) }
+        f.addView(FrameLayout(this).apply { addView(boton, FrameLayout.LayoutParams(-1, -1)); addView(cargando, FrameLayout.LayoutParams(-1, -1)) },
+            LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)))
         val barras = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 6), 0, Ui.dp(context, 8), 0) }
         val rnd = java.util.Random(a.optString("url").hashCode().toLong())
         repeat(28) {
@@ -1088,7 +1141,13 @@ class ChatActivity : Activity() {
         col.addView(tiempo)
         f.addView(col)
         f.addView(Ui.icono(this, R.drawable.ic_mic, (tinta and 0x00FFFFFF) or 0x99000000.toInt(), 18), LinearLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18)))
-        boton.setOnClickListener { sonarVoz(a, boton, barras, tiempo, tinta, seg) }
+        boton.setOnClickListener {
+            if (archivoLocal(a).exists()) { sonarVoz(a, boton, barras, tiempo, tinta, seg); return@setOnClickListener }
+            // ⏳ Círculo cargando mientras baja (como WhatsApp) y luego suena solo
+            boton.visibility = View.INVISIBLE; cargando.visibility = View.VISIBLE
+            enFondo({ Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a)) { } }) {
+                cargando.visibility = View.GONE; boton.visibility = View.VISIBLE; sonarVoz(a, boton, barras, tiempo, tinta, seg) }
+        }
         return f
     }
 
@@ -1132,14 +1191,51 @@ class ChatActivity : Activity() {
             setPadding(Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 14), Ui.dp(context, 10))
             layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 240), -2).apply { bottomMargin = Ui.dp(context, 4) }
         }
-        val ic = Ui.texto(this, icono, 24f, tinta)
-        f.addView(ic)
+        val tenue = if (tinta == Ui.NEGRO) 0xFF6E6E6E.toInt() else Ui.GRIS
+        val ic = Ui.texto(this, icono, 24f, tinta).apply { gravity = Gravity.CENTER }
+        f.addView(ic, LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36)))
         val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 10), 0, 0, 0) }
         txt.addView(Ui.texto(this, a.optString("nombre"), 14f, tinta, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
-        txt.addView(Ui.texto(this, (when (tipo) { "video" -> "Video"; "audio" -> "Audio"; else -> "Documento" }) + " · " + tamano(a.optLong("tam")), 12f, if (tinta == Ui.NEGRO) 0xFF6E6E6E.toInt() else Ui.GRIS))
+        val info = Ui.texto(this, (when (tipo) { "video" -> "Video"; "audio" -> "Audio"; else -> "Documento" }) + " · " + tamano(a.optLong("tam")), 12f, tenue)
+        txt.addView(info)
+        val barra = barraFina(tinta != Ui.NEGRO)
+        txt.addView(barra, LinearLayout.LayoutParams(-1, Ui.dp(this, 4)).apply { topMargin = Ui.dp(this@ChatActivity, 6) })
         f.addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
-        f.setOnClickListener { if (tipo == "audio") reproducir(a, ic) else abrirArchivo(a) }
+        // ⬇️ Botón de descargar (si todavía no está en el celular)
+        val bajarBtn = FrameLayout(this).apply {
+            background = Ui.fondo(0, Ui.dp(context, 17).toFloat()).apply { setStroke(Ui.dp(context, 2), tenue) }
+            addView(Ui.icono(context, R.drawable.ic_descargar, tinta, 18), FrameLayout.LayoutParams(Ui.dp(context, 18), Ui.dp(context, 18), Gravity.CENTER)) }
+        f.addView(bajarBtn, LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)).apply { leftMargin = Ui.dp(this@ChatActivity, 8) })
+        fun pintar() { bajarBtn.visibility = if (archivoLocal(a).exists()) View.GONE else View.VISIBLE }
+        pintar()
+        f.setOnClickListener {
+            if (archivoLocal(a).exists()) { if (tipo == "audio") reproducir(a, ic) else abrirArchivo(a) }
+            else descargarCon(a.optString("url"), barra, info, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }) { pintar() }
+        }
         return f
+    }
+
+    // ---------- ⬇️ Descargas con barra (como WhatsApp) ----------
+    private fun archivoLocal(a: JSONObject) = java.io.File(java.io.File(cacheDir, "adjuntos").apply { mkdirs() }, a.optString("url"))
+    private val bajando = mutableSetOf<String>()
+
+    private fun barraFina(claro: Boolean) = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+        max = 100; progressTintList = android.content.res.ColorStateList.valueOf(if (claro) Color.WHITE else 0xFF3A3A3C.toInt())
+        progressBackgroundTintList = android.content.res.ColorStateList.valueOf(if (claro) 0x55FFFFFF else 0x33000000); visibility = View.GONE }
+
+    /** Baja con la barra y el % visibles; al terminar llama a listo(). */
+    private fun descargarCon(clave: String, barra: ProgressBar, texto: TextView?, hacer: ((Int) -> Unit) -> Unit, listo: () -> Unit) {
+        if (!bajando.add(clave)) return
+        barra.visibility = View.VISIBLE; barra.progress = 0; val antes = texto?.text
+        Thread {
+            try {
+                hacer { p -> runOnUiThread { barra.progress = p; texto?.text = "$p%" } }
+                runOnUiThread { bajando.remove(clave); barra.visibility = View.GONE; texto?.text = antes; if (!isFinishing) listo() }
+            } catch (e: Exception) {
+                runOnUiThread { bajando.remove(clave); barra.visibility = View.GONE; texto?.text = antes
+                    Ui.aviso(this, (e as? Api.Error)?.message ?: "No se pudo descargar") }
+            }
+        }.start()
     }
 
     /** Baja el archivo (una vez) a la memoria del celular. */
