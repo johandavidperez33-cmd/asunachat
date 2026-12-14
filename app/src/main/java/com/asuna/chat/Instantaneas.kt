@@ -51,12 +51,14 @@ class PilaInstantaneas(c: Context) : FrameLayout(c) {
         ultimas.forEachIndexed { k, i ->
             val o = recibidas.getJSONObject(i)
             tarjetas.addView(FrameLayout(context).apply {
-                background = Ui.fondo(Color.WHITE, Ui.dp(context, 8).toFloat()); setPadding(Ui.dp(context, 3), Ui.dp(context, 3), Ui.dp(context, 3), Ui.dp(context, 3))
+                background = Ui.fondo(0xFF1C1C1E.toInt(), Ui.dp(context, 10).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x66FFFFFF) }
+                setPadding(Ui.dp(context, 1), Ui.dp(context, 1), Ui.dp(context, 1), Ui.dp(context, 1))
                 rotation = giros[(k + 3 - ultimas.size) % 3]; elevation = 4f + k * 2
                 addView(ImageView(context).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF2A2A2C.toInt())
                     outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, ol: android.graphics.Outline) { ol.setRoundRect(0, 0, v.width, v.height, Ui.dp(context, 6).toFloat()) } }
                     clipToOutline = true; Imagenes.poner(this, o.optString("foto"), 240) }, LayoutParams(-1, -1))
+                outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, ol: android.graphics.Outline) { ol.setRoundRect(0, 0, v.width, v.height, Ui.dp(context, 10).toFloat()) } }
             }, LayoutParams(Ui.dp(context, 46), Ui.dp(context, 58), Gravity.CENTER))
         }
         contador.text = n.toString(); contador.visibility = View.VISIBLE
