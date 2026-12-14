@@ -137,7 +137,7 @@ class ChatActivity : Activity() {
             addView(Ui.texto(context, "0:00", 16f, Color.WHITE).apply { setPadding(Ui.dp(context, 8), 0, 0, 0) }.also { tiempoGrabando = it })
             addView(Ui.texto(context, "‹ desliza para cancelar", 13f, Ui.GRIS).apply { gravity = Gravity.END }.also { textoCancelar = it }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(Ui.icono(context, R.drawable.ic_borrar, Ui.ROJO, 22).apply { visibility = View.GONE; setPadding(Ui.dp(context, 10), 0, 0, 0); setOnClickListener { terminarVoz(enviar = false); Ui.aviso(this@ChatActivity, "Nota de voz borrada") } }.also { basura = it },
-                LinearLayout.LayoutParams(Ui.dp(this, 32), Ui.dp(this, 22)))
+                LinearLayout.LayoutParams(Ui.dp(context, 32), Ui.dp(context, 22)))
             addView(Ui.texto(context, "⇡🔓", 14f, Ui.GRIS).apply { setPadding(Ui.dp(context, 8), 0, 0, 0) }.also { candado = it })
         }
         abajo.addView(cajaGrabando, abajo.indexOfChild(cajaCampo) + 1, LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f))
