@@ -197,8 +197,15 @@ class EstadoActivity : Activity() {
 
     private fun empezar(e: JSONObject) {
         if (!mio && !e.optBoolean("visto")) { e.put("visto", true); Thread { try { Api.post("/api/estados/${e.optInt("id")}/visto") } catch (_: Exception) {} }.start() }
-        reloj.removeCallbacks(paso); reloj.postDelayed(paso, 100)
-        musicaVista?.iniciar()
+        reloj.removeCallbacks(paso)
+        // 🎵 Con canción: el estado espera a que la música esté descargada y sonando (no avanza antes)
+        val mv = musicaVista
+        if (mv == null) { reloj.postDelayed(paso, 100); return }
+        cargando.visibility = View.VISIBLE
+        val este = indice
+        mv.iniciar { _ -> if (isFinishing || este != indice) return@iniciar; cargando.visibility = View.GONE; reloj.removeCallbacks(paso); reloj.postDelayed(paso, 100) }
+        // ⬇️ La canción del siguiente estado se va bajando de una vez
+        if (indice + 1 < estados.length()) estados.getJSONObject(indice + 1).optJSONObject("musica")?.optString("audio")?.let { Musica.precargar(this, it) }
     }
 
     /** 👁 Lista de quién vio el estado, con su reacción. */
