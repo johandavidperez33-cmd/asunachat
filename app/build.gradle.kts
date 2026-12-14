@@ -45,6 +45,7 @@ android {
 }
 
 dependencies {
+    implementation("com.pierfrancescosoffritti.androidyoutubeplayer:core:12.1.0")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("io.getstream:stream-webrtc-android:1.3.10")   // 📞 llamadas y videollamadas
     // 🌐 Traducción en el celular
