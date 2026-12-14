@@ -59,7 +59,18 @@ object Api {
         }
 
     /** Hace una petición. Llamar SIEMPRE fuera del hilo de la pantalla. */
+    /** ¿Es un error de "el servidor no está" (apagado, reiniciando o sin red)? */
+    fun esCaida(e: Error) = e.codigo == 0 || e.codigo == 502 || e.codigo == 503 || e.codigo == 504
+
     fun pedir(metodo: String, ruta: String, cuerpo: JSONObject? = null): JSONObject {
+        if (metodo != "GET" || esLocal) return pedirUnaVez(metodo, ruta, cuerpo)
+        // 🔁 Si el servidor se está reiniciando, reintenta solo (1 s, 2 s) antes de rendirse
+        var espera = 1000L
+        repeat(2) { try { return pedirUnaVez(metodo, ruta, cuerpo) } catch (e: Error) { if (!esCaida(e)) throw e; Thread.sleep(espera); espera *= 2 } }
+        return pedirUnaVez(metodo, ruta, cuerpo)
+    }
+
+    private fun pedirUnaVez(metodo: String, ruta: String, cuerpo: JSONObject? = null): JSONObject {
         if (esLocal) return try { ServidorLocal.pedir(metodo, ruta, cuerpo) } catch (e: Error) { throw e } catch (e: Exception) { throw Error(0, e.message ?: "Error") }
         val con = abrir(ruta, metodo)
         try {
@@ -71,6 +82,7 @@ object Api {
             val flujo = if (codigo in 200..299) con.inputStream else con.errorStream
             val texto = flujo?.bufferedReader()?.use { it.readText() } ?: "{}"
             val json = try { JSONObject(texto) } catch (e: Exception) { JSONObject() }
+            if (codigo in 502..504) throw Error(codigo, "El servidor se está reiniciando. Reconectando…")
             if (codigo !in 200..299) throw Error(codigo, json.optString("error", "Error $codigo"))
             return json
         } catch (e: Error) { throw e
@@ -133,14 +145,15 @@ object Api {
 }
 
 /** Corre [trabajo] en otro hilo y entrega el resultado en la pantalla. Los errores salen como aviso. */
-fun <T> Activity.enFondo(trabajo: () -> T, listo: (T) -> Unit = {}) {
+fun <T> Activity.enFondo(trabajo: () -> T, alCaer: (() -> Unit)? = null, listo: (T) -> Unit = {}) {
     Thread {
         try {
             val r = trabajo()
             runOnUiThread { if (!isFinishing) listo(r) }
         } catch (e: Api.Error) {
             runOnUiThread {
-                if (e.codigo == 401) { Api.cerrarSesion(); startActivity(android.content.Intent(this, EntrarActivity::class.java)); finishAffinity() }
+                if (alCaer != null && Api.esCaida(e)) { if (!isFinishing) alCaer() }
+                else if (e.codigo == 401) { Api.cerrarSesion(); startActivity(android.content.Intent(this, EntrarActivity::class.java)); finishAffinity() }
                 else Ui.aviso(this, e.message ?: "Error")
             }
         } catch (e: Exception) { runOnUiThread { Ui.aviso(this, e.message ?: "Error") } }
