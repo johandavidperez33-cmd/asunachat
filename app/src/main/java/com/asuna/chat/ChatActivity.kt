@@ -711,7 +711,6 @@ class ChatActivity : Activity() {
             android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP)
         }
     } catch (e: Exception) { null }
-    }
 
     private fun tamano(b: Long) = when { b >= 1048576 -> String.format("%.1f MB", b / 1048576.0); b >= 1024 -> "${b / 1024} KB"; else -> "$b B" }
 
