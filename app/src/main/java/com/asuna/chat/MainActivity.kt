@@ -544,7 +544,10 @@ class MainActivity : Activity() {
     /** Círculo con la burbuja de pensamiento encima (estilo Instagram). */
     private fun inst(u: JSONObject) = u.optString("instantanea").takeIf { !u.isNull("instantanea") && it.isNotEmpty() }
 
-    private fun notaCirculo(nombre: String, foto: String?, nota: String?, etiqueta: String, mio: Boolean, instantanea: String? = null, accion: () -> Unit): View {
+    private val instVistas get() = getSharedPreferences("asunachat_inst", MODE_PRIVATE)
+    private fun notaCirculo(nombre: String, foto: String?, nota: String?, etiqueta: String, mio: Boolean, instantaneaOrig: String? = null, accion: () -> Unit): View {
+        // 📸 Una instantánea ajena se borra después de verla una vez (como en Instagram)
+        val instantanea = instantaneaOrig?.takeIf { mio || !instVistas.contains(it) }
         val ancho = Ui.dp(this, 84)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setOnClickListener { accion() }
@@ -570,7 +573,9 @@ class MainActivity : Activity() {
             scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; clipToOutline = true; rotation = if (mio) -7f else 6f; elevation = 6f
             background = Ui.fondo(Color.WHITE, Ui.dp(context, 7).toFloat()); setPadding(Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2))
             Imagenes.poner(this, instantanea, 300)
-            setOnClickListener { startActivity(Intent(this@MainActivity, FotoActivity::class.java).putExtra("foto", instantanea)) }
+            setOnClickListener {
+                if (!mio) { instVistas.edit().putBoolean(instantanea, true).apply(); postDelayed({ pintarHistorias(ultimasHistorias) }, 600) }
+                startActivity(Intent(this@MainActivity, FotoActivity::class.java).putExtra("foto", instantanea)) }
         }, FrameLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 56), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = -Ui.dp(this@MainActivity, 4) })
         if (mio) marco.addView(Ui.texto(this, "+", 14f, Ui.NEGRO, true).apply {
             gravity = Gravity.CENTER; background = Ui.fondo(Color.WHITE, Ui.dp(context, 10).toFloat()).apply { setStroke(Ui.dp(context, 2), 0xFF111114.toInt()) }

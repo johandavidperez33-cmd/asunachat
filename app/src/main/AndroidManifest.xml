@@ -41,7 +41,7 @@
         <receiver android:name=".InstaladorReceiver" android:exported="false" />
         <service android:name=".ServicioConexion" android:exported="false" android:foregroundServiceType="dataSync" />
         <receiver android:name=".AlEncender" android:exported="true">
-            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
         </receiver>
         <activity android:name=".CamaraActivity" android:theme="@style/TemaNegro" android:screenOrientation="portrait" />
         <activity android:name=".PreviaActivity" android:theme="@style/TemaNegro" android:windowSoftInputMode="adjustResize" />

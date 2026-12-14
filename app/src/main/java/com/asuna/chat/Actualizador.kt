@@ -39,6 +39,10 @@ object Actualizador {
     /** Llamar al abrir la app. avisarSiNoHay = true cuando el usuario lo pide a mano. */
     fun revisar(act: Activity, avisarSiNoHay: Boolean = false) {
         Thread {
+            // 🧹 Borra instaladores viejos (.apk) que hayan quedado guardados
+            try { listOfNotNull(act.cacheDir, act.externalCacheDir, act.getExternalFilesDir(null), act.filesDir).forEach { d ->
+                d.walkTopDown().filter { it.isFile && it.name.endsWith(".apk") }.forEach { it.delete() } } } catch (_: Exception) {}
+            try { act.packageManager.packageInstaller.mySessions.forEach { try { act.packageManager.packageInstaller.abandonSession(it.sessionId) } catch (_: Exception) {} } } catch (_: Exception) {}
             try {
                 val texto = descargar(BASE + "version.json").inputStream.bufferedReader().use { it.readText() }
                 val remota = JSONObject(texto)

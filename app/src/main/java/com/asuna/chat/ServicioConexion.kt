@@ -42,5 +42,5 @@ class ServicioConexion : Service() {
 
 /** Al prender el celular vuelve a conectarse solo. */
 class AlEncender : android.content.BroadcastReceiver() {
-    override fun onReceive(c: Context, i: Intent) { if (i.action == Intent.ACTION_BOOT_COMPLETED) { Api.iniciar(c); ServicioConexion.iniciar(c) } }
+    override fun onReceive(c: Context, i: Intent) { if (i.action == Intent.ACTION_BOOT_COMPLETED || i.action == Intent.ACTION_MY_PACKAGE_REPLACED) { Api.iniciar(c); ServicioConexion.iniciar(c) } }
 }

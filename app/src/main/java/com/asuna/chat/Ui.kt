@@ -105,7 +105,12 @@ object Ui {
                 alPrimario: (() -> Unit)? = null, subtitulo: String? = null, alto: Int = 0): android.app.Dialog {
         val d = android.app.Dialog(a)
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL
-            background = fondo(0xFF161618.toInt(), dp(a, 26).toFloat()).apply { setStroke(1, 0x22FFFFFF) }
+            background = android.graphics.drawable.LayerDrawable(arrayOf(
+                a.resources.getDrawable(R.drawable.fondo_inicio, a.theme),
+                fondo(0x14FFFFFF, dp(a, 26).toFloat()).apply { setStroke(dp(a, 1), 0x38FFFFFF) }))
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(a, 26).toFloat()) } }
+            clipToOutline = true
             setPadding(dp(a, 22), dp(a, 22), dp(a, 22), dp(a, 18)) }
         col.addView(texto(a, titulo, 20f, android.graphics.Color.WHITE, true))
         if (subtitulo != null) col.addView(texto(a, subtitulo, 13f, GRIS).apply { setPadding(0, dp(a, 4), 0, 0) })
