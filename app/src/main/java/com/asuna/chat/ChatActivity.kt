@@ -148,6 +148,11 @@ class ChatActivity : Activity() {
         abajo.addView(cajaGrabando, abajo.indexOfChild(cajaCampo) + 1, LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f))
         this.cajaCampo = cajaCampo
         col.addView(abajo)
+        barraEscribir = abajo
+        // 🔒 Grupo donde solo los admins envían: en vez de la caja de texto sale este aviso
+        avisoSoloAdmins = Ui.texto(this, "🔒 Solo los admins pueden enviar mensajes", 14f, Ui.GRIS).apply {
+            gravity = Gravity.CENTER; setPadding(Ui.dp(context, 12), Ui.dp(context, 16), Ui.dp(context, 12), Ui.dp(context, 18)); visibility = View.GONE }
+        col.addView(avisoSoloAdmins, LinearLayout.LayoutParams(-1, -2))
         panel = FrameLayout(this).apply { setBackgroundColor(Ui.PANEL); visibility = View.GONE }
         col.addView(panel, LinearLayout.LayoutParams(-1, Ui.dp(this, 290)))
         raiz = FrameLayout(this)
@@ -160,7 +165,7 @@ class ChatActivity : Activity() {
     }
 
     override fun onResume() {
-        super.onResume(); Eventos.chatAbierto = chatId; Eventos.iniciar(this); marcarLeido()
+        super.onResume(); Eventos.chatAbierto = chatId; Eventos.iniciar(this); marcarLeido(); Notificaciones.limpiar(this, chatId)
         // Si cambió la personalización, se vuelve a dibujar todo
         val f = firmaEstilo()
         if (f != firma) { firma = f; leerEstilo(); Estilo.ponerFondo(scroll); mensajes.keys.toList().forEach { rehacer(it) } }
@@ -199,8 +204,13 @@ class ChatActivity : Activity() {
     override fun onPause() { super.onPause(); if (Eventos.chatAbierto == chatId) Eventos.chatAbierto = 0 }
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente); reproductor?.release() }
 
+    private var barraEscribir: View? = null
+    private var avisoSoloAdmins: View? = null
     private fun cargarInfo(): Unit = enFondo({ Api.get("/api/chats/$chatId") }) { r ->
         chat = r.getJSONObject("chat")
+        val bloqueado = chat.optJSONObject("ajustes")?.optString("enviar") == "admins" && chat.optString("rol") != "admin"
+        barraEscribir?.visibility = if (bloqueado) View.GONE else View.VISIBLE
+        avisoSoloAdmins?.visibility = if (bloqueado) View.VISIBLE else View.GONE
         titulo.text = Ui.conInsignia(this, chat.optString("nombre"), chat.optJSONObject("otro")?.takeIf { chat.optString("tipo") != "grupo" }, titulo.textSize / resources.displayMetrics.scaledDensity)
         fotoBarra.removeAllViews()
         fotoBarra.addView(Ui.avatar(this, 40, chat.optString("nombre"), chat.optString("foto").ifEmpty { null }))
@@ -1362,6 +1372,7 @@ class ChatActivity : Activity() {
             "mensaje" -> {
                 val m = e.getJSONObject("mensaje")
                 if (m.optInt("chat") != chatId) return
+                if (m.optBoolean("sistema")) cargarInfo()   // cambió algo del grupo (ajustes, admins…)
                 val abajo = !scroll.canScrollVertically(1)
                 agregar(m); pintarChecks()
                 if (abajo || m.optJSONObject("de")?.optInt("id") == Api.miId) bajar()

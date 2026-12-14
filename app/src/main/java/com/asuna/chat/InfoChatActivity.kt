@@ -79,7 +79,26 @@ class InfoChatActivity : Activity() {
         if (r.optString("invitacion").let { it.isNotEmpty() && it != "null" }) compartir(chat.optString("nombre"), r.optString("invitacion"), admin)
         opcionesComunes()
 
-        if (admin) {
+        // ⚙️ Permisos según los ajustes del grupo (como WhatsApp)
+        val aj = chat.optJSONObject("ajustes") ?: JSONObject()
+        val puedeEditar = admin || aj.optString("editar", "todos") == "todos"
+        val puedeAgregar = admin || aj.optString("agregar", "admins") == "todos"
+
+        // 📝 Descripción del grupo
+        val desc = chat.optString("descripcion")
+        if (desc.isNotEmpty() || puedeEditar) tarjeta().apply {
+            addView(Ui.texto(context, "Descripción", 13f, Ui.GRIS, true))
+            addView(Ui.texto(context, desc.ifEmpty { "Agrega una descripción del grupo" }, 15f, if (desc.isEmpty()) Ui.ROSA else Ui.TEXTO).apply {
+                setPadding(0, Ui.dp(context, 4), 0, 0)
+                if (puedeEditar) setOnClickListener {
+                    val c = Ui.campo(this@InfoChatActivity, "Reglas, de qué trata el grupo…").apply { setText(desc); minLines = 3 }
+                    Ui.dialogo(this@InfoChatActivity, "📝 Descripción", c, "Guardar", alPrimario = {
+                        enFondo({ Api.post("/api/chats/$chatId/descripcion", "descripcion" to c.text.toString()) }) { cargar() } })
+                }
+            })
+        }
+
+        if (puedeEditar) {
             val cambiar = Ui.boton(this, "✏️ Cambiar nombre", false) {
                 val c = Ui.campo(this, "Nombre del grupo").apply { setText(chat.optString("nombre")) }
                 AlertDialog.Builder(this).setView(Ui.columna(this).apply { addView(c) }).setPositiveButton("Guardar") { _, _ ->
@@ -87,15 +106,44 @@ class InfoChatActivity : Activity() {
                 }.setNegativeButton("Cancelar", null).show()
             }
             col.addView(cambiar); Ui.margen(cambiar, this, arriba = 16)
-
-
+        }
+        if (puedeAgregar) {
             val agregar = Ui.boton(this, "➕ Agregar persona") {
-                val c = Ui.campo(this, "Usuario (sin @)")
+                val c = Ui.campo(this, "@usuario o número (+57…)")
                 AlertDialog.Builder(this).setTitle("Agregar al grupo").setView(Ui.columna(this).apply { addView(c) }).setPositiveButton("Agregar") { _, _ ->
                     enFondo({ Api.post("/api/chats/$chatId/agregar", "usuario" to c.text.toString().trim().removePrefix("@")) }) { cargar() }
                 }.setNegativeButton("Cancelar", null).show()
             }
             col.addView(agregar); Ui.margen(agregar, this, arriba = 18)
+        }
+
+        if (admin) {
+            // 🙋 Solicitudes para entrar (cuando el grupo pide aprobación)
+            val nSol = chat.optInt("solicitudes")
+            if (aj.optBoolean("aprobar") || nSol > 0) tarjeta().addView(fila(R.drawable.ic_info, "🙋 Solicitudes pendientes ($nSol)", if (nSol > 0) Ui.ROSA else android.graphics.Color.WHITE) { verSolicitudes() })
+            // ⚙️ Ajustes del grupo
+            tarjeta().apply {
+                addView(Ui.texto(context, "⚙️ Ajustes del grupo (solo admins)", 13f, Ui.GRIS, true))
+                fun quien(v: String) = if (v == "admins") "Solo admins" else "Todos"
+                fun opcion(titulo: String, clave: String, porDefecto: String) {
+                    val actual = aj.optString(clave, porDefecto)
+                    addView(fila(R.drawable.ic_info, "$titulo:  ${quien(actual)}") {
+                        AlertDialog.Builder(this@InfoChatActivity).setTitle(titulo)
+                            .setSingleChoiceItems(arrayOf("Todos los miembros", "Solo admins"), if (actual == "admins") 1 else 0) { d, i ->
+                                d.dismiss(); guardarAjuste(clave to if (i == 1) "admins" else "todos") }.show()
+                    })
+                }
+                opcion("Enviar mensajes", "enviar", "todos")
+                opcion("Editar la info del grupo", "editar", "todos")
+                opcion("Agregar personas", "agregar", "admins")
+                val apr = aj.optBoolean("aprobar")
+                addView(fila(R.drawable.ic_info, "Aprobar nuevos miembros:  " + if (apr) "Sí" else "No") {
+                    AlertDialog.Builder(this@InfoChatActivity).setTitle("Aprobar nuevos miembros")
+                        .setMessage("Si lo activas, quien entre con el enlace queda en espera hasta que un admin lo apruebe.")
+                        .setPositiveButton(if (apr) "Desactivar" else "Activar") { _, _ -> guardarAjuste("aprobar" to !apr) }
+                        .setNegativeButton("Cancelar", null).show()
+                })
+            }
         }
 
         col.addView(Ui.texto(this, "Miembros", 15f, Ui.ROSA, true).apply { setPadding(0, Ui.dp(context, 22), 0, Ui.dp(context, 6)) }, LinearLayout.LayoutParams(-1, -2))
@@ -121,6 +169,27 @@ class InfoChatActivity : Activity() {
         salir.setTextColor(Ui.ROJO)
         tarjeta().addView(fila(R.drawable.ic_reportar, "Reportar grupo", Ui.ROJO) { AccionesChat.reportar(this, "grupo", chatId, chat.optString("nombre")) })
         col.addView(salir); Ui.margen(salir, this, arriba = 24)
+    }
+
+    private fun guardarAjuste(par: Pair<String, Any>) = enFondo({ Api.post("/api/chats/$chatId/ajustes", par) }) { Ui.aviso(this, "⚙️ Ajuste guardado"); cargar() }
+
+    /** 🙋 Lista de quienes pidieron entrar: aceptar o rechazar. */
+    private fun verSolicitudes(): Unit = enFondo({ Api.get("/api/chats/$chatId/solicitudes").getJSONArray("solicitudes") }) { lista ->
+        if (lista.length() == 0) { Ui.aviso(this, "No hay solicitudes pendientes"); return@enFondo }
+        val c = Ui.columna(this)
+        var d: android.app.Dialog? = null
+        for (i in 0 until lista.length()) {
+            val u = lista.getJSONObject(i)
+            val f = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8)) }
+            f.addView(Ui.avatar(this, 40, u.optString("nombre"), u.optString("foto").ifEmpty { null }))
+            f.addView(Ui.texto(this, "", 15f).apply { text = android.text.SpannableStringBuilder("  ").append(Ui.conInsignia(context, u.optString("nombre"), u)) }, LinearLayout.LayoutParams(0, -2, 1f))
+            fun responder(si: Boolean) = enFondo({ Api.post("/api/chats/$chatId/solicitudes", "usuario_id" to u.optInt("id"), "aceptar" to si) }) {
+                Ui.aviso(this, if (si) "✅ ${u.optString("nombre")} entró al grupo" else "Solicitud rechazada"); d?.dismiss(); cargar() }
+            f.addView(Ui.texto(this, "✖", 20f, Ui.ROJO, true).apply { setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), 0); setOnClickListener { responder(false) } })
+            f.addView(Ui.texto(this, "✔", 20f, Ui.VERDE, true).apply { setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 4), 0); setOnClickListener { responder(true) } })
+            c.addView(f)
+        }
+        d = Ui.dialogo(this, "🙋 Solicitudes", android.widget.ScrollView(this).apply { addView(c) }, null, "Cerrar")
     }
 
     // ---------- Piezas de la pantalla ----------

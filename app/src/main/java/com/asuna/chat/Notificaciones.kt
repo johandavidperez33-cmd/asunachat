@@ -1,0 +1,218 @@
+package com.asuna.chat
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Person
+import android.app.RemoteInput
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.drawable.Icon
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.os.Build
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 🔔 Notificaciones bonitas, como WhatsApp:
+ * - Mensajes en forma de conversación (foto con inicial, nombre, varios mensajes juntos) con botones
+ *   "Responder" (se escribe ahí mismo) y "Marcar como leído".
+ * - Llamadas que suenan con el timbre del celular aunque la app esté cerrada, con "Contestar" y "Rechazar".
+ */
+object Notificaciones {
+    private const val CANAL_MENSAJES = "mensajes_v2"
+    private const val CANAL_LLAMADAS = "llamadas_timbre"
+    private const val CANAL_GRUPOS = "grupos_avisos"
+    const val ROSA = 0xFFFF6FAE.toInt()
+
+    /** Últimos mensajes de cada chat que todavía no se han abierto (para mostrarlos juntos). */
+    private val historial = mutableMapOf<Int, MutableList<Triple<String, String, Long>>>()   // (quién, texto, hora)
+
+    private fun nm(c: Context) = c.getSystemService(NotificationManager::class.java)
+
+    private fun canales(c: Context) {
+        val nm = nm(c)
+        try { nm.deleteNotificationChannel("mensajes"); nm.deleteNotificationChannel("llamadas") } catch (_: Exception) { }   // los canales viejos
+        nm.createNotificationChannel(NotificationChannel(CANAL_MENSAJES, "Mensajes", NotificationManager.IMPORTANCE_HIGH).apply {
+            enableLights(true); lightColor = ROSA; enableVibration(true); vibrationPattern = longArrayOf(0, 180, 90, 180) })
+        nm.createNotificationChannel(NotificationChannel(CANAL_GRUPOS, "Avisos de grupos", NotificationManager.IMPORTANCE_DEFAULT))
+        // 📞 Las llamadas usan el timbre del celular (como una llamada normal)
+        nm.createNotificationChannel(NotificationChannel(CANAL_LLAMADAS, "Llamadas", NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            enableVibration(true); vibrationPattern = longArrayOf(0, 900, 700, 900, 700)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC })
+    }
+
+    /** Círculo de color con la inicial del nombre (la "foto" de la notificación). */
+    private fun circulo(c: Context, nombre: String): Icon {
+        val lado = (48 * c.resources.displayMetrics.density).toInt()
+        val bmp = Bitmap.createBitmap(lado, lado, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(bmp)
+        val colores = intArrayOf(0xFFFF6FAE.toInt(), 0xFF7C5CFF.toInt(), 0xFF2F80ED.toInt(), 0xFF25D366.toInt(), 0xFFFF9F1C.toInt(), 0xFF00B8D9.toInt())
+        cv.drawCircle(lado / 2f, lado / 2f, lado / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colores[Math.abs(nombre.hashCode()) % colores.size] })
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = lado * 0.45f; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+        cv.drawText(nombre.trim().take(1).uppercase().ifEmpty { "?" }, lado / 2f, lado / 2f - (p.descent() + p.ascent()) / 2, p)
+        return Icon.createWithBitmap(bmp)
+    }
+
+    /** Nombre y tipo del chat, según la lista guardada en el celular. */
+    private fun infoChat(c: Context, chat: Int): JSONObject? = try {
+        val lista = JSONArray(c.getSharedPreferences("asunachat_cache", Context.MODE_PRIVATE).getString("chats", "[]"))
+        (0 until lista.length()).map { lista.getJSONObject(it) }.firstOrNull { it.optInt("id") == chat }
+    } catch (_: Exception) { null }
+
+    private fun textoDe(m: JSONObject): String = m.optString("texto").ifEmpty {
+        when {
+            m.optBoolean("sticker") -> "💟 Sticker"
+            !m.isNull("foto") && m.optString("foto").isNotEmpty() -> "📷 Foto"
+            m.optJSONObject("archivo")?.optString("tipo") == "audio" -> "🎤 Nota de voz"
+            m.optJSONObject("archivo")?.optString("tipo") == "video" -> "🎥 Video"
+            m.optJSONObject("archivo") != null -> "📄 Archivo"
+            else -> "Mensaje"
+        }
+    }
+
+    // ---------- 💬 Mensajes ----------
+    fun mensaje(c: Context, m: JSONObject, de: JSONObject) {
+        val chat = m.optInt("chat")
+        val callados = c.getSharedPreferences("asunachat", Context.MODE_PRIVATE).getStringSet("silenciadosChats", emptySet()) ?: emptySet()
+        if (chat.toString() in callados) return
+        val lista = historial.getOrPut(chat) { mutableListOf() }
+        lista.add(Triple(de.optString("nombre", "Alguien"), textoDe(m), m.optLong("creado", System.currentTimeMillis())))
+        while (lista.size > 8) lista.removeAt(0)
+        pintarMensajes(c, chat, sonar = true)
+    }
+
+    private fun pintarMensajes(c: Context, chat: Int, sonar: Boolean) {
+        canales(c)
+        val lista = historial[chat] ?: return
+        val info = infoChat(c, chat)
+        val grupo = info?.optString("tipo") == "grupo"
+        val yo = Person.Builder().setName("Tú").build()
+        val estilo = Notification.MessagingStyle(yo)
+        if (grupo) { estilo.conversationTitle = info?.optString("nombre"); estilo.isGroupConversation = true }
+        val personas = mutableMapOf<String, Person>()
+        for ((quien, texto, hora) in lista) {
+            val p = if (quien == "Tú") null else personas.getOrPut(quien) { Person.Builder().setName(quien).setIcon(circulo(c, quien)).build() }
+            estilo.addMessage(Notification.MessagingStyle.Message(texto, hora, p))
+        }
+        val abrir = PendingIntent.getActivity(c, chat, Intent(c, ChatActivity::class.java).putExtra("chat", chat)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        // ✍️ Responder desde la notificación (la caja de texto necesita un PendingIntent que se pueda llenar)
+        val responder = PendingIntent.getBroadcast(c, chat * 10 + 1, Intent(c, AccionNotificacion::class.java).setAction(AccionNotificacion.RESPONDER).putExtra("chat", chat),
+            PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
+        val leido = PendingIntent.getBroadcast(c, chat * 10 + 2, Intent(c, AccionNotificacion::class.java).setAction(AccionNotificacion.LEIDO).putExtra("chat", chat),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val accionResponder = Notification.Action.Builder(Icon.createWithResource(c, R.drawable.ic_responder), "Responder", responder)
+            .addRemoteInput(RemoteInput.Builder("texto").setLabel("Escribe un mensaje…").build())
+            .setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY).setAllowGeneratedReplies(true).build()
+        val accionLeido = Notification.Action.Builder(Icon.createWithResource(c, R.drawable.ic_leido), "Marcar como leído", leido)
+            .setSemanticAction(Notification.Action.SEMANTIC_ACTION_MARK_AS_READ).build()
+        val ultimo = lista.last()
+        val n = Notification.Builder(c, CANAL_MENSAJES)
+            .setSmallIcon(R.drawable.ic_chatburbuja).setColor(ROSA)
+            .setLargeIcon(if (grupo) circulo(c, info?.optString("nombre") ?: "G") else circulo(c, ultimo.first))
+            .setStyle(estilo).setContentIntent(abrir).setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_MESSAGE).setNumber(lista.size)
+            .setGroup("chats").setOnlyAlertOnce(!sonar)
+            .addAction(accionResponder).addAction(accionLeido)
+            .build()
+        try { nm(c).notify(chat, n) } catch (_: SecurityException) { }
+    }
+
+    /** Se abrió el chat (o se marcó leído): se quita su notificación. */
+    fun limpiar(c: Context, chat: Int) { historial.remove(chat); try { nm(c).cancel(chat) } catch (_: Exception) { } }
+
+    /** Después de responder desde la notificación: se agrega "Tú: …" y se actualiza sin sonar. */
+    fun agregarMio(c: Context, chat: Int, texto: String) {
+        historial.getOrPut(chat) { mutableListOf() }.add(Triple("Tú", texto, System.currentTimeMillis()))
+        pintarMensajes(c, chat, sonar = false)
+    }
+
+    // ---------- 🙋 Avisos de grupos (solicitudes y aprobaciones) ----------
+    fun aviso(c: Context, id: Int, titulo: String, texto: String, chat: Int) {
+        canales(c)
+        val abrir = PendingIntent.getActivity(c, 300000 + id, Intent(c, if (chat > 0) ChatActivity::class.java else MainActivity::class.java).putExtra("chat", chat)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = Notification.Builder(c, CANAL_GRUPOS).setSmallIcon(R.drawable.ic_grupo).setColor(ROSA)
+            .setContentTitle(titulo).setContentText(texto).setStyle(Notification.BigTextStyle().bigText(texto))
+            .setContentIntent(abrir).setAutoCancel(true).build()
+        try { nm(c).notify(300000 + id, n) } catch (_: SecurityException) { }
+    }
+
+    // ---------- 📞 Llamadas ----------
+    fun llamada(c: Context, e: JSONObject) {
+        canales(c)
+        val id = e.optInt("llamada")
+        val video = e.optBoolean("video")
+        val de = e.optJSONObject("de") ?: JSONObject()
+        val nombre = de.optString("nombre", "Alguien")
+        fun pantalla(contestar: Boolean) = Intent(c, LlamadaActivity::class.java).putExtra("entrante", true).putExtra("llamada", id)
+            .putExtra("video", video).putExtra("de", de.toString()).putExtra("contestarYa", contestar)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val ver = PendingIntent.getActivity(c, 100000 + id, pantalla(false), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val contestar = PendingIntent.getActivity(c, 200000 + id, pantalla(true), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val rechazar = PendingIntent.getBroadcast(c, 100000 + id, Intent(c, AccionNotificacion::class.java).setAction(AccionNotificacion.RECHAZAR).putExtra("llamada", id),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val persona = Person.Builder().setName(nombre).setIcon(circulo(c, nombre)).setImportant(true).build()
+        val b = Notification.Builder(c, CANAL_LLAMADAS)
+            .setSmallIcon(if (video) R.drawable.ic_video else R.drawable.ic_llamada).setColor(0xFF25D366.toInt()).setColorized(true)
+            .setContentTitle(nombre).setContentText(if (video) "📹 Videollamada entrante de AsunaChat" else "📞 Llamada entrante de AsunaChat")
+            .setCategory(Notification.CATEGORY_CALL).setFullScreenIntent(ver, true).setContentIntent(ver)
+            .setOngoing(true).setAutoCancel(false).setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setTimeoutAfter(45000)
+        if (Build.VERSION.SDK_INT >= 31) b.setStyle(Notification.CallStyle.forIncomingCall(persona, rechazar, contestar).setIsVideo(video))
+        else b.addAction(Notification.Action.Builder(Icon.createWithResource(c, R.drawable.ic_cerrar), "Rechazar", rechazar).build())
+            .addAction(Notification.Action.Builder(Icon.createWithResource(c, R.drawable.ic_llamada), "Contestar", contestar).build())
+        val n = b.build().apply { flags = flags or Notification.FLAG_INSISTENT }   // el timbre se repite hasta contestar o colgar
+        try { nm(c).notify(100000 + id, n) } catch (_: SecurityException) { }
+    }
+}
+
+/** Botones de las notificaciones: Responder, Marcar como leído y Rechazar llamada. */
+class AccionNotificacion : BroadcastReceiver() {
+    companion object {
+        const val RESPONDER = "com.asuna.chat.RESPONDER"
+        const val LEIDO = "com.asuna.chat.LEIDO"
+        const val RECHAZAR = "com.asuna.chat.RECHAZAR"
+    }
+
+    override fun onReceive(c: Context, i: Intent) {
+        Api.iniciar(c)
+        val listo = goAsync()
+        val chat = i.getIntExtra("chat", 0)
+        when (i.action) {
+            RESPONDER -> {
+                val texto = RemoteInput.getResultsFromIntent(i)?.getCharSequence("texto")?.toString()?.trim().orEmpty()
+                if (texto.isEmpty()) { listo.finish(); return }
+                Thread {
+                    val ok = try { Api.post("/api/chats/$chat/mensajes", "texto" to texto); Api.post("/api/chats/$chat/leido"); true } catch (_: Exception) { false }
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (ok) Notificaciones.agregarMio(c, chat, texto)
+                        else Notificaciones.agregarMio(c, chat, "⚠️ No se envió: $texto")
+                        listo.finish()
+                    }
+                }.start()
+            }
+            LEIDO -> {
+                Notificaciones.limpiar(c, chat)
+                Thread { try { Api.post("/api/chats/$chat/leido") } catch (_: Exception) { }; listo.finish() }.start()
+            }
+            RECHAZAR -> {
+                val id = i.getIntExtra("llamada", 0)
+                Llamadas.quitarAviso(c, id)
+                // Si la pantalla de llamada estaba abierta, se cierra sola con este aviso
+                Eventos.repartirLocal(JSONObject().put("tipo", "llamada_fin").put("llamada", id))
+                Thread { try { Api.post("/api/llamadas/$id/fin", "duracion" to 0) } catch (_: Exception) { }; listo.finish() }.start()
+            }
+            else -> listo.finish()
+        }
+    }
+}

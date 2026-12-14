@@ -39,7 +39,7 @@ class MainActivity : Activity() {
     private var ultimasHistorias = JSONArray()
     private val oyente: (JSONObject) -> Unit = { e ->
         when (e.optString("tipo")) {
-            "mensaje", "leido", "fuera", "borrado", "presencia", "hola" -> cargarChats()
+            "mensaje", "leido", "fuera", "borrado", "presencia", "hola", "aprobado" -> cargarChats()
             "instantanea" -> cargarInstantaneas()
             "estado" -> cargarHistorias()
         }
@@ -798,6 +798,8 @@ class MainActivity : Activity() {
         val campo = Ui.campo(this, "Pega el enlace o código")
         Ui.dialogo(this, "🔗 Unirme a un grupo", campo, "Unirme", subtitulo = "Pega el enlace o el código que te pasaron", alPrimario = {
             enFondo({ Api.post("/api/unirse", "codigo" to campo.text.toString()) }) { r ->
+                // 🙋 El grupo pide aprobación: queda esperando a un admin
+                if (r.optBoolean("pendiente")) { Ui.aviso(this, "🙋 Solicitud enviada a \"${r.optString("nombre")}\". Te avisamos cuando un admin te apruebe"); return@enFondo }
                 startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
             } })
     }
