@@ -46,11 +46,14 @@ sleep 2
 systemctl is-active -q asunachat && echo "✅ Servicio asunachat corriendo" || { echo "❌ No arrancó:"; journalctl -u asunachat -n 20 --no-pager; exit 1; }
 
 IP=$(curl -fsS4 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')
-DOMINIO="${IP//./-}.sslip.io"
+# Subdominio propio: no choca con otras páginas que ya use el servidor (ej. la terminal web)
+DOMINIO="chat.${IP//./-}.sslip.io"
 DIRECCION="http://$IP:8200"
 # 🔒 HTTPS con Caddy si nadie más usa los puertos 80/443
 if command -v caddy >/dev/null || ! ss -ltn | grep -qE ':(80|443) '; then
+  NUEVO=0
   if ! command -v caddy >/dev/null; then
+    NUEVO=1
     echo "🔒 Instalando Caddy (HTTPS automático)…"
     apt-get install -y -qq debian-keyring debian-archive-keyring apt-transport-https gnupg >/dev/null
     curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
@@ -58,8 +61,11 @@ if command -v caddy >/dev/null || ! ss -ltn | grep -qE ':(80|443) '; then
     apt-get update -qq && apt-get install -y -qq caddy >/dev/null
   fi
   grep -q "$DOMINIO" /etc/caddy/Caddyfile 2>/dev/null || {
-    grep -q "^:80" /etc/caddy/Caddyfile 2>/dev/null && : > /etc/caddy/Caddyfile
+    # Solo se limpia el ejemplo que trae Caddy recién instalado; una configuración que ya existía no se toca
+    [ "$NUEVO" = 1 ] && : > /etc/caddy/Caddyfile
     printf '\n%s {\n    reverse_proxy 127.0.0.1:8200\n}\n' "$DOMINIO" >> /etc/caddy/Caddyfile; }
+  cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.antes-asunachat 2>/dev/null || true
+  caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 || { echo "❌ El Caddyfile quedó mal; vuelvo al de antes"; cp /etc/caddy/Caddyfile.antes-asunachat /etc/caddy/Caddyfile; exit 1; }
   systemctl reload caddy 2>/dev/null || systemctl restart caddy
   DIRECCION="https://$DOMINIO"
 else
