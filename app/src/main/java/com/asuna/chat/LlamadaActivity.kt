@@ -1,0 +1,362 @@
+package com.asuna.chat
+
+import android.Manifest
+import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.media.AudioManager
+import android.media.RingtoneManager
+import android.media.ToneGenerator
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import org.webrtc.*
+
+/** 📞 Lo que llega de las llamadas mientras la pantalla de llamada todavía no está abierta. */
+object Llamadas {
+    val pendientes = mutableMapOf<Int, MutableList<JSONObject>>()
+    @Volatile var activa = 0
+
+    /** Lo llama Eventos con cada evento del servidor. */
+    fun evento(c: Context, e: JSONObject) {
+        val id = e.optInt("llamada")
+        when (e.optString("tipo")) {
+            "llamada_entrante" -> if (activa == 0) sonar(c, e) else Api.enFondoSimple { Api.post("/api/llamadas/$id/fin", "duracion" to 0) }
+            "senal" -> if (activa != id) pendientes.getOrPut(id) { mutableListOf() }.add(e.optJSONObject("datos") ?: JSONObject())
+            "llamada_fin" -> if (activa != id) { pendientes.remove(id); quitarAviso(c, id) }
+        }
+    }
+
+    private fun sonar(c: Context, e: JSONObject) {
+        val i = Intent(c, LlamadaActivity::class.java).putExtra("entrante", true).putExtra("llamada", e.optInt("llamada"))
+            .putExtra("video", e.optBoolean("video")).putExtra("de", e.optJSONObject("de")?.toString() ?: "{}")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // Notificación de pantalla completa (por si la app está en segundo plano o el celular bloqueado)
+        val nm = c.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("llamadas", "Llamadas", NotificationManager.IMPORTANCE_HIGH))
+        val pi = PendingIntent.getActivity(c, e.optInt("llamada"), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val nombre = e.optJSONObject("de")?.optString("nombre") ?: "Alguien"
+        val n = android.app.Notification.Builder(c, "llamadas").setSmallIcon(R.drawable.ic_llamada)
+            .setContentTitle(nombre).setContentText(if (e.optBoolean("video")) "📹 Videollamada entrante" else "📞 Llamada entrante")
+            .setCategory(android.app.Notification.CATEGORY_CALL).setFullScreenIntent(pi, true).setContentIntent(pi).setOngoing(true).build()
+        try { nm.notify(100000 + e.optInt("llamada"), n) } catch (_: SecurityException) { }
+        try { c.startActivity(i) } catch (_: Exception) { }
+    }
+    fun quitarAviso(c: Context, id: Int) = c.getSystemService(NotificationManager::class.java).cancel(100000 + id)
+
+    fun llamar(a: Activity, otro: JSONObject?, video: Boolean) {
+        if (otro == null) { Ui.aviso(a, "Las llamadas de grupo llegan pronto"); return }
+        if (otro.optString("usuario") == "asunaia") { Ui.aviso(a, "Asuna IA todavía no contesta llamadas"); return }
+        if (Api.esLocal) { Ui.aviso(a, "Las llamadas solo funcionan con el servidor de verdad"); return }
+        a.startActivity(Intent(a, LlamadaActivity::class.java).putExtra("video", video).putExtra("de", otro.toString()))
+    }
+}
+
+/** 📞 Pantalla de llamada y videollamada (WebRTC, de persona a persona). */
+class LlamadaActivity : Activity() {
+    private val h = Handler(Looper.getMainLooper())
+    private var llamada = 0
+    private var entrante = false
+    private var video = false
+    private lateinit var otro: JSONObject
+    private var conectada = false
+    private var inicio = 0L
+    private var terminada = false
+
+    private var egl: EglBase? = null
+    private var fabrica: PeerConnectionFactory? = null
+    private var pc: PeerConnection? = null
+    private var camara: CameraVideoCapturer? = null
+    private var ayudante: SurfaceTextureHelper? = null
+    private var pistaAudio: AudioTrack? = null
+    private var pistaVideo: VideoTrack? = null
+    private var remotoListo = false
+    private val iceEnEspera = mutableListOf<IceCandidate>()
+    private var frontal = true
+
+    private lateinit var estado: TextView
+    private lateinit var tiempo: TextView
+    private lateinit var lejos: SurfaceViewRenderer
+    private lateinit var cerca: SurfaceViewRenderer
+    private lateinit var cara: View
+    private lateinit var botones: LinearLayout
+    private var timbre: android.media.Ringtone? = null
+    private var tono: ToneGenerator? = null
+    private val audio by lazy { getSystemService(AUDIO_SERVICE) as AudioManager }
+    private var mudo = false
+    private var altavoz = false
+    private var camaraApagada = false
+
+    private val oyente: (JSONObject) -> Unit = { e -> if (e.optInt("llamada") == llamada && llamada != 0) alEvento(e) }
+
+    override fun onCreate(s: Bundle?) {
+        super.onCreate(s)
+        Api.iniciar(this)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        entrante = intent.getBooleanExtra("entrante", false)
+        llamada = intent.getIntExtra("llamada", 0)
+        video = intent.getBooleanExtra("video", false)
+        otro = try { JSONObject(intent.getStringExtra("de") ?: "{}") } catch (_: Exception) { JSONObject() }
+        if (entrante) Llamadas.activa = llamada
+        armarPantalla()
+        Eventos.escuchar(oyente)
+        if (entrante) { estado.text = if (video) "📹 Videollamada entrante" else "📞 Llamada entrante"; sonarTimbre(); ponerBotonesEntrante() }
+        else { estado.text = "Llamando…"; ponerBotonesEnLlamada(); pedirPermisos { empezarSaliente() } }
+        // Sin respuesta en 45 s: se cuelga sola
+        h.postDelayed({ if (!conectada && !terminada) { estado.text = if (entrante) "Llamada perdida" else "No contestó"; colgar() } }, 45000)
+    }
+
+    // ---------- 🖼️ Pantalla ----------
+    private fun armarPantalla() {
+        val raiz = FrameLayout(this).apply { setBackgroundColor(0xFF0B0B0E.toInt()) }
+        egl = EglBase.create()
+        lejos = SurfaceViewRenderer(this).apply { init(egl!!.eglBaseContext, null); setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL); visibility = View.GONE }
+        raiz.addView(lejos, FrameLayout.LayoutParams(-1, -1))
+        cerca = SurfaceViewRenderer(this).apply { init(egl!!.eglBaseContext, null); setMirror(true); setZOrderMediaOverlay(true); visibility = View.GONE }
+        raiz.addView(cerca, FrameLayout.LayoutParams(Ui.dp(this, 110), Ui.dp(this, 160), Gravity.TOP or Gravity.END).apply {
+            topMargin = Ui.dp(this@LlamadaActivity, 50); rightMargin = Ui.dp(this@LlamadaActivity, 16) })
+        cara = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, Ui.dp(context, 110), 0, 0)
+            addView(Ui.avatar(context, 120, otro.optString("nombre", "?"), otro.optString("foto").ifEmpty { null }.takeIf { !otro.isNull("foto") }))
+            addView(Ui.texto(context, otro.optString("nombre"), 28f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 20), 0, 0) })
+        }
+        raiz.addView(cara, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        estado = Ui.texto(this, "", 16f, 0xFFCCCCCC.toInt()).apply { gravity = Gravity.CENTER }
+        tiempo = Ui.texto(this, "", 15f, Color.WHITE, true).apply { gravity = Gravity.CENTER }
+        info.addView(estado); info.addView(tiempo)
+        raiz.addView(info, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = Ui.dp(this@LlamadaActivity, 360) })
+        botones = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 16), 0, Ui.dp(context, 16), Ui.dp(context, 50)) }
+        raiz.addView(botones, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        setContentView(raiz)
+    }
+
+    private fun boton(icono: Int, texto: String, fondo: Int, tinta: Int = Color.WHITE, tam: Int = 64, hacer: (View) -> Unit): View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0) }
+        val b = FrameLayout(this).apply {
+            background = Ui.fondo(fondo, Ui.dp(context, tam / 2).toFloat())
+            addView(Ui.icono(context, icono, tinta, 28), FrameLayout.LayoutParams(Ui.dp(context, 28), Ui.dp(context, 28), Gravity.CENTER))
+            setOnClickListener { hacer(this) }
+        }
+        col.addView(b, LinearLayout.LayoutParams(Ui.dp(this, tam), Ui.dp(this, tam)))
+        col.addView(Ui.texto(this, texto, 12f, 0xFFDDDDDD.toInt()).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 6), 0, 0) })
+        return col
+    }
+    private fun pintarBoton(v: View, activo: Boolean) = ((v as FrameLayout).apply { background = Ui.fondo(if (activo) Color.WHITE else 0x33FFFFFF, Ui.dp(context, 32).toFloat()) }
+        .getChildAt(0) as android.widget.ImageView).setColorFilter(if (activo) Ui.NEGRO else Color.WHITE)
+
+    private fun ponerBotonesEntrante() {
+        botones.removeAllViews()
+        botones.addView(boton(R.drawable.ic_llamada, "Rechazar", 0xFFFF3B30.toInt(), tam = 72) { colgar() }, LinearLayout.LayoutParams(0, -2, 1f))
+        botones.addView(boton(if (video) R.drawable.ic_video else R.drawable.ic_llamada, "Contestar", 0xFF34C759.toInt(), tam = 72) {
+            pararTimbre(); pedirPermisos { contestar() } }, LinearLayout.LayoutParams(0, -2, 1f))
+    }
+
+    private fun ponerBotonesEnLlamada() {
+        botones.removeAllViews()
+        altavoz = video
+        botones.addView(boton(R.drawable.ic_sonido, "Altavoz", if (altavoz) Color.WHITE else 0x33FFFFFF, if (altavoz) Ui.NEGRO else Color.WHITE) { v ->
+            altavoz = !altavoz; audio.isSpeakerphoneOn = altavoz; pintarBoton(v, altavoz) }, LinearLayout.LayoutParams(0, -2, 1f))
+        botones.addView(boton(R.drawable.ic_mic, "Silenciar", 0x33FFFFFF) { v ->
+            mudo = !mudo; pistaAudio?.setEnabled(!mudo); pintarBoton(v, mudo) }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (video) {
+            botones.addView(boton(R.drawable.ic_video, "Cámara", 0x33FFFFFF) { v ->
+                camaraApagada = !camaraApagada; pistaVideo?.setEnabled(!camaraApagada); cerca.visibility = if (camaraApagada) View.INVISIBLE else View.VISIBLE
+                pintarBoton(v, camaraApagada) }, LinearLayout.LayoutParams(0, -2, 1f))
+            botones.addView(boton(R.drawable.ic_girar, "Girar", 0x33FFFFFF) {
+                camara?.switchCamera(null); frontal = !frontal; cerca.setMirror(frontal) }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        botones.addView(boton(R.drawable.ic_llamada, "Colgar", 0xFFFF3B30.toInt()) { colgar() }, LinearLayout.LayoutParams(0, -2, 1f))
+    }
+
+    // ---------- 🔔 Timbre ----------
+    private fun sonarTimbre() {
+        try { timbre = RingtoneManager.getRingtone(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))?.apply { if (Build.VERSION.SDK_INT >= 28) isLooping = true; play() } } catch (_: Exception) { }
+    }
+    private fun pararTimbre() { try { timbre?.stop() } catch (_: Exception) { }; try { tono?.release() } catch (_: Exception) { }; tono = null }
+
+    // ---------- 🔐 Permisos ----------
+    private var trasPermisos: (() -> Unit)? = null
+    private fun pedirPermisos(luego: () -> Unit) {
+        val faltan = listOfNotNull(Manifest.permission.RECORD_AUDIO, if (video) Manifest.permission.CAMERA else null)
+            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (faltan.isEmpty()) luego() else { trasPermisos = luego; requestPermissions(faltan.toTypedArray(), 77) }
+    }
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(req: Int, permisos: Array<String>, r: IntArray) {
+        super.onRequestPermissionsResult(req, permisos, r)
+        if (req != 77) return
+        if (r.isNotEmpty() && r.all { it == PackageManager.PERMISSION_GRANTED }) trasPermisos?.invoke()
+        else { Ui.aviso(this, "Sin permiso de micrófono${if (video) " o cámara" else ""} no se puede llamar"); colgar() }
+    }
+
+    // ---------- 📡 Llamada ----------
+    private fun empezarSaliente() = Api.enFondoSimple({
+        Api.post("/api/llamadas", "para" to otro.optInt("id"), "video" to video)
+    }, error = { m -> runOnUiThread { estado.text = m; h.postDelayed({ cerrar() }, 1800) } }) { r ->
+        runOnUiThread {
+            val l = r.getJSONObject("llamada"); llamada = l.optInt("id"); Llamadas.activa = llamada
+            if (!l.optBoolean("enLinea")) { estado.text = "${otro.optString("nombre")} no está conectado ahora"; terminada = true; h.postDelayed({ cerrar() }, 2500); return@runOnUiThread }
+            estado.text = "Sonando…"
+            try { tono = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70).apply { startTone(ToneGenerator.TONE_SUP_RINGTONE) } } catch (_: Exception) { }
+            prepararMedios(r.getJSONArray("ice"))
+            pc?.createOffer(sdp { o -> pc?.setLocalDescription(sdp(), o); mandar(JSONObject().put("sdp", JSONObject().put("type", "offer").put("sdp", o.description))) }, MediaConstraints())
+        }
+    }
+
+    private fun contestar() {
+        ponerBotonesEnLlamada(); estado.text = "Conectando…"
+        Llamadas.quitarAviso(this, llamada)
+        Api.enFondoSimple({ Api.post("/api/llamadas/$llamada/contestar") }, error = { m -> runOnUiThread { estado.text = m; h.postDelayed({ cerrar() }, 1800) } }) { r ->
+            runOnUiThread {
+                prepararMedios(r.getJSONArray("ice"))
+                // La oferta y los candidatos que llegaron mientras sonaba
+                Llamadas.pendientes.remove(llamada)?.forEach { senal(it) }
+            }
+        }
+    }
+
+    private fun alEvento(e: JSONObject) {
+        when (e.optString("tipo")) {
+            "senal" -> senal(e.optJSONObject("datos") ?: return)
+            "llamada_contestada" -> { pararTimbre(); estado.text = "Conectando…" }
+            "llamada_fin" -> { estado.text = if (conectada) "Llamada finalizada" else if (entrante) "Llamada perdida" else "Rechazada"; terminada = true; h.postDelayed({ cerrar() }, 1200) }
+        }
+    }
+
+    private fun senal(d: JSONObject) {
+        val p = pc ?: run { Llamadas.pendientes.getOrPut(llamada) { mutableListOf() }.add(d); return }
+        d.optJSONObject("sdp")?.let { s ->
+            val tipo = if (s.optString("type") == "offer") SessionDescription.Type.OFFER else SessionDescription.Type.ANSWER
+            p.setRemoteDescription(sdp(listo = {
+                remotoListo = true; iceEnEspera.forEach { p.addIceCandidate(it) }; iceEnEspera.clear()
+                if (tipo == SessionDescription.Type.OFFER) p.createAnswer(sdp { a ->
+                    p.setLocalDescription(sdp(), a); mandar(JSONObject().put("sdp", JSONObject().put("type", "answer").put("sdp", a.description))) }, MediaConstraints())
+            }), SessionDescription(tipo, s.optString("sdp")))
+        }
+        d.optJSONObject("ice")?.let { i ->
+            val c = IceCandidate(i.optString("sdpMid"), i.optInt("sdpMLineIndex"), i.optString("candidate"))
+            if (remotoListo) p.addIceCandidate(c) else iceEnEspera.add(c)
+        }
+    }
+
+    private fun mandar(datos: JSONObject) { val id = llamada; Api.enFondoSimple { Api.post("/api/llamadas/$id/senal", "datos" to datos) } }
+
+    private fun prepararMedios(ice: JSONArray) {
+        audio.mode = AudioManager.MODE_IN_COMMUNICATION
+        audio.isSpeakerphoneOn = video
+        PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(applicationContext).createInitializationOptions())
+        val ctx = egl!!.eglBaseContext
+        val f = PeerConnectionFactory.builder()
+            .setVideoEncoderFactory(DefaultVideoEncoderFactory(ctx, true, true))
+            .setVideoDecoderFactory(DefaultVideoDecoderFactory(ctx))
+            .createPeerConnectionFactory()
+        fabrica = f
+        val servidores = (0 until ice.length()).map { ice.getJSONObject(it) }.map { s ->
+            val urls = s.optJSONArray("urls")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: listOf(s.optString("urls"))
+            PeerConnection.IceServer.builder(urls).apply {
+                if (s.has("username")) { setUsername(s.optString("username")); setPassword(s.optString("credential")) }
+            }.createIceServer()
+        }
+        val cfg = PeerConnection.RTCConfiguration(servidores).apply { sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN }
+        pc = f.createPeerConnection(cfg, object : PeerConnection.Observer {
+            override fun onIceCandidate(c: IceCandidate) { mandar(JSONObject().put("ice", JSONObject().put("sdpMid", c.sdpMid).put("sdpMLineIndex", c.sdpMLineIndex).put("candidate", c.sdp))) }
+            override fun onIceConnectionChange(s: PeerConnection.IceConnectionState) { runOnUiThread {
+                when (s) {
+                    PeerConnection.IceConnectionState.CONNECTED, PeerConnection.IceConnectionState.COMPLETED -> if (!conectada) alConectar()
+                    PeerConnection.IceConnectionState.DISCONNECTED -> estado.text = "Reconectando…"
+                    PeerConnection.IceConnectionState.FAILED -> { estado.text = "No se pudo conectar"; colgar() }
+                    else -> {}
+                }
+            } }
+            override fun onAddTrack(r: RtpReceiver, s: Array<out MediaStream>) {
+                (r.track() as? VideoTrack)?.let { t -> runOnUiThread { t.addSink(lejos); lejos.visibility = View.VISIBLE; cara.visibility = View.GONE } }
+            }
+            override fun onSignalingChange(s: PeerConnection.SignalingState) {}
+            override fun onIceConnectionReceivingChange(b: Boolean) {}
+            override fun onIceGatheringChange(s: PeerConnection.IceGatheringState) {}
+            override fun onIceCandidatesRemoved(c: Array<out IceCandidate>) {}
+            override fun onAddStream(s: MediaStream) {}
+            override fun onRemoveStream(s: MediaStream) {}
+            override fun onDataChannel(d: DataChannel) {}
+            override fun onRenegotiationNeeded() {}
+        })
+        pistaAudio = f.createAudioTrack("audio0", f.createAudioSource(MediaConstraints()))
+        pc?.addTrack(pistaAudio, listOf("asuna"))
+        if (video) {
+            val enum = Camera2Enumerator(this)
+            val nombre = enum.deviceNames.firstOrNull { enum.isFrontFacing(it) } ?: enum.deviceNames.firstOrNull()
+            if (nombre != null) {
+                camara = enum.createCapturer(nombre, null)
+                ayudante = SurfaceTextureHelper.create("camara", ctx)
+                val fuente = f.createVideoSource(false)
+                camara!!.initialize(ayudante, applicationContext, fuente.capturerObserver)
+                camara!!.startCapture(1280, 720, 30)
+                pistaVideo = f.createVideoTrack("video0", fuente).also { it.addSink(cerca) }
+                pc?.addTrack(pistaVideo, listOf("asuna"))
+                cerca.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun alConectar() {
+        conectada = true; pararTimbre(); inicio = System.currentTimeMillis()
+        estado.text = if (video) "" else "En llamada"
+        h.post(object : Runnable { override fun run() {
+            if (terminada) return
+            val s = (System.currentTimeMillis() - inicio) / 1000
+            tiempo.text = "%d:%02d".format(s / 60, s % 60); h.postDelayed(this, 1000)
+        } })
+    }
+
+    private fun sdp(listo: () -> Unit = {}, creado: ((SessionDescription) -> Unit)? = null) = object : SdpObserver {
+        override fun onCreateSuccess(d: SessionDescription) { creado?.invoke(d) }
+        override fun onSetSuccess() { runOnUiThread { listo() } }
+        override fun onCreateFailure(e: String?) {}
+        override fun onSetFailure(e: String?) {}
+    }
+
+    private fun colgar() {
+        if (!terminada && llamada != 0) {
+            val id = llamada; val dur = if (conectada) (System.currentTimeMillis() - inicio) / 1000 else 0
+            Api.enFondoSimple { Api.post("/api/llamadas/$id/fin", "duracion" to dur) }
+        }
+        terminada = true
+        if (estado.text.isNullOrEmpty() || conectada) estado.text = "Llamada finalizada"
+        h.postDelayed({ cerrar() }, 700)
+    }
+
+    private fun cerrar() { if (!isFinishing) finish() }
+
+    override fun onDestroy() {
+        if (!terminada && llamada != 0) { val id = llamada; Api.enFondoSimple { Api.post("/api/llamadas/$id/fin", "duracion" to 0) } }
+        terminada = true
+        h.removeCallbacksAndMessages(null)
+        Eventos.dejar(oyente); pararTimbre()
+        if (llamada != 0) Llamadas.quitarAviso(this, llamada)
+        if (Llamadas.activa == llamada) Llamadas.activa = 0
+        try { camara?.stopCapture() } catch (_: Exception) { }
+        camara?.dispose(); ayudante?.dispose()
+        pc?.close(); pc?.dispose(); fabrica?.dispose()
+        lejos.release(); cerca.release(); egl?.release()
+        audio.mode = AudioManager.MODE_NORMAL; audio.isSpeakerphoneOn = false
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() { if (entrante && !conectada) colgar() else moveTaskToBack(true) }
+}

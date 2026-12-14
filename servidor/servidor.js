@@ -46,6 +46,9 @@ CREATE INDEX IF NOT EXISTS idx_mensajes_chat ON mensajes(chat_id, id);
 CREATE TABLE IF NOT EXISTS reacciones (
   mensaje_id INTEGER NOT NULL REFERENCES mensajes(id) ON DELETE CASCADE, usuario_id INTEGER NOT NULL, emoji TEXT NOT NULL,
   PRIMARY KEY (mensaje_id, usuario_id));
+CREATE TABLE IF NOT EXISTS llamadas (
+  id INTEGER PRIMARY KEY, de INTEGER NOT NULL, para INTEGER NOT NULL, video INTEGER NOT NULL DEFAULT 0,
+  creado INTEGER NOT NULL, estado TEXT NOT NULL DEFAULT 'sonando', duracion INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS reportes (
   id INTEGER PRIMARY KEY, de INTEGER NOT NULL, tipo TEXT NOT NULL, objetivo INTEGER NOT NULL, motivo TEXT, creado INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS bloqueos (
@@ -436,6 +439,59 @@ async function responderIA(chatId) {
     } catch (e) { console.log('Asuna IA:', e.message); }
     finally { clearInterval(escribiendo); iaOcupada.delete(chatId); }
 }
+
+// ---------- 📞 Llamadas y videollamadas (WebRTC): el servidor solo pasa las señales entre los dos celulares ----------
+// TURN (coturn) para que conecten aunque estén con datos móviles: TURN_HOST y TURN_SECRETO en /etc/asunachat.env
+function servidoresICE(uid) {
+    const l = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+    if (process.env.TURN_HOST && process.env.TURN_SECRETO) {
+        const usuario = `${Math.floor(Date.now() / 1000) + 12 * 3600}:${uid}`;
+        const clave = crypto.createHmac('sha1', process.env.TURN_SECRETO).update(usuario).digest('base64');
+        l.push({ urls: [`turn:${process.env.TURN_HOST}:3478?transport=udp`, `turn:${process.env.TURN_HOST}:3478?transport=tcp`], username: usuario, credential: clave });
+    }
+    return l;
+}
+const llamadaMia = (params, yo) => {
+    const l = q('SELECT * FROM llamadas WHERE id = ?').get(parseInt(params[1], 10) || 0);
+    if (!l || (l.de !== yo.id && l.para !== yo.id)) falla(404, 'Esa llamada no existe');
+    return { l, otro: l.de === yo.id ? l.para : l.de };
+};
+ruta('POST', '/api/llamadas', ({ yo, cuerpo }) => {
+    const para = q('SELECT * FROM usuarios WHERE id = ?').get(parseInt(cuerpo.para, 10) || 0);
+    if (!para || para.id === yo.id) falla(404, 'No encontré a quién llamar');
+    if (para.id === IA_ID) falla(400, 'Asuna IA todavía no contesta llamadas');
+    if (q('SELECT 1 FROM bloqueos WHERE (usuario_id = ? AND bloqueado_id = ?) OR (usuario_id = ? AND bloqueado_id = ?)').get(yo.id, para.id, para.id, yo.id))
+        falla(403, 'No se puede llamar: hay un bloqueo');
+    const video = cuerpo.video ? 1 : 0;
+    const id = Number(q('INSERT INTO llamadas (de, para, video, creado) VALUES (?,?,?,?)').run(yo.id, para.id, video, ahora()).lastInsertRowid);
+    if (!enLinea(para.id)) q("UPDATE llamadas SET estado = 'perdida' WHERE id = ?").run(id);
+    else avisar(para.id, { tipo: 'llamada_entrante', llamada: id, video: !!video, de: publico(yo) });
+    return { llamada: { id, video: !!video, enLinea: enLinea(para.id) }, ice: servidoresICE(yo.id) };
+});
+ruta('POST', '/api/llamadas/(\\d+)/contestar', ({ yo, params }) => {
+    const { l, otro } = llamadaMia(params, yo);
+    if (l.para !== yo.id || l.estado !== 'sonando') falla(409, 'La llamada ya terminó');
+    q("UPDATE llamadas SET estado = 'contestada' WHERE id = ?").run(l.id);
+    avisar(otro, { tipo: 'llamada_contestada', llamada: l.id });
+    return { ice: servidoresICE(yo.id) };
+});
+ruta('POST', '/api/llamadas/(\\d+)/senal', ({ yo, params, cuerpo }) => {
+    const { l, otro } = llamadaMia(params, yo);
+    avisar(otro, { tipo: 'senal', llamada: l.id, datos: cuerpo.datos ?? null });
+    return { ok: true };
+});
+ruta('POST', '/api/llamadas/(\\d+)/fin', ({ yo, params, cuerpo }) => {
+    const { l, otro } = llamadaMia(params, yo);
+    const estado = l.estado === 'contestada' ? 'contestada' : (l.para === yo.id ? 'rechazada' : 'perdida');
+    q('UPDATE llamadas SET estado = ?, duracion = ? WHERE id = ?').run(estado, Math.max(0, Math.min(86400, parseInt(cuerpo.duracion, 10) || 0)), l.id);
+    avisar(otro, { tipo: 'llamada_fin', llamada: l.id, estado });
+    return { ok: true };
+});
+ruta('GET', '/api/llamadas', ({ yo }) => ({
+    llamadas: q('SELECT * FROM llamadas WHERE de = ? OR para = ? ORDER BY id DESC LIMIT 60').all(yo.id, yo.id).map(l => ({
+        id: l.id, video: !!l.video, creado: l.creado, estado: l.estado, duracion: l.duracion, saliente: l.de === yo.id,
+        otro: publico(q('SELECT * FROM usuarios WHERE id = ?').get(l.de === yo.id ? l.para : l.de)) })),
+}));
 
 // 🚩 Reportar a una persona o un grupo (queda guardado para revisarlo)
 ruta('POST', '/api/reportar', ({ yo, cuerpo }) => {

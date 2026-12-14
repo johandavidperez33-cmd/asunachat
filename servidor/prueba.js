@@ -186,6 +186,17 @@ servidor.listen(0, async () => {
         }
         revisar(resp?.texto, 'Asuna IA responde');
         revisar((await api('POST', '/api/registro', { usuario: 'asunaia', clave: 'secreta1' })).codigo === 409, 'nadie puede registrarse como asunaia');
+        // 📞 Llamadas: crear, pasar señal, contestar, colgar e historial
+        const ana = (await api('GET', '/api/yo', null, a.token)).yo;
+        const bea = (await api('GET', '/api/yo', null, b.token)).yo;
+        const ll = await api('POST', '/api/llamadas', { para: bea.id, video: true }, a.token);
+        revisar(ll.llamada?.id && Array.isArray(ll.ice), 'crear videollamada');
+        revisar((await api('POST', `/api/llamadas/${ll.llamada.id}/senal`, { datos: { sdp: 'x' } }, a.token)).ok, 'pasar señal');
+        revisar((await api('POST', `/api/llamadas/${ll.llamada.id}/senal`, { datos: {} }, c.token)).codigo === 404, 'un tercero no se mete en la llamada');
+        revisar((await api('POST', `/api/llamadas/${ll.llamada.id}/fin`, { duracion: 5 }, a.token)).ok, 'colgar');
+        const hist = await api('GET', '/api/llamadas', null, b.token);
+        revisar(hist.llamadas?.[0]?.otro?.id === ana.id && hist.llamadas[0].video === true, 'historial de llamadas');
+        revisar((await api('POST', '/api/llamadas', { para: bea.id }, c.token)).llamada?.id, 'llamada de voz');
         ctl.abort();
     } catch (e) { fallos++; console.log('❌ La prueba explotó:', e); }
     console.log(fallos ? `🔴 ${fallos} fallo(s), ${ok} bien` : `🟢 Todo bien (${ok} revisiones)`);

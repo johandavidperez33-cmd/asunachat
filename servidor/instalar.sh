@@ -73,6 +73,36 @@ if command -v caddy >/dev/null || ! ss -ltn | grep -qE ':(80|443) '; then
 else
   echo "ℹ️  Los puertos 80/443 están ocupados: queda sin HTTPS, en el puerto 8200."
 fi
+# 📞 TURN (coturn): hace que las llamadas conecten aunque los celulares estén con datos móviles
+echo "📞 Servidor de llamadas (TURN)…"
+command -v turnserver >/dev/null || apt-get install -y -qq coturn >/dev/null
+touch /etc/asunachat.env; chmod 600 /etc/asunachat.env
+grep -q '^TURN_SECRETO=' /etc/asunachat.env || echo "TURN_SECRETO=$(head -c 24 /dev/urandom | base64 | tr -d '/+=')" >> /etc/asunachat.env
+sed -i '/^TURN_HOST=/d' /etc/asunachat.env; echo "TURN_HOST=$IP" >> /etc/asunachat.env
+SECRETO=$(grep '^TURN_SECRETO=' /etc/asunachat.env | cut -d= -f2-)
+cat > /etc/turnserver.conf <<TURN
+listening-port=3478
+external-ip=$IP
+realm=asunachat
+use-auth-secret
+static-auth-secret=$SECRETO
+min-port=49160
+max-port=49260
+fingerprint
+no-cli
+no-tlsv1
+no-tlsv1_1
+no-multicast-peers
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+total-quota=40
+TURN
+sed -i 's/^#*TURNSERVER_ENABLED=.*/TURNSERVER_ENABLED=1/' /etc/default/coturn 2>/dev/null || true
+systemctl enable -q coturn && systemctl restart coturn && echo "✅ TURN listo" || echo "⚠️  No arrancó coturn (las llamadas funcionarán solo en algunas redes)"
+systemctl restart asunachat
+command -v ufw >/dev/null && ufw status | grep -q active && { ufw allow 3478 >/dev/null; ufw allow 49160:49260/udp >/dev/null; } || true
+
 command -v ufw >/dev/null && ufw status | grep -q active && ufw allow 80,443,8200/tcp >/dev/null || true
 
 echo ""

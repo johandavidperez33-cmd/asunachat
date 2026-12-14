@@ -41,6 +41,12 @@ object Api {
     val miId get() = yo.optInt("id", 0)
     fun hayCuenta() = token.isNotEmpty()
 
+    /** Hace una petición en un hilo aparte sin necesitar una pantalla (llamadas). */
+    fun enFondoSimple(trabajo: () -> Any?) { Thread { try { trabajo() } catch (_: Exception) { } }.start() }
+    fun enFondoSimple(trabajo: () -> JSONObject, error: (String) -> Unit, listo: (JSONObject) -> Unit) {
+        Thread { val r = try { trabajo() } catch (e: Exception) { error(e.message ?: "Error"); return@Thread }; listo(r) }.start()
+    }
+
     class Error(val codigo: Int, mensaje: String) : Exception(mensaje)
 
     private fun abrir(ruta: String, metodo: String): HttpURLConnection =

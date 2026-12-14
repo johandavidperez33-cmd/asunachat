@@ -32,7 +32,7 @@ class InfoChatActivity : Activity() {
 
     private fun pintar(r: JSONObject) {
         col.removeAllViews()
-        val chat = r.getJSONObject("chat")
+        val chat = r.getJSONObject("chat"); chatActual = chat
         val grupo = chat.optString("tipo") == "grupo"
         val admin = chat.optString("rol") == "admin"
         val av = Ui.avatar(this, 110, chat.optString("nombre"), chat.optString("foto").ifEmpty { null })
@@ -121,11 +121,12 @@ class InfoChatActivity : Activity() {
     }
 
     /** Mensaje · Llamar · Video, como en WhatsApp. */
+    private var chatActual = org.json.JSONObject()
     private fun botonesRapidos() {
         val f = Ui.fila(this).apply { gravity = Gravity.CENTER }
         for ((ic, t, hacer) in listOf(Triple(R.drawable.ic_chatburbuja, "Mensaje") { finish() },
-            Triple(R.drawable.ic_llamada, "Llamar") { Ui.aviso(this, "📞 Las llamadas llegan pronto") },
-            Triple(R.drawable.ic_video, "Video") { Ui.aviso(this, "📹 Las videollamadas llegan pronto") })) {
+            Triple(R.drawable.ic_llamada, "Llamar") { Llamadas.llamar(this, chatActual.optJSONObject("otro")?.takeIf { chatActual.optString("tipo") != "grupo" }, false) },
+            Triple(R.drawable.ic_video, "Video") { Llamadas.llamar(this, chatActual.optJSONObject("otro")?.takeIf { chatActual.optString("tipo") != "grupo" }, true) })) {
             f.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 10))
                 background = Ui.fondo(0xFF161618.toInt(), Ui.dp(context, 14).toFloat())

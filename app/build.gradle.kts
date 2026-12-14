@@ -16,6 +16,8 @@ android {
         targetSdk = 34
         versionCode = numeroVersion
         versionName = "1.$numeroVersion"
+        // Solo los celulares de hoy (la librería de llamadas pesa mucho con todas las arquitecturas)
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     // Firma fija (guardada en firma/asunachat.jks): cada versión nueva se instala encima de la anterior
@@ -44,6 +46,7 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("io.getstream:stream-webrtc-android:1.3.10")   // 📞 llamadas y videollamadas
     // 🌐 Traducción en el celular
     implementation("com.google.mlkit:translate:17.0.3")
     implementation("com.google.mlkit:language-id:17.0.6")

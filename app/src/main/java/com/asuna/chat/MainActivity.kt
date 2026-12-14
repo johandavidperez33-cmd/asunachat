@@ -193,7 +193,7 @@ class MainActivity : Activity() {
     private fun pintarLista() {
         when (pestana) {
             1 -> pintarEstados()
-            2 -> { lista.removeAllViews(); lista.addView(vacio("📞\nLas llamadas llegan pronto.")) }
+            2 -> pintarLlamadas()
             3 -> pintarChats(JSONArray((0 until ultimosChats.length()).map { ultimosChats.getJSONObject(it) }.filter { it.optString("tipo") == "grupo" }),
                 "Todavía no estás en ningún grupo.\nToca + para crear uno o unirte con un enlace.")
             else -> pintarChats(ultimosChats)
@@ -278,6 +278,28 @@ class MainActivity : Activity() {
         medio.addView(Ui.texto(this, sub, 13f, 0xFFAAAAAA.toInt()))
         f.addView(medio, LinearLayout.LayoutParams(0, -2, 1f))
         return f
+    }
+
+    /** 📞 Pestaña Llamadas: historial; tocar = volver a llamar (voz o video, como fue). */
+    private fun pintarLlamadas() {
+        lista.removeAllViews()
+        if (Api.esLocal) { lista.addView(vacio("📞\nLas llamadas solo funcionan con el servidor de verdad.")); return }
+        enFondo({ Api.get("/api/llamadas").getJSONArray("llamadas") }) { ls ->
+            if (pestana != 2) return@enFondo
+            lista.removeAllViews()
+            if (ls.length() == 0) lista.addView(vacio("📞\nTodavía no has hecho llamadas.\nEntra a un chat y toca el teléfono o la cámara."))
+            for (i in 0 until ls.length()) {
+                val l = ls.getJSONObject(i); val o = l.optJSONObject("otro") ?: continue
+                val perdida = l.optString("estado") in listOf("perdida", "rechazada")
+                val flecha = if (l.optBoolean("saliente")) "↗" else "↙"
+                val dur = l.optInt("duracion").let { if (it > 0) " · %d:%02d".format(it / 60, it % 60) else "" }
+                val sub = "$flecha ${if (l.optBoolean("video")) "Videollamada" else "Llamada"}${if (perdida) (if (l.optBoolean("saliente")) " sin respuesta" else " perdida") else dur}"
+                val t = tarjeta(o.optString("nombre"), o.optString("foto").ifEmpty { null }.takeIf { !o.isNull("foto") }, o.optString("nombre"), sub,
+                    Ui.horaCorta(l.optLong("creado")), 0) { Llamadas.llamar(this, o, l.optBoolean("video")) }
+                if (perdida && !l.optBoolean("saliente")) ((t as LinearLayout).getChildAt(1) as LinearLayout).getChildAt(1).let { (it as TextView).setTextColor(0xFFFF6B6B.toInt()) }
+                lista.addView(t)
+            }
+        }
     }
 
     /** Tarjeta de vidrio de una fila (chat o estado). */
