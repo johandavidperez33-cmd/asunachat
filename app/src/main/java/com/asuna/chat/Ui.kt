@@ -119,9 +119,13 @@ object Ui {
                 alPrimario: (() -> Unit)? = null, subtitulo: String? = null, alto: Int = 0): android.app.Dialog {
         val d = android.app.Dialog(a)
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL
-            background = android.graphics.drawable.LayerDrawable(arrayOf(
+            // El fondo es una imagen grande: sin esto la ventana se estiraba a toda la pantalla. Así mide lo que traiga adentro.
+            background = object : android.graphics.drawable.LayerDrawable(arrayOf(
                 a.resources.getDrawable(R.drawable.fondo_inicio, a.theme),
-                fondo(0x14FFFFFF, dp(a, 26).toFloat()).apply { setStroke(dp(a, 1), 0x38FFFFFF) }))
+                fondo(0x14FFFFFF, dp(a, 26).toFloat()).apply { setStroke(dp(a, 1), 0x38FFFFFF) })) {
+                override fun getIntrinsicHeight() = -1
+                override fun getIntrinsicWidth() = -1
+            }
             outlineProvider = object : android.view.ViewOutlineProvider() {
                 override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(a, 26).toFloat()) } }
             clipToOutline = true
