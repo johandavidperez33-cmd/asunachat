@@ -33,6 +33,8 @@ ExecStart=$(command -v node) --no-warnings servidor.js
 Environment=PUERTO=8200
 Environment=DATOS=/var/lib/asunachat
 Environment=MALLOC_ARENA_MAX=2
+# Claves de IA opcionales (GROQ_API_KEY=…, GEMINI_API_KEY=…, OPENROUTER_API_KEY=…)
+EnvironmentFile=-/etc/asunachat.env
 Restart=always
 RestartSec=3
 MemoryMax=400M
