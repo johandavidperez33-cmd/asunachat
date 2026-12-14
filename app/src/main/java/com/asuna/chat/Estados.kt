@@ -18,7 +18,7 @@ import org.json.JSONObject
 
 /** 📸 Ver las instantáneas de una persona (tipo Instagram): barras arriba, avanzan solas, toca para pasar. */
 class EstadoActivity : Activity() {
-    companion object { var grupo: JSONObject? = null }
+    companion object { var grupo: JSONObject? = null; var inicio = -1 }
     private val reloj = Handler(Looper.getMainLooper())
     private var indice = 0
     private var progreso = 0
@@ -149,6 +149,7 @@ class EstadoActivity : Activity() {
         }
         setContentView(fondo)
         indice = (0 until estados.length()).firstOrNull { !estados.getJSONObject(it).optBoolean("visto") && !mio } ?: 0
+        if (inicio in 0 until estados.length()) indice = inicio; inicio = -1
         mostrar()
     }
 
@@ -320,14 +321,14 @@ class NuevoEstadoActivity : Activity() {
     private var musica: JSONObject? = null           // 🎵 canción elegida
     private var tarjetaMusica: TarjetaMusica? = null
     private lateinit var lienzo: FrameLayout
-    private lateinit var vistaFoto: ImageView
+    private lateinit var vistaFoto: FotoAjustable
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Api.iniciar(this)
         val raiz = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         lienzo = FrameLayout(this).apply { setBackgroundColor(Color.parseColor(colores[0])) }
-        vistaFoto = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
+        vistaFoto = FotoAjustable(this).apply { visibility = View.GONE }   // 🤏 se puede mover y hacer zoom (como Facebook)
         lienzo.addView(vistaFoto, FrameLayout.LayoutParams(-1, -1))
         val campo = Ui.campo(this, "Escribe algo…").apply {
             background = null; gravity = Gravity.CENTER; textSize = 30f; setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
@@ -371,7 +372,12 @@ class NuevoEstadoActivity : Activity() {
                 val t = campo.text.toString().trim()
                 if (t.isEmpty() && fotoB64 == null && musica == null) { Ui.aviso(this@NuevoEstadoActivity, "Escribe algo, elige una foto o una canción"); return@setOnClickListener }
                 isEnabled = false; alpha = 0.6f
-                enFondo({ Api.post("/api/estados", "texto" to t, "color" to colores[color], "foto" to fotoB64, "musica" to musica) }) { Ui.aviso(this@NuevoEstadoActivity, "Publicado ✨"); finish() }
+                // La foto se publica tal como quedó acomodada en la pantalla (zoom y posición)
+                val recorte = if (fotoB64 != null) vistaFoto.recorte() else null
+                enFondo({
+                    val f = recorte?.let { b -> java.io.ByteArrayOutputStream().also { o -> b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, o) }
+                        .toByteArray().let { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) } } ?: fotoB64
+                    Api.post("/api/estados", "texto" to t, "color" to colores[color], "foto" to f, "musica" to musica) }) { Ui.aviso(this@NuevoEstadoActivity, "Publicado ✨"); finish() }
             } }, LinearLayout.LayoutParams(-2, Ui.dp(this, 52)))
         raiz.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         setContentView(raiz)
@@ -400,7 +406,11 @@ class NuevoEstadoActivity : Activity() {
         val uri = data?.data ?: (if (req == 9) fotoCamara else null) ?: return
         if (req != 8 && req != 9) return
         enFondo({ Ui.fotoEnBase64(this, uri) ?: throw Api.Error(0, "No pude leer esa foto") }) {
-            fotoB64 = it; vistaFoto.setImageURI(uri); vistaFoto.visibility = View.VISIBLE; lienzo.setBackgroundColor(Color.BLACK)
+            fotoB64 = it
+            val datos = android.util.Base64.decode(it, android.util.Base64.DEFAULT)
+            vistaFoto.poner(android.graphics.BitmapFactory.decodeByteArray(datos, 0, datos.size))
+            vistaFoto.visibility = View.VISIBLE; lienzo.setBackgroundColor(Color.BLACK)
+            Ui.aviso(this, "🤏 Pellizca para hacer zoom y arrastra para acomodar la foto")
             vistaFoto.alpha = 0f; vistaFoto.scaleX = 1.08f; vistaFoto.scaleY = 1.08f
             vistaFoto.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320).start()
         }
@@ -441,5 +451,80 @@ class AnilloEstados(c: android.content.Context, private val total: Int, private 
             p.color = if (i < vistos) 0xFF5A5A5A.toInt() else Color.WHITE
             cv.drawArc(r, -90f + i * tramo + hueco / 2, tramo - hueco, false, p)
         }
+    }
+}
+
+/**
+ * 🤏 Foto que se acomoda con los dedos (como al subir una historia en Facebook):
+ * pellizcar = zoom, arrastrar = mover, doble toque = volver a como estaba. Nunca deja bordes vacíos.
+ */
+class FotoAjustable(c: android.content.Context) : ImageView(c) {
+    private var foto: android.graphics.Bitmap? = null
+    private val m = android.graphics.Matrix()
+    private var escalaMin = 1f
+    private var ultX = 0f; private var ultY = 0f
+    private val zoom = android.view.ScaleGestureDetector(c, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+            val actual = escala()
+            val f = (actual * d.scaleFactor).coerceIn(escalaMin, escalaMin * 6f) / actual
+            m.postScale(f, f, d.focusX, d.focusY); ajustar(); return true
+        }
+    })
+    private val toques = android.view.GestureDetector(c, object : android.view.GestureDetector.SimpleOnGestureListener() {
+        override fun onDoubleTap(e: android.view.MotionEvent): Boolean { inicial(); return true }
+    })
+
+    init { scaleType = ScaleType.MATRIX }
+
+    fun poner(b: android.graphics.Bitmap?) { foto = b; setImageBitmap(b); post { inicial() } }
+
+    private fun escala(): Float { val v = FloatArray(9); m.getValues(v); return v[android.graphics.Matrix.MSCALE_X] }
+
+    /** Llena la pantalla (centrada), como estaba antes. */
+    private fun inicial() {
+        val b = foto ?: return
+        if (width == 0) return
+        escalaMin = maxOf(width / b.width.toFloat(), height / b.height.toFloat())
+        m.reset(); m.postScale(escalaMin, escalaMin)
+        m.postTranslate((width - b.width * escalaMin) / 2f, (height - b.height * escalaMin) / 2f)
+        imageMatrix = m
+    }
+
+    /** Que la foto siempre cubra todo (sin franjas negras). */
+    private fun ajustar() {
+        val b = foto ?: return
+        val r = android.graphics.RectF(0f, 0f, b.width.toFloat(), b.height.toFloat()); m.mapRect(r)
+        var dx = 0f; var dy = 0f
+        if (r.left > 0) dx = -r.left else if (r.right < width) dx = width - r.right
+        if (r.top > 0) dy = -r.top else if (r.bottom < height) dy = height - r.bottom
+        m.postTranslate(dx, dy); imageMatrix = m
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); inicial() }
+
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        if (foto == null) return false
+        zoom.onTouchEvent(e); toques.onTouchEvent(e)
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> { ultX = e.x; ultY = e.y; parent?.requestDisallowInterceptTouchEvent(true) }
+            android.view.MotionEvent.ACTION_POINTER_UP, android.view.MotionEvent.ACTION_POINTER_DOWN -> {
+                val i = if (e.actionIndex == 0 && e.pointerCount > 1) 1 else 0; ultX = e.getX(i); ultY = e.getY(i) }
+            android.view.MotionEvent.ACTION_MOVE -> if (!zoom.isInProgress) {
+                m.postTranslate(e.x - ultX, e.y - ultY); ajustar(); ultX = e.x; ultY = e.y }
+        }
+        return true
+    }
+
+    /** Lo que se ve en pantalla, en buena calidad (1080 de ancho). */
+    fun recorte(): android.graphics.Bitmap? {
+        val b = foto ?: return null
+        if (width == 0 || height == 0) return b
+        val ancho = 1080; val alto = (1080f * height / width).toInt()
+        val out = android.graphics.Bitmap.createBitmap(ancho, alto, android.graphics.Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(out)
+        cv.drawColor(Color.BLACK)
+        cv.scale(ancho / width.toFloat(), ancho / width.toFloat())
+        cv.drawBitmap(b, m, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG))
+        return out
     }
 }

@@ -392,7 +392,13 @@ class MainActivity : Activity() {
         lista.addView(filaEstado(yo.optString("nombre"), yo.optString("foto").ifEmpty { null }, "Mi estado",
             if (mio == null) "Toca para añadir una actualización" else Ui.haceCuanto(mio.getJSONArray("estados").let { it.getJSONObject(it.length() - 1).optLong("creado") }),
             mio?.getJSONArray("estados")?.length() ?: 0, 0, conMas = mio == null) {
-            if (mio != null) abrirHistoria(mio) else startActivity(Intent(this, NuevoEstadoActivity::class.java)) })
+            // 📋 Con 2 o más estados sale la lista para verlos, editarlos, ocultarlos o borrarlos
+            when { mio == null -> startActivity(Intent(this, NuevoEstadoActivity::class.java))
+                mio.getJSONArray("estados").length() >= 2 -> misEstados(mio)
+                else -> abrirHistoria(mio) } }.apply { this as LinearLayout
+            if (mio != null) addView(Ui.icono(context, R.drawable.ic_puntos, Color.WHITE, 22).apply {
+                setPadding(Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 10)); setOnClickListener { misEstados(mio) } },
+                LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 44), Ui.dp(this@MainActivity, 44))) })
         val otros = todos.filter { !it.optBoolean("mio") && !Silenciados.esta(this, it.getJSONObject("usuario").optInt("id")) }
         fun vistos(g: JSONObject) = g.getJSONArray("estados").let { e -> (0 until e.length()).count { e.getJSONObject(it).optBoolean("visto") } }
         val (recientes, ya) = otros.partition { vistos(it) < it.getJSONArray("estados").length() }
@@ -412,6 +418,53 @@ class MainActivity : Activity() {
             }
         }
         if (todos.none { !it.optBoolean("mio") }) lista.addView(vacio("Nadie ha publicado estados hoy."))
+    }
+
+    /** 📋 Mis estados en lista: ver, editar texto, ocultar (privado) o eliminar cada uno. */
+    private fun misEstados(g: JSONObject) {
+        val est = g.getJSONArray("estados")
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var d: android.app.Dialog? = null
+        for (i in est.length() - 1 downTo 0) {
+            val e = est.getJSONObject(i)
+            val fila = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8)) }
+            // Miniatura: la foto o el color con el texto
+            val mini = FrameLayout(this).apply { background = Ui.fondo(try { Color.parseColor(e.optString("color", "#1A1A1A")) } catch (_: Exception) { Ui.PANEL }, Ui.dp(context, 10).toFloat())
+                clipToOutline = true; outlineProvider = android.view.ViewOutlineProvider.BACKGROUND }
+            val f = e.optString("foto").takeIf { !e.isNull("foto") && it.isNotEmpty() }
+            if (f != null) mini.addView(android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this, f, 200) }, FrameLayout.LayoutParams(-1, -1))
+            else mini.addView(Ui.texto(this, if (e.optJSONObject("musica") != null) "🎵" else e.optString("texto").take(12), 9f, Color.WHITE, true).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
+            fila.addView(mini, LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 62)))
+            val vistas = e.optJSONArray("vistos")?.length() ?: 0
+            fila.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 6), 0)
+                addView(Ui.texto(context, e.optString("texto").ifEmpty { e.optJSONObject("musica")?.let { "🎵 " + it.optString("titulo") } ?: if (f != null) "📷 Foto" else "Estado" }, 14.5f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                addView(Ui.texto(context, Ui.haceCuanto(e.optLong("creado")) + " · 👁 $vistas" + if (e.optBoolean("oculto")) " · 🔒 Privado" else "", 12.5f, Ui.GRIS)) }, LinearLayout.LayoutParams(0, -2, 1f))
+            fila.addView(Ui.icono(this, R.drawable.ic_puntos, Color.WHITE, 20), LinearLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22)))
+            fila.setOnClickListener { d?.dismiss(); opcionesEstado(g, i) }
+            col.addView(fila)
+        }
+        d = Ui.dialogo(this, "📋 Mis estados", android.widget.ScrollView(this).apply { addView(col) }, "＋ Nuevo", "Cerrar",
+            alPrimario = { startActivity(Intent(this, NuevoEstadoActivity::class.java)) }, subtitulo = "${est.length()} estados · toca uno para ver opciones", alto = if (est.length() > 5) 460 else 0)
+    }
+
+    private fun opcionesEstado(g: JSONObject, i: Int) {
+        val e = g.getJSONArray("estados").getJSONObject(i)
+        val id = e.optInt("id"); val oculto = e.optBoolean("oculto")
+        Ui.acciones(this, "Estado", listOf(
+            Triple(R.drawable.ic_estados, "Ver", Color.WHITE),
+            Triple(R.drawable.ic_editar, "Editar texto", Color.WHITE),
+            Triple(R.drawable.ic_bloquear, if (oculto) "Mostrar a todos" else "Poner privado (solo yo)", Color.WHITE),
+            Triple(R.drawable.ic_borrar, "Eliminar", Ui.ROJO))) { k ->
+            when (k) {
+                0 -> { EstadoActivity.inicio = i; abrirHistoria(g) }
+                1 -> Ui.pedirTexto(this, "✏️ Editar estado", "Escribe el texto…", e.optString("texto"), boton = "Guardar") { t ->
+                    enFondo({ Api.post("/api/estados/$id/editar", "texto" to t) }) { Ui.aviso(this, "✏️ Estado editado"); cargar() } }
+                2 -> enFondo({ Api.post("/api/estados/$id/editar", "oculto" to !oculto) }) {
+                    Ui.aviso(this, if (oculto) "👀 Ahora lo ven tus contactos" else "🔒 Privado: solo tú lo ves"); cargar() }
+                3 -> Ui.confirmar(this, "🗑️ Eliminar estado", "Se borrará para todos.", "Eliminar") {
+                    enFondo({ Api.post("/api/estados/$id/borrar") }) { Ui.aviso(this, "Estado eliminado"); cargar() } }
+            }
+        }
     }
 
     private fun filaEstado(nombre: String, foto: String?, titulo: String, sub: String, total: Int, vistos: Int, conMas: Boolean = false, accion: () -> Unit): View {
@@ -881,7 +934,7 @@ class MainActivity : Activity() {
             m.optBoolean("unaVez") -> "① Foto de una vez"
             !m.isNull("foto") && m.optString("foto").isNotEmpty() -> "📷 " + m.optString("texto").ifEmpty { "Foto" }
             m.optJSONObject("archivo") != null -> m.getJSONObject("archivo").let { a ->
-                (when (a.optString("tipo")) { "video" -> "🎬 "; "audio" -> "🎵 "; else -> "📄 " }) + m.optString("texto").ifEmpty { a.optString("nombre") } }
+                (when { a.optString("tipo") == "video" -> "🎬 "; a.optString("tipo") == "audio" || a.optString("mime").startsWith("audio") -> "🎵 "; else -> "📄 " }) + m.optString("texto").ifEmpty { a.optString("nombre") } }
             else -> m.optString("texto")
         }
     }

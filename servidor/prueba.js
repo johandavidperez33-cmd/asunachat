@@ -339,6 +339,33 @@ servidor.listen(0, async () => {
             const yoN = (await api('POST', '/api/yo/nota', { nota: 'escuchando', musica: mus }, a.token)).yo;
             revisar(yoN?.notaMusica?.artista === 'Artista', 'la nota guarda la canción');
         }
+        // 🤖 Vincular el bot
+        {
+            revisar((await api('POST', '/api/owner/bot/codigo', {}, b.token)).codigo === 403, 'solo el owner pide código del bot');
+            const cod = (await api('POST', '/api/owner/bot/codigo', {}, a.token)).codigo;
+            revisar(/^\d{6}$/.test(cod || ''), 'el owner recibe un código de 6 números');
+            const vb = await api('POST', '/api/bot/vincular', { codigo: cod });
+            revisar(vb.token && vb.bot?.usuario === 'asunabot', 'el bot se vincula con el código');
+            revisar((await api('POST', '/api/bot/vincular', { codigo: cod })).codigo >= 400, 'el código sirve una sola vez');
+            const anaId = (await api('GET', '/api/yo', null, a.token)).yo.id;
+            const info = await api('GET', `/api/bot/usuario/${anaId}`, null, vb.token);
+            revisar(info.telefono && info.creador === true, 'el bot ve el número y si es el owner');
+            revisar((await api('GET', `/api/bot/usuario/${anaId}`, null, b.token)).codigo === 403, 'una persona normal no ve números ajenos');
+            const pvb = (await api('POST', '/api/privado', { usuario: 'asunabot' }, a.token)).chat;
+            const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 '), Buffer.alloc(20)]).toString('base64');
+            revisar((await api('POST', `/api/chats/${pvb.id}/mensajes`, { foto: webp, sticker: true }, vb.token)).mensaje?.sticker, 'el bot manda stickers WEBP');
+            revisar(pvb.otro?.bot === true, 'el bot sale marcado como bot');
+        }
+        // ✏️ Editar y ocultar estados
+        {
+            const id = (await api('POST', '/api/estados', { texto: 'hola estado' }, a.token)).id;
+            revisar((await api('POST', `/api/estados/${id}/editar`, { texto: 'cambiado' }, a.token)).texto === 'cambiado', 'editar el texto de mi estado');
+            revisar((await api('POST', `/api/estados/${id}/editar`, { texto: 'x' }, b.token)).codigo === 404, 'nadie edita estados ajenos');
+            await api('POST', `/api/estados/${id}/editar`, { oculto: true }, a.token);
+            const deB = (await api('GET', '/api/estados', null, b.token)).estados.flatMap(g => g.estados).some(x => x.id === id);
+            const deA = (await api('GET', '/api/estados', null, a.token)).estados.flatMap(g => g.estados).find(x => x.id === id);
+            revisar(!deB && deA?.oculto === true, 'el estado oculto solo lo ve su dueño');
+        }
         // 🗑️ Eliminar cuenta (solo owner)
         {
             const dd = c;

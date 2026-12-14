@@ -55,6 +55,7 @@ object Ui {
 
     /** ✔️ Nombre con el chulito azul de verificado (solo si la cuenta lo tiene, como Instagram o TikTok). */
     fun conInsignia(c: Context, nombre: CharSequence, u: org.json.JSONObject?, tamSp: Float = 15f): CharSequence {
+        if (u?.optBoolean("bot") == true) return android.text.SpannableStringBuilder(nombre).append(" · 🤖 Bot")
         if (u?.optBoolean("verificado") != true) return nombre
         val lado = (tamSp * c.resources.displayMetrics.scaledDensity * 0.95f).toInt()
         val d = c.getDrawable(R.drawable.ic_verificado)!!.apply { setBounds(0, 0, lado, lado) }

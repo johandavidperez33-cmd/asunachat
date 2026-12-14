@@ -91,7 +91,9 @@ for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez 
     // ✓✓ Hasta qué mensaje le LLEGÓ a cada miembro (aunque no lo haya leído)
     ['miembros', 'entregado INTEGER NOT NULL DEFAULT 0'],
     // 🎵 Música de estados y notas (canción elegida: título, artista, portada, enlace del fragmento y desde qué segundo)
-    ['estados', 'musica TEXT'], ['usuarios', 'nota_musica TEXT']]) {
+    ['estados', 'musica TEXT'], ['usuarios', 'nota_musica TEXT'],
+    // 🔒 Estado oculto: solo lo ve su dueño (se puede volver a mostrar)
+    ['estados', 'oculto INTEGER NOT NULL DEFAULT 0']]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
 }
 const q = (sql) => db.prepare(sql);
@@ -139,10 +141,12 @@ const enLinea = (uid) => conexiones.has(uid) || uid === IA_ID;
 // ✔️ El creador de AsunaChat (la primera cuenta que se creó, sin contar a Asuna IA): chulito azul y etiqueta "Creador"
 let idCreador;
 function esCreador(id) {
-    if (!idCreador) idCreador = q("SELECT MIN(id) id FROM usuarios WHERE usuario != 'asunaia'").get()?.id;
+    if (!idCreador) idCreador = q("SELECT MIN(id) id FROM usuarios WHERE usuario NOT IN ('asunaia', 'asunabot')").get()?.id;
     return !!id && id === idCreador;
 }
-const insignias = (id) => esCreador(id) ? { verificado: true, creador: true } : { verificado: false, creador: false };
+const insignias = (id) => ({ ...(esCreador(id) ? { verificado: true, creador: true } : { verificado: false, creador: false }), ...(id && id === idBot() ? { bot: true } : {}) });
+let _botId = 0;
+const idBot = () => _botId || (_botId = q("SELECT id FROM usuarios WHERE usuario = 'asunabot'").get()?.id || 0);
 const publico = (u) => u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null, info: u.info || '', ...insignias(u.id),
     enLinea: enLinea(u.id), ultimaVez: u.ultima_vez || null,
     // 💭 Nota (como Instagram): dura 24 h, sale encima de la foto en la lista de chats
@@ -165,8 +169,10 @@ function guardarFoto(b64) {
     const datos = Buffer.from(String(b64), 'base64');
     if (!datos.length || datos.length > MAX_FOTO) falla(400, 'La foto es muy pesada (máximo 12 MB)');
     const jpg = datos[0] === 0xff && datos[1] === 0xd8, png = datos[0] === 0x89 && datos[1] === 0x50;
-    if (!jpg && !png) falla(400, 'Solo fotos JPG o PNG');
-    const nombre = aleatorio(18) + (jpg ? '.jpg' : '.png');
+    // WEBP (los stickers del bot vienen así)
+    const webp = datos.length > 12 && datos.toString('ascii', 0, 4) === 'RIFF' && datos.toString('ascii', 8, 12) === 'WEBP';
+    if (!jpg && !png && !webp) falla(400, 'Solo fotos JPG, PNG o WEBP');
+    const nombre = aleatorio(18) + (jpg ? '.jpg' : png ? '.png' : '.webp');
     fs.writeFileSync(path.join(FOTOS, nombre), datos);
     return nombre;
 }
@@ -212,7 +218,7 @@ function mensajeParaApp(m) {
     let resp = null;
     if (m.responde_a) {
         const r = q('SELECT m.*, u.nombre FROM mensajes m LEFT JOIN usuarios u ON u.id = m.usuario_id WHERE m.id = ?').get(m.responde_a);
-        if (r) resp = { id: r.id, nombre: r.nombre || '', texto: r.borrado ? '🚫 Mensaje eliminado' : (r.texto || (r.foto ? '📷 Foto' : r.archivo ? (r.archivo_tipo === 'voz' ? '🎤 Nota de voz' : '📎 ' + (r.archivo_nombre || 'Archivo')) : '')) };
+        if (r) resp = { id: r.id, usuario: r.usuario_id || null, nombre: r.nombre || '', texto: r.borrado ? '🚫 Mensaje eliminado' : (r.texto || (r.foto ? '📷 Foto' : r.archivo ? (r.archivo_tipo === 'voz' ? '🎤 Nota de voz' : '📎 ' + (r.archivo_nombre || 'Archivo')) : '')) };
     }
     return { id: m.id, chat: m.chat_id, de: u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null, ...insignias(u.id) },
         texto: m.borrado ? '' : (m.texto || ''), foto: m.borrado ? null : (m.foto || null), borrado: !!m.borrado,
@@ -479,6 +485,55 @@ const IA_ID = (() => {
     return Number(q('INSERT INTO usuarios (usuario, nombre, clave, creado, info) VALUES (?,?,?,?,?)')
         .run('asunaia', 'Asuna IA ✨', cifrarClave(aleatorio(24)), ahora(), 'Tu asistente con inteligencia artificial').lastInsertRowid);
 })();
+// ---------- 🤖 Bot Camaleón: el bot de WhatsApp también vive aquí como un contacto más ----------
+// El owner pide un código en su panel 👑 y en WhatsApp le escribe al bot: #asunachat vincular <dirección> <código>.
+const BOT_ID = (() => {
+    const u = q("SELECT id FROM usuarios WHERE usuario = 'asunabot'").get();
+    if (u) return u.id;
+    return Number(q('INSERT INTO usuarios (usuario, nombre, clave, creado, info) VALUES (?,?,?,?,?)')
+        .run('asunabot', 'Bot Camaleón 🤖', cifrarClave(aleatorio(24)), ahora(), 'Escribe #menu para ver todo lo que sé hacer').lastInsertRowid);
+})();
+const codigosBot = new Map();   // código → vence (ms)
+ruta('POST', '/api/owner/bot/codigo', ({ yo }) => {
+    soloOwner(yo);
+    const codigo = crypto.randomInt(100000, 1000000).toString();
+    codigosBot.clear(); codigosBot.set(codigo, Date.now() + 10 * 60_000);
+    return { codigo, minutos: 10 };
+});
+ruta('GET', '/api/owner/bot', ({ yo }) => {
+    soloOwner(yo);
+    return { vinculado: !!q('SELECT 1 FROM sesiones WHERE usuario_id = ?').get(BOT_ID), conectado: conexiones.has(BOT_ID), usuario: 'asunabot' };
+});
+ruta('POST', '/api/owner/bot/desvincular', ({ yo }) => {
+    soloOwner(yo);
+    q('DELETE FROM sesiones WHERE usuario_id = ?').run(BOT_ID);
+    for (const r of conexiones.get(BOT_ID) || []) { try { r.end(); } catch { } }
+    return { ok: true };
+});
+ruta('POST', '/api/bot/vincular', ({ cuerpo, ip }) => {
+    const c = String(cuerpo.codigo ?? '').trim(), vence = codigosBot.get(c);
+    if (!vence || vence < Date.now()) { if (frenado(ip)) falla(429, 'Demasiados intentos. Espera unos minutos.'); anotarIntento(ip); falla(401, 'Código incorrecto o vencido. Pide otro en el panel 👑'); }
+    codigosBot.delete(c);
+    q('DELETE FROM sesiones WHERE usuario_id = ?').run(BOT_ID);   // solo un bot vinculado a la vez
+    const token = aleatorio();
+    q('INSERT INTO sesiones (token, usuario_id, creado) VALUES (?,?,?)').run(token, BOT_ID, ahora());
+    return { token, bot: { id: BOT_ID, usuario: 'asunabot' } };
+}, true);
+function soloBot(yo) { if (yo.id !== BOT_ID) falla(403, 'Solo para el bot'); }
+// El bot necesita el número de cada persona: así su dinero y permisos son los mismos que en WhatsApp
+ruta('GET', '/api/bot/usuario/(\\d+)', ({ yo, params }) => {
+    soloBot(yo);
+    const u = q('SELECT * FROM usuarios WHERE id = ?').get(parseInt(params[1], 10) || 0);
+    if (!u) falla(404, 'No existe');
+    return { id: u.id, usuario: u.usuario, nombre: u.nombre, telefono: u.telefono || null, foto: u.foto || null, creador: esCreador(u.id) };
+});
+ruta('GET', '/api/bot/grupo/(\\d+)', ({ yo, params }) => {
+    soloBot(yo);
+    const chat = chatDe(params, yo);
+    const miembros = q('SELECT u.id, u.nombre, u.telefono, mi.rol FROM miembros mi JOIN usuarios u ON u.id = mi.usuario_id WHERE mi.chat_id = ?').all(chat.id)
+        .map(x => ({ id: x.id, nombre: x.nombre, telefono: x.telefono || null, admin: x.rol === 'admin' || esCreador(x.id), creador: esCreador(x.id) }));
+    return { id: chat.id, tipo: chat.tipo, nombre: chat.nombre || '', descripcion: chat.descripcion || '', creado: chat.creado, miembros };
+});
 const instruccionesIA = () => 'Eres "Asuna IA", la asistente de AsunaChat. Hoy es ' +
     new Intl.DateTimeFormat('es-CO', { dateStyle: 'full', timeZone: 'America/Bogota' }).format(new Date()) + '. ' +
     'Responde en el idioma del usuario (normalmente español), de forma correcta, clara, amable y directa. ' +
@@ -672,7 +727,7 @@ ruta('POST', '/api/reportar', ({ yo, cuerpo }) => {
     } else existe = q('SELECT 1 FROM usuarios WHERE id = ?').get(id);
     if (!existe) falla(404, 'No encontré qué reportar');
     q('INSERT INTO reportes (de, tipo, objetivo, motivo, creado, chat_id) VALUES (?,?,?,?,?,?)').run(yo.id, tipo, id, String(cuerpo.motivo ?? '').slice(0, 200), ahora(), chatId);
-    const owner = q("SELECT MIN(id) id FROM usuarios WHERE usuario != 'asunaia'").get()?.id;
+    const owner = q("SELECT MIN(id) id FROM usuarios WHERE usuario NOT IN ('asunaia', 'asunabot')").get()?.id;
     if (owner) avisar(owner, { tipo: 'reporte', de: publico(yo), que: tipo });
     return { ok: true };
 });
@@ -1014,11 +1069,11 @@ ruta('GET', '/api/estados', ({ yo }) => {
     const desde = ahora() - DIA, gente = [yo.id, ...contactosDe(yo.id).filter(uid => puedeVerEstados(uid, yo.id))];
     const lista = [];
     for (const uid of gente) {
-        const est = q('SELECT * FROM estados WHERE usuario_id = ? AND creado > ? ORDER BY id').all(uid, desde);
+        const est = q('SELECT * FROM estados WHERE usuario_id = ? AND creado > ? ' + (uid === yo.id ? '' : 'AND oculto = 0 ') + 'ORDER BY id').all(uid, desde);
         if (!est.length) continue;
         const u = q('SELECT * FROM usuarios WHERE id = ?').get(uid);
         lista.push({ usuario: publico(u), mio: uid === yo.id, estados: est.map(e => ({
-            id: e.id, foto: e.foto, texto: e.texto || '', color: e.color, creado: e.creado, musica: leerMusica(e.musica),
+            id: e.id, foto: e.foto, texto: e.texto || '', color: e.color, creado: e.creado, musica: leerMusica(e.musica), oculto: !!e.oculto,
             visto: !!q('SELECT 1 FROM vistas WHERE estado_id = ? AND usuario_id = ?').get(e.id, yo.id),
             vistas: uid === yo.id ? q('SELECT u.nombre FROM vistas v JOIN usuarios u ON u.id = v.usuario_id WHERE v.estado_id = ? ORDER BY v.creado DESC').all(e.id).map(v => v.nombre) : undefined,
             // 👁 Quién lo vio, con foto, hora y su reacción (solo para el dueño)
@@ -1093,6 +1148,16 @@ ruta('POST', '/api/contactos', ({ yo, cuerpo }) => {
 ruta('POST', '/api/contactos/(\\d+)/borrar', ({ yo, params }) => {
     q('DELETE FROM contactos WHERE usuario_id = ? AND contacto_id = ?').run(yo.id, parseInt(params[1], 10) || 0);
     return { ok: true };
+});
+// ✏️ Editar mi estado: cambiar el texto u ocultarlo (privado: solo yo lo veo)
+ruta('POST', '/api/estados/(\\d+)/editar', ({ yo, params, cuerpo }) => {
+    const e = q('SELECT * FROM estados WHERE id = ? AND usuario_id = ?').get(parseInt(params[1], 10) || 0, yo.id);
+    if (!e) falla(404, 'Ese estado no existe');
+    const texto = cuerpo.texto === undefined ? e.texto : String(cuerpo.texto).trim().slice(0, 300);
+    if (!texto && !e.foto && !e.musica) falla(400, 'El estado quedaría vacío');
+    const oculto = cuerpo.oculto === undefined ? e.oculto : (cuerpo.oculto ? 1 : 0);
+    q('UPDATE estados SET texto = ?, oculto = ? WHERE id = ?').run(texto, oculto, e.id);
+    return { ok: true, texto, oculto: !!oculto };
 });
 ruta('POST', '/api/estados/(\\d+)/borrar', ({ yo, params }) => {
     const e = q('SELECT * FROM estados WHERE id = ? AND usuario_id = ?').get(parseInt(params[1], 10) || 0, yo.id);
@@ -1227,11 +1292,11 @@ const servidor = http.createServer(async (req, res) => {
     const ip = req.socket.remoteAddress || '';
     try {
         // 🖼️ Fotos: nombre aleatorio largo (imposible de adivinar)
-        const foto = url.pathname.match(/^\/fotos\/([A-Za-z0-9_-]+\.(jpg|png))$/);
+        const foto = url.pathname.match(/^\/fotos\/([A-Za-z0-9_-]+\.(jpg|png|webp))$/);
         if (req.method === 'GET' && foto) {
             const archivo = path.join(FOTOS, foto[1]);
             if (!fs.existsSync(archivo)) return responder(res, 404, { error: 'No existe' });
-            res.writeHead(200, { 'Content-Type': foto[2] === 'png' ? 'image/png' : 'image/jpeg', 'Cache-Control': 'public, max-age=31536000' });
+            res.writeHead(200, { 'Content-Type': foto[2] === 'png' ? 'image/png' : foto[2] === 'webp' ? 'image/webp' : 'image/jpeg', 'Cache-Control': 'public, max-age=31536000' });
             return fs.createReadStream(archivo).pipe(res);
         }
         // 📎 Archivos (videos, audios, documentos): también con nombre aleatorio imposible de adivinar

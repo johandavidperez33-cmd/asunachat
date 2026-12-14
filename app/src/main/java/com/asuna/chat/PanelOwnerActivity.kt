@@ -63,6 +63,7 @@ class PanelOwnerActivity : Activity() {
             fun boton(t: String, hacer: () -> Unit) = herr.addView(botonPanel(t, hacer), LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this@PanelOwnerActivity, 3), Ui.dp(this@PanelOwnerActivity, 10), Ui.dp(this@PanelOwnerActivity, 3), 0) })
             boton("👥 Cuentas") { buscarCuentas("") }
             boton("📢 Anuncio") { anuncio() }
+            boton("🤖 Bot") { bot() }
             col.addView(herr, LinearLayout.LayoutParams(-1, -2))
 
             // 🚩 Reportes
@@ -170,6 +171,32 @@ class PanelOwnerActivity : Activity() {
             }
             d = Ui.dialogo(this, "👥 Cuentas", ScrollView(this).apply { addView(c) }, null, "Cerrar", subtitulo = "Toca una cuenta para suspenderla o eliminarla", alto = 460)
         }
+    }
+
+    /** 🤖 Vincular el bot de WhatsApp (como «dispositivos vinculados»): código de 6 números que vence en 10 minutos. */
+    private fun bot() = enFondo({ Api.get("/api/owner/bot") }) { st ->
+        val c = Ui.columna(this)
+        val estado = when { st.optBoolean("conectado") -> "🟢 Conectado: el bot responde en AsunaChat"; st.optBoolean("vinculado") -> "🟡 Vinculado, pero el bot no está conectado ahora"; else -> "⚪ Sin vincular" }
+        c.addView(Ui.texto(this, estado, 15f, Color.WHITE, true).apply { setPadding(0, 0, 0, Ui.dp(context, 10)) })
+        c.addView(Ui.texto(this, "Con el bot vinculado, la gente le escribe a @asunabot (o lo agregas a un grupo) y usa todos los comandos igual que en WhatsApp: #menu, #s, stickers con sonido, juegos y dinero (con su mismo número).", 13f, Ui.GRIS))
+        var d: android.app.Dialog? = null
+        c.addView(botonPanel("🔗 Vincular con código") { d?.dismiss(); pedirCodigoBot() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 14) })
+        if (st.optBoolean("vinculado")) c.addView(botonPanel("⛔ Desvincular") { d?.dismiss()
+            Ui.confirmar(this, "⛔ Desvincular el bot", "El bot dejará de responder en AsunaChat (en WhatsApp sigue igual).", "Desvincular") {
+                enFondo({ Api.post("/api/owner/bot/desvincular") }) { Ui.aviso(this, "Bot desvinculado") } } },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 8) })
+        d = Ui.dialogo(this, "🤖 Bot Camaleón", c, null, "Cerrar")
+    }
+    private fun pedirCodigoBot() = enFondo({ Api.post("/api/owner/bot/codigo") }) { r ->
+        val comando = "#asunachat vincular ${Api.servidor} ${r.optString("codigo")}"
+        val c = Ui.columna(this)
+        c.addView(Ui.texto(this, r.optString("codigo").chunked(3).joinToString(" "), 34f, Color.WHITE, true).apply { gravity = Gravity.CENTER; letterSpacing = 0.1f })
+        c.addView(Ui.texto(this, "En WhatsApp, escríbele al bot este mensaje (vence en ${r.optInt("minutos")} minutos):", 13f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, Ui.dp(context, 6)) })
+        c.addView(Ui.texto(this, comando, 13f, Color.WHITE).apply { setTextIsSelectable(true)
+            background = Ui.fondo(0x22FFFFFF, Ui.dp(context, 12).toFloat()); setPadding(Ui.dp(context, 12), Ui.dp(context, 10), Ui.dp(context, 12), Ui.dp(context, 10)) })
+        Ui.dialogo(this, "🔗 Vincular el bot", c, "Copiar mensaje", "Cerrar", alPrimario = {
+            getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("bot", comando))
+            Ui.aviso(this, "Copiado: pégalo en el chat del bot en WhatsApp") })
     }
 
     /** 📢 Anuncio a todas las personas conectadas (les llega como notificación). */
