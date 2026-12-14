@@ -405,28 +405,28 @@ const PROVEEDORES_IA = [
 ];
 async function preguntarIA(historial) {
     const mensajes = [{ role: 'system', content: instruccionesIA() }, ...historial];
-    for (const p of PROVEEDORES_IA) for (let intento = 0; intento < (p.clave ? 1 : 3); intento++) {
-        const clave = p.clave && process.env[p.clave];
-        if (p.clave && !clave) continue;
-        try {
-            if (p.gemini) {
-                const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${p.modelo}:generateContent?key=${clave}`, {
-                    method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(30000),
-                    body: JSON.stringify({ systemInstruction: { parts: [{ text: instruccionesIA() }] },
-                        contents: historial.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })) }) });
-                const t = (await r.json())?.candidates?.[0]?.content?.parts?.map(x => x.text).join('').trim();
-                if (r.ok && t) return t;
-                continue;
-            }
-            const r = await fetch(p.url, { method: 'POST', signal: AbortSignal.timeout(45000),
-                headers: { 'Content-Type': 'application/json', ...(clave ? { Authorization: `Bearer ${clave}` } : {}) },
-                body: JSON.stringify({ model: p.modelo, messages: mensajes, ...(p.openai ? { max_completion_tokens: 900 } : { max_tokens: 900 }) }) });
-            const t = (await r.json().catch(() => null))?.choices?.[0]?.message?.content?.trim();
-            if (r.ok && t) return t;
-        } catch { /* se prueba el siguiente */ }
-        // Pollinations sin clave deja ~1 pregunta cada 15 s: espera y reintenta
-        if (!p.clave) await new Promise(r => setTimeout(r, 16000));
-    }
+    // Una pregunta a un proveedor (con tiempo límite corto para no hacer esperar)
+    const uno = async (p, clave, espera) => {
+        if (p.gemini) {
+            const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${p.modelo}:generateContent?key=${clave}`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(espera),
+                body: JSON.stringify({ systemInstruction: { parts: [{ text: instruccionesIA() }] },
+                    contents: historial.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })) }) });
+            const t = (await r.json())?.candidates?.[0]?.content?.parts?.map(x => x.text).join('').trim();
+            if (r.ok && t) return t; throw new Error('sin respuesta');
+        }
+        const r = await fetch(p.url, { method: 'POST', signal: AbortSignal.timeout(espera),
+            headers: { 'Content-Type': 'application/json', ...(clave ? { Authorization: `Bearer ${clave}` } : {}) },
+            body: JSON.stringify({ model: p.modelo, messages: mensajes, ...(p.openai ? { max_completion_tokens: 900 } : { max_tokens: 900 }) }) });
+        const t = (await r.json().catch(() => null))?.choices?.[0]?.message?.content?.trim();
+        if (r.ok && t) return t; throw new Error('sin respuesta');
+    };
+    // ⚡ Todos los que tienen clave a la vez: gana el primero que conteste (antes iban de uno en uno)
+    const conClave = PROVEEDORES_IA.filter(p => p.clave && process.env[p.clave]);
+    if (conClave.length) try { return await Promise.any(conClave.map(p => uno(p, process.env[p.clave], 25000))); } catch { /* todos fallaron */ }
+    // Respaldo gratis sin clave (lento): un intento y un reintento corto
+    const gratis = PROVEEDORES_IA.find(p => !p.clave);
+    for (let i = 0; i < 2; i++) { try { return await uno(gratis, null, 30000); } catch { if (i === 0) await new Promise(r => setTimeout(r, 5000)); } }
     return null;
 }
 
