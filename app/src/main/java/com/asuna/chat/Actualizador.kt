@@ -17,7 +17,16 @@ import java.net.URL
 object Actualizador {
     internal const val BASE = "https://github.com/johandavidperez33-cmd/asunachat/releases/download/apk/"
 
+    /** 🔁 Mientras GitHub publica una versión nueva, el archivo desaparece unos segundos (error 404): se reintenta solo. */
     internal fun descargar(url: String, timeoutLectura: Int = 30000): HttpURLConnection {
+        var ultimo: Exception? = null
+        repeat(4) { intento ->
+            try { return descargarUnaVez(url, timeoutLectura) } catch (e: Exception) { ultimo = e; if (intento < 3) Thread.sleep(5000L) }
+        }
+        throw IllegalStateException(if (ultimo?.message?.contains("404") == true) "se está publicando una versión nueva, intenta en un minuto" else ultimo?.message ?: "sin conexión")
+    }
+
+    private fun descargarUnaVez(url: String, timeoutLectura: Int): HttpURLConnection {
         var direccion = url
         repeat(5) { // GitHub redirige a otro servidor para las descargas
             val con = URL(direccion).openConnection() as HttpURLConnection
