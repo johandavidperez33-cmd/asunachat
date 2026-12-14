@@ -30,6 +30,8 @@ class EstadoActivity : Activity() {
     private lateinit var fondo: FrameLayout
     private lateinit var abajo: LinearLayout
     private lateinit var cargando: ProgressBar
+    private lateinit var extra: View          // 👁 (mío) o reacciones + responder (de otros)
+    private var ojo: android.widget.TextView? = null
     private val g by lazy { grupo!! }
     private val estados by lazy { g.getJSONArray("estados") }
     private val mio by lazy { g.optBoolean("mio") }
@@ -96,6 +98,43 @@ class EstadoActivity : Activity() {
         accion(R.drawable.ic_reenviar, "Reenviar") { reenviar() }
         if (!mio) accion(R.drawable.ic_silenciar, if (Silenciados.esta(this, u.optInt("id"))) "Mostrar" else "Silenciar") { silenciar(u) }
         fondo.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        if (mio) {
+            // 👁 Quién vio mi estado
+            ojo = Ui.texto(this, "👁 0", 15f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; background = Ui.fondo(0x66000000, Ui.dp(context, 20).toFloat())
+                setPadding(Ui.dp(context, 18), Ui.dp(context, 8), Ui.dp(context, 18), Ui.dp(context, 8))
+                setOnClickListener { verVistos(estados.getJSONObject(indice)) }
+            }
+            extra = ojo!!
+            fondo.addView(extra, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = Ui.dp(this@EstadoActivity, 86) })
+        } else {
+            // ❤️ Reacciones rápidas + 💬 responder
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), 0) }
+            val emojis = LinearLayout(this).apply { gravity = Gravity.CENTER }
+            for (em in listOf("❤️", "😂", "😮", "😢", "🙏", "👏", "🔥")) emojis.addView(Ui.texto(this, em, 26f).apply {
+                gravity = Gravity.CENTER; setPadding(Ui.dp(context, 7), Ui.dp(context, 4), Ui.dp(context, 7), Ui.dp(context, 4))
+                setOnClickListener { v -> reaccionar(em); v.animate().scaleX(1.6f).scaleY(1.6f).setDuration(140).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(140).start() }.start() }
+            })
+            col.addView(emojis)
+            val fila = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 6), 0, 0) }
+            val campo = android.widget.EditText(this).apply {
+                hint = "Responder…"; setHintTextColor(0xAAFFFFFF.toInt()); setTextColor(Color.WHITE); textSize = 15f; maxLines = 3
+                background = Ui.fondo(0x44000000, Ui.dp(context, 24).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x88FFFFFF.toInt()) }
+                setPadding(Ui.dp(context, 18), Ui.dp(context, 10), Ui.dp(context, 18), Ui.dp(context, 10))
+                setOnFocusChangeListener { _, f -> pausa = f }
+            }
+            fila.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
+            fila.addView(FrameLayout(this).apply {
+                background = Ui.fondo(Color.WHITE, Ui.dp(context, 22).toFloat())
+                addView(Ui.icono(context, R.drawable.ic_enviar, Ui.NEGRO, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                setOnClickListener { val t = campo.text.toString().trim(); if (t.isNotEmpty()) { campo.setText(""); responder(t); campo.clearFocus()
+                    (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(campo.windowToken, 0) } }
+            }, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply { leftMargin = Ui.dp(this@EstadoActivity, 8) })
+            col.addView(fila)
+            extra = col
+            fondo.addView(extra, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@EstadoActivity, 78) })
+        }
 
         // Tocar a la izquierda = anterior, a la derecha = siguiente, mantener = pausa
         fondo.setOnTouchListener { v, e ->
@@ -130,7 +169,8 @@ class EstadoActivity : Activity() {
         }
         texto.text = e.optString("texto")
         val vistas = e.optJSONArray("vistas")
-        pie.text = Ui.haceCuanto(e.optLong("creado")) + if (mio) "  ·  👁 ${vistas?.length() ?: 0}" + (if ((vistas?.length() ?: 0) > 0) ": " + (0 until vistas!!.length()).joinToString(", ") { vistas.getString(it) } else "") else ""
+        pie.text = Ui.haceCuanto(e.optLong("creado"))
+        ojo?.text = "👁 ${vistas?.length() ?: 0}"
         if (f == null) { empezar(e); return }
         // Como WhatsApp: primero se descarga, y la barra solo avanza cuando la foto ya se ve
         cargando.visibility = View.VISIBLE
@@ -149,6 +189,38 @@ class EstadoActivity : Activity() {
         reloj.removeCallbacks(paso); reloj.postDelayed(paso, 100)
     }
 
+    /** 👁 Lista de quién vio el estado, con su reacción. */
+    private fun verVistos(e: JSONObject) {
+        pausa = true
+        val v = e.optJSONArray("vistos") ?: org.json.JSONArray()
+        val col = Ui.columna(this, 18).apply { background = Ui.fondo(0xFF1C1C1E.toInt(), Ui.dp(context, 22).toFloat()) }
+        col.addView(Ui.texto(this, "👁 Visto por ${v.length()}", 17f, Color.WHITE, true).apply { setPadding(0, 0, 0, Ui.dp(context, 10)) })
+        if (v.length() == 0) col.addView(Ui.texto(this, "Nadie lo ha visto todavía", 14f, Ui.GRIS))
+        val lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (i in 0 until v.length()) { val p = v.getJSONObject(i)
+            lista.addView(Ui.fila(this).apply { setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8))
+                addView(Ui.avatar(context, 42, p.optString("nombre"), p.optString("foto").takeIf { !p.isNull("foto") && it.isNotEmpty() }))
+                addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, 0, 0)
+                    addView(Ui.texto(context, p.optString("nombre"), 15f, Color.WHITE, true))
+                    addView(Ui.texto(context, Ui.haceCuanto(p.optLong("hora")), 12f, Ui.GRIS)) }, LinearLayout.LayoutParams(0, -2, 1f))
+                if (!p.isNull("reaccion")) addView(Ui.texto(context, p.optString("reaccion"), 24f))
+            }) }
+        col.addView(android.widget.ScrollView(this).apply { addView(lista) }, LinearLayout.LayoutParams(-1, minOf(Ui.dp(this, 420), Ui.dp(this, 66) * maxOf(1, v.length()))))
+        android.app.AlertDialog.Builder(this).setView(col).setOnDismissListener { pausa = false }.show().window?.setBackgroundDrawableResource(android.R.color.transparent)
+    }
+
+    private fun reaccionar(emoji: String) {
+        val e = estados.getJSONObject(indice)
+        Thread { val ok = try { Api.post("/api/estados/${e.optInt("id")}/reaccion", "emoji" to emoji); true } catch (_: Exception) { false }
+            runOnUiThread { Ui.aviso(this, if (ok) "$emoji Reacción enviada" else "No se pudo enviar") } }.start()
+    }
+
+    private fun responder(t: String) {
+        val e = estados.getJSONObject(indice)
+        Thread { val ok = try { Api.post("/api/estados/${e.optInt("id")}/responder", "texto" to t); true } catch (_: Exception) { false }
+            runOnUiThread { pausa = false; Ui.aviso(this, if (ok) "💬 Respuesta enviada" else "No se pudo enviar") } }.start()
+    }
+
     private fun siguiente() { if (indice < estados.length() - 1) { indice++; mostrar() } else finish() }
     private fun anterior() { if (indice > 0) indice--; mostrar() }
 
@@ -157,7 +229,7 @@ class EstadoActivity : Activity() {
         (foto.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap?.let { if (foto.visibility == View.VISIBLE) return it }
         if (fondo.width == 0) return null
         val bm = android.graphics.Bitmap.createBitmap(fondo.width, fondo.height, android.graphics.Bitmap.Config.ARGB_8888)
-        val ocultos = listOf(abajo, fondo.getChildAt(3))   // sin barras ni botones
+        val ocultos = listOf(abajo, fondo.getChildAt(3), extra)   // sin barras ni botones
         ocultos.forEach { it.visibility = View.INVISIBLE }
         fondo.draw(android.graphics.Canvas(bm))
         ocultos.forEach { it.visibility = View.VISIBLE }

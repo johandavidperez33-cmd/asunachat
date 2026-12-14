@@ -57,13 +57,19 @@ CREATE INDEX IF NOT EXISTS idx_miembros_usuario ON miembros(usuario_id);
 CREATE TABLE IF NOT EXISTS estados (
   id INTEGER PRIMARY KEY, usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
   foto TEXT, texto TEXT, color TEXT, creado INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS contactos (
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, contacto_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  nombre TEXT, creado INTEGER NOT NULL, PRIMARY KEY (usuario_id, contacto_id));
+CREATE TABLE IF NOT EXISTS priv_estados (
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, otro_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  PRIMARY KEY (usuario_id, otro_id));
 CREATE TABLE IF NOT EXISTS vistas (
   estado_id INTEGER NOT NULL REFERENCES estados(id) ON DELETE CASCADE,
   usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, creado INTEGER NOT NULL,
   PRIMARY KEY (estado_id, usuario_id));
 `);
 // Columnas nuevas (si la base ya existía, se agregan sin borrar nada)
-for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez INTEGER'], ['usuarios', 'info TEXT'], ['usuarios', 'nota TEXT'], ['usuarios', 'nota_creado INTEGER'], ['usuarios', 'instantanea TEXT'], ['usuarios', 'instantanea_creado INTEGER'],
+for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez INTEGER'], ['usuarios', 'info TEXT'], ['usuarios', 'nota TEXT'], ['usuarios', 'nota_creado INTEGER'], ['usuarios', 'instantanea TEXT'], ['usuarios', 'priv_estados TEXT'], ['vistas', 'reaccion TEXT'], ['usuarios', 'instantanea_creado INTEGER'],
     ['chats', 'foto TEXT'], ['mensajes', 'responde_a INTEGER'], ['mensajes', 'una_vez INTEGER NOT NULL DEFAULT 0'], ['mensajes', 'borrado INTEGER NOT NULL DEFAULT 0'],
     ['mensajes', 'archivo TEXT'], ['mensajes', 'archivo_nombre TEXT'], ['mensajes', 'archivo_mime TEXT'], ['mensajes', 'archivo_tipo TEXT'], ['mensajes', 'archivo_tam INTEGER'], ['mensajes', 'sticker INTEGER']]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
@@ -128,6 +134,29 @@ const borrarFoto = (n) => { if (n) fs.rm(path.join(FOTOS, n), { force: true }, (
 // Personas que comparten algún chat conmigo (las que ven mis estados y mi "en línea")
 const contactosDe = (uid) => q('SELECT DISTINCT m2.usuario_id id FROM miembros m1 JOIN miembros m2 ON m2.chat_id = m1.chat_id WHERE m1.usuario_id = ? AND m2.usuario_id != ?')
     .all(uid, uid).map(r => r.id);
+// 🔒 ¿Puede [quien] ver los estados de [dueno]? todos = mis chats · contactos = solo mis contactos guardados
+//    excepto = mis chats menos los elegidos · solo = solo los elegidos
+function puedeVerEstados(dueno, quien) {
+    if (dueno === quien) return true;
+    const modo = q('SELECT priv_estados p FROM usuarios WHERE id = ?').get(dueno)?.p || 'todos';
+    const enLista = !!q('SELECT 1 FROM priv_estados WHERE usuario_id = ? AND otro_id = ?').get(dueno, quien);
+    if (modo === 'contactos') return !!q('SELECT 1 FROM contactos WHERE usuario_id = ? AND contacto_id = ?').get(dueno, quien);
+    if (modo === 'solo') return enLista;
+    // todos / excepto: solo gente con la que comparto algún chat
+    const comparten = !!q('SELECT 1 FROM miembros m1 JOIN miembros m2 ON m2.chat_id = m1.chat_id WHERE m1.usuario_id = ? AND m2.usuario_id = ? LIMIT 1').get(dueno, quien);
+    return comparten && (modo !== 'excepto' || !enLista);
+}
+// Chat privado entre dos personas (lo crea si no existe)
+function privadoEntre(a, b) {
+    const clave = [a, b].sort((x, y) => x - y).join('-');
+    let chat = q('SELECT * FROM chats WHERE clave_privado = ?').get(clave);
+    if (!chat) {
+        const r = q('INSERT INTO chats (tipo, clave_privado, creado_por, creado) VALUES (?,?,?,?)').run('privado', clave, a, ahora());
+        for (const uid of [a, b]) q('INSERT INTO miembros (chat_id, usuario_id, unido) VALUES (?,?,?)').run(r.lastInsertRowid, uid, ahora());
+        chat = q('SELECT * FROM chats WHERE id = ?').get(r.lastInsertRowid);
+    }
+    return chat;
+}
 const miembro = (chatId, uid) => q('SELECT * FROM miembros WHERE chat_id = ? AND usuario_id = ?').get(chatId, uid);
 const esAdmin = (chatId, uid) => miembro(chatId, uid)?.rol === 'admin';
 
@@ -681,7 +710,7 @@ ruta('POST', '/api/estados', ({ yo, cuerpo }) => {
     return { id: Number(r.lastInsertRowid) };
 });
 ruta('GET', '/api/estados', ({ yo }) => {
-    const desde = ahora() - DIA, gente = [yo.id, ...contactosDe(yo.id)];
+    const desde = ahora() - DIA, gente = [yo.id, ...contactosDe(yo.id).filter(uid => puedeVerEstados(uid, yo.id))];
     const lista = [];
     for (const uid of gente) {
         const est = q('SELECT * FROM estados WHERE usuario_id = ? AND creado > ? ORDER BY id').all(uid, desde);
@@ -691,6 +720,10 @@ ruta('GET', '/api/estados', ({ yo }) => {
             id: e.id, foto: e.foto, texto: e.texto || '', color: e.color, creado: e.creado,
             visto: !!q('SELECT 1 FROM vistas WHERE estado_id = ? AND usuario_id = ?').get(e.id, yo.id),
             vistas: uid === yo.id ? q('SELECT u.nombre FROM vistas v JOIN usuarios u ON u.id = v.usuario_id WHERE v.estado_id = ? ORDER BY v.creado DESC').all(e.id).map(v => v.nombre) : undefined,
+            // 👁 Quién lo vio, con foto, hora y su reacción (solo para el dueño)
+            vistos: uid === yo.id ? q('SELECT u.id, u.nombre, u.foto, v.creado, v.reaccion FROM vistas v JOIN usuarios u ON u.id = v.usuario_id WHERE v.estado_id = ? ORDER BY v.creado DESC').all(e.id)
+                .map(v => ({ id: v.id, nombre: v.nombre, foto: v.foto || null, hora: v.creado, reaccion: v.reaccion || null })) : undefined,
+            miReaccion: uid !== yo.id ? (q('SELECT reaccion FROM vistas WHERE estado_id = ? AND usuario_id = ?').get(e.id, yo.id)?.reaccion || null) : undefined,
         })) });
     }
     // Primero los míos, luego los que tienen algo sin ver, luego el resto (lo más nuevo arriba)
@@ -702,6 +735,60 @@ ruta('POST', '/api/estados/(\\d+)/visto', ({ yo, params }) => {
     const e = q('SELECT * FROM estados WHERE id = ?').get(parseInt(params[1], 10) || 0);
     if (!e || (e.usuario_id !== yo.id && !contactosDe(yo.id).includes(e.usuario_id))) falla(404, 'Ese estado ya no existe');
     if (e.usuario_id !== yo.id) q('INSERT OR IGNORE INTO vistas (estado_id, usuario_id, creado) VALUES (?,?,?)').run(e.id, yo.id, ahora());
+    return { ok: true };
+});
+function estadoAjeno(params, yo) {
+    const e = q('SELECT * FROM estados WHERE id = ?').get(parseInt(params[1], 10) || 0);
+    if (!e || e.creado < ahora() - DIA || !puedeVerEstados(e.usuario_id, yo.id)) falla(404, 'Ese estado ya no está');
+    if (e.usuario_id === yo.id) falla(400, 'Es tu propio estado');
+    return e;
+}
+const resumenEstado = (e) => e.texto ? `"${e.texto.slice(0, 60)}"` : (e.foto ? '📷 Foto' : '');
+// ❤️ Reaccionar a un estado: queda en "quién lo vio" y le llega al dueño por chat
+ruta('POST', '/api/estados/(\\d+)/reaccion', ({ yo, params, cuerpo }) => {
+    const e = estadoAjeno(params, yo);
+    const emoji = String(cuerpo.emoji ?? '').slice(0, 8);
+    if (!emoji) falla(400, 'Falta el emoji');
+    q('INSERT INTO vistas (estado_id, usuario_id, creado, reaccion) VALUES (?,?,?,?) ON CONFLICT(estado_id, usuario_id) DO UPDATE SET reaccion = excluded.reaccion').run(e.id, yo.id, ahora(), emoji);
+    const chat = privadoEntre(yo.id, e.usuario_id);
+    guardarMensaje(chat.id, yo.id, `${emoji} Reaccionó a tu estado ${resumenEstado(e)}`.trim(), null);
+    return { ok: true, chat: chat.id };
+});
+// 💬 Responder a un estado: llega como mensaje en el chat privado
+ruta('POST', '/api/estados/(\\d+)/responder', ({ yo, params, cuerpo }) => {
+    const e = estadoAjeno(params, yo);
+    const t = texto(cuerpo.texto, 1, 2000, 'Respuesta');
+    const chat = privadoEntre(yo.id, e.usuario_id);
+    const m = guardarMensaje(chat.id, yo.id, `↩️ Respondió a tu estado ${resumenEstado(e)}\n${t}`, null);
+    return { mensaje: m, chat: chat.id };
+});
+// 🔒 Privacidad de mis estados
+ruta('GET', '/api/yo/privacidad', ({ yo }) => ({
+    modo: q('SELECT priv_estados p FROM usuarios WHERE id = ?').get(yo.id)?.p || 'todos',
+    lista: q('SELECT u.* FROM priv_estados p JOIN usuarios u ON u.id = p.otro_id WHERE p.usuario_id = ?').all(yo.id).map(publico) }));
+ruta('POST', '/api/yo/privacidad', ({ yo, cuerpo }) => {
+    const modo = ['todos', 'contactos', 'excepto', 'solo'].includes(cuerpo.modo) ? cuerpo.modo : 'todos';
+    q('UPDATE usuarios SET priv_estados = ? WHERE id = ?').run(modo, yo.id);
+    if (Array.isArray(cuerpo.lista)) {
+        q('DELETE FROM priv_estados WHERE usuario_id = ?').run(yo.id);
+        for (const id of cuerpo.lista.slice(0, 500)) { const n = parseInt(id, 10) || 0;
+            if (n && n !== yo.id && q('SELECT 1 FROM usuarios WHERE id = ?').get(n)) q('INSERT OR IGNORE INTO priv_estados (usuario_id, otro_id) VALUES (?,?)').run(yo.id, n); }
+    }
+    return { ok: true, modo };
+});
+// 📇 Contactos guardados en la app
+ruta('GET', '/api/contactos', ({ yo }) => ({ contactos: q('SELECT c.nombre alias, u.* FROM contactos c JOIN usuarios u ON u.id = c.contacto_id WHERE c.usuario_id = ? ORDER BY COALESCE(c.nombre, u.nombre) COLLATE NOCASE').all(yo.id)
+    .map(u => ({ ...publico(u), alias: u.alias || null })) }));
+ruta('POST', '/api/contactos', ({ yo, cuerpo }) => {
+    const otro = q('SELECT * FROM usuarios WHERE usuario = ?').get(String(cuerpo.usuario ?? '').trim().toLowerCase().replace(/^@/, ''));
+    if (!otro) falla(404, 'No existe ese usuario');
+    if (otro.id === yo.id) falla(400, 'No puedes agregarte a ti mismo');
+    const alias = String(cuerpo.nombre ?? '').trim().slice(0, 50) || null;
+    q('INSERT INTO contactos (usuario_id, contacto_id, nombre, creado) VALUES (?,?,?,?) ON CONFLICT(usuario_id, contacto_id) DO UPDATE SET nombre = excluded.nombre').run(yo.id, otro.id, alias, ahora());
+    return { contacto: { ...publico(otro), alias } };
+});
+ruta('POST', '/api/contactos/(\\d+)/borrar', ({ yo, params }) => {
+    q('DELETE FROM contactos WHERE usuario_id = ? AND contacto_id = ?').run(yo.id, parseInt(params[1], 10) || 0);
     return { ok: true };
 });
 ruta('POST', '/api/estados/(\\d+)/borrar', ({ yo, params }) => {

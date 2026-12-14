@@ -149,6 +149,23 @@ servidor.listen(0, async () => {
         revisar((await api('GET', '/api/estados', null, d.token)).estados.length === 0, 'un desconocido no ve los estados');
         revisar((await api('POST', `/api/estados/${eb[0].estados[0].id}/visto`, {}, d.token)).codigo === 404, 'un desconocido no puede abrir un estado');
         revisar((await api('POST', '/api/estados', { texto: '' }, a.token)).codigo === 400, 'estado vacío se rechaza');
+        // ❤️ Reaccionar y responder a estados
+        const ra = await api('POST', `/api/estados/${eb[0].estados[0].id}/reaccion`, { emoji: '❤️' }, b.token);
+        revisar(ra.ok && ra.chat, 'reaccionar a un estado');
+        const vis = (await api('GET', '/api/estados', null, a.token)).estados[0].estados[0].vistos;
+        revisar(vis?.[0]?.reaccion === '❤️' && vis[0].nombre === 'Beto', 'Ana ve la reacción en quién lo vio');
+        const rr = await api('POST', `/api/estados/${eb[0].estados[0].id}/responder`, { texto: 'Qué lindo' }, b.token);
+        revisar(rr.mensaje?.texto?.includes('Qué lindo'), 'responder a un estado llega como mensaje');
+        revisar((await api('POST', `/api/estados/${eb[0].estados[0].id}/reaccion`, { emoji: '❤️' }, d.token)).codigo === 404, 'un desconocido no reacciona');
+        // 🔒 Privacidad: solo contactos
+        revisar((await api('POST', '/api/yo/privacidad', { modo: 'contactos' }, a.token)).modo === 'contactos', 'cambiar privacidad');
+        revisar((await api('GET', '/api/estados', null, b.token)).estados.length === 0, 'privacidad: Beto (no contacto) ya no ve');
+        revisar((await api('POST', '/api/contactos', { usuario: 'beto', nombre: 'Betico' }, a.token)).contacto?.alias === 'Betico', 'guardar contacto');
+        revisar((await api('GET', '/api/estados', null, b.token)).estados.length === 1, 'privacidad: como contacto sí ve');
+        revisar((await api('GET', '/api/contactos', null, a.token)).contactos.length === 1, 'lista de contactos');
+        await api('POST', '/api/yo/privacidad', { modo: 'excepto', lista: [b.yo.id] }, a.token);
+        revisar((await api('GET', '/api/estados', null, b.token)).estados.length === 0, 'privacidad: excepto Beto');
+        await api('POST', '/api/yo/privacidad', { modo: 'todos', lista: [] }, a.token);
 
         // 📎 Archivos
         const doc = await api('POST', `/api/chats/${p.chat.id}/mensajes`, { archivo: Buffer.from('%PDF-1.4 hola').toString('base64'), nombre: 'factura.pdf', mime: 'application/pdf', tipo: 'documento' }, a.token);

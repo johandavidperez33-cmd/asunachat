@@ -36,7 +36,13 @@ class InfoChatActivity : Activity() {
         val grupo = chat.optString("tipo") == "grupo"
         val admin = chat.optString("rol") == "admin"
         val av = Ui.avatar(this, 110, chat.optString("nombre"), chat.optString("foto").ifEmpty { null })
-        if (grupo && admin) av.setOnClickListener { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 6) }
+        val fotoChat = chat.optString("foto").takeIf { !chat.isNull("foto") && it.isNotEmpty() }
+        av.setOnClickListener {
+            val ver = { if (fotoChat != null) startActivity(Intent(this, FotoActivity::class.java).putExtra("foto", fotoChat)) else Ui.aviso(this, "Sin foto de perfil") }
+            if (grupo && admin) AlertDialog.Builder(this).setItems(arrayOf("👁 Ver foto", "📷 Cambiar foto")) { _, i ->
+                if (i == 0) ver() else startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 6) }.show()
+            else ver()
+        }
         col.addView(av)
         col.addView(Ui.texto(this, chat.optString("nombre"), 24f, negrita = true).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 12), 0, 0) })
 
@@ -51,6 +57,13 @@ class InfoChatActivity : Activity() {
             }
             opcionesComunes()
             tarjeta().apply {
+                addView(fila(R.drawable.ic_grupo, "Guardar en contactos", android.graphics.Color.WHITE) {
+                    val c = Ui.campo(this@InfoChatActivity, "Nombre para el contacto").apply { setText(o.optString("nombre")) }
+                    AlertDialog.Builder(this@InfoChatActivity).setTitle("📇 Guardar contacto").setView(Ui.columna(this@InfoChatActivity).apply { addView(c) })
+                        .setPositiveButton("Guardar") { _, _ -> enFondo({ Api.post("/api/contactos", "usuario" to o.optString("usuario"), "nombre" to c.text.toString()) }) {
+                            Ui.aviso(this@InfoChatActivity, "📇 Guardado en tus contactos") } }
+                        .setNegativeButton("Cancelar", null).show()
+                })
                 addView(fila(R.drawable.ic_bloquear, if (o.optBoolean("bloqueado")) "Desbloquear a ${o.optString("nombre")}" else "Bloquear a ${o.optString("nombre")}", Ui.ROJO) { AccionesChat.bloquear(this@InfoChatActivity, o) { cargar() } })
                 addView(fila(R.drawable.ic_reportar, "Reportar a ${o.optString("nombre")}", Ui.ROJO) { AccionesChat.reportar(this@InfoChatActivity, "usuario", o.optInt("id"), o.optString("nombre")) })
                 addView(fila(R.drawable.ic_borrar, "Eliminar chat", Ui.ROJO) { AccionesChat.eliminar(this@InfoChatActivity, chatId) })
