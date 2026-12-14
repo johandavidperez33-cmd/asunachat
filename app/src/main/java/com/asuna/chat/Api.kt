@@ -62,7 +62,14 @@ object Api {
     /** ¿Es un error de "el servidor no está" (apagado, reiniciando o sin red)? */
     fun esCaida(e: Error) = e.codigo == 0 || e.codigo == 502 || e.codigo == 503 || e.codigo == 504
 
+    /** ¿Hay alguna red (wifi o datos)? Sin red no se espera: se falla al instante y la app usa lo guardado. */
+    fun hayRed(): Boolean = try {
+        val cm = contexto?.getSystemService(android.net.ConnectivityManager::class.java)
+        cm == null || cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    } catch (_: Exception) { true }
+
     fun pedir(metodo: String, ruta: String, cuerpo: JSONObject? = null): JSONObject {
+        if (!esLocal && !hayRed()) throw Error(0, if (metodo == "GET") "Sin internet" else "📴 Sin internet: no se envió. Intenta cuando vuelva la conexión")
         if (metodo != "GET" || esLocal) return pedirUnaVez(metodo, ruta, cuerpo)
         // 🔁 Si el servidor se está reiniciando, reintenta solo (1 s, 2 s) antes de rendirse
         var espera = 1000L
