@@ -165,7 +165,7 @@ class MainActivity : Activity() {
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente) }
 
     private fun cargar() { cargarHistorias(); cargarChats() }
-    private fun cargarChats(): Unit = enFondo({ Api.get("/api/chats").getJSONArray("chats") }) { ultimosChats = it; pintarLista() }
+    private fun cargarChats(): Unit = enFondo({ Api.get("/api/chats").getJSONArray("chats") }) { ultimosChats = it; pintarLista(); pintarHistorias() }
     private fun cargarHistorias(): Unit = enFondo({ Api.get("/api/estados").getJSONArray("estados") }) { ultimasHistorias = it; pintarHistorias(it); if (pestana == 1) pintarLista() }
 
     /** Vidrio: blanco muy transparente con borde claro. */
@@ -449,8 +449,7 @@ class MainActivity : Activity() {
             val marcas = (if (id.toString() in fijados) "📌 " else "") + (if (id.toString() in callados) "🔕 " else "")
             val t = tarjeta(c.optString("nombre"), c.optString("foto").ifEmpty { null }, c.optString("nombre"), vista,
                 marcas + (u?.let { Ui.horaCorta(it.optLong("creado")) } ?: ""), c.optInt("sinLeer"),
-                c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }?.optBoolean("enLinea"),
-                c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" && !it.isNull("nota") }?.optString("nota")) {
+                c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }?.optBoolean("enLinea")) {
                 if (seleccion.isNotEmpty()) alternarSeleccion(id)
                 else startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id)) }
             t.setOnLongClickListener { alternarSeleccion(id); true }
@@ -459,38 +458,50 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Fila de círculos: "Tu historia" primero y luego la gente. Anillo blanco = sin ver, gris = ya visto. */
-    private fun pintarHistorias(grupos: JSONArray) {
+    /** 💭 Fila de notas como Instagram (aparte de los estados): mi nota primero y luego la gente de mis chats. */
+    private fun pintarHistorias(@Suppress("UNUSED_PARAMETER") grupos: JSONArray = ultimasHistorias) {
         historias.removeAllViews()
-        val todos = (0 until grupos.length()).map { grupos.getJSONObject(it) }
-        val mio = todos.firstOrNull { it.optBoolean("mio") }
         val yo = Api.yo
-        historias.addView(circulo(yo.optString("nombre"), yo.optString("foto").ifEmpty { null }, "Tu historia",
-            if (mio != null) Ui.ROSA else 0, conMas = true, alMas = { startActivity(Intent(this, NuevoEstadoActivity::class.java)) }) {
-            if (mio != null) abrirHistoria(mio) else startActivity(Intent(this, NuevoEstadoActivity::class.java))
-        }.apply {
-            // 💭 Mi nota encima de mi círculo (o "+ Nota" para ponerla)
-            val n = yo.takeIf { !it.isNull("nota") }?.optString("nota")
-            (this as LinearLayout).addView(burbujaNota(n ?: "+ Nota", 10f, 72).apply {
-                if (n == null) { setTextColor(0xFFDDDDDD.toInt()); background = Ui.fondo(0x33FFFFFF, Ui.dp(context, 10).toFloat()) }
-                setOnClickListener { editarNota() } }, 0)
-        })
-        // Las silenciadas van al final, apagadas. Mantener presionado = silenciar / mostrar.
-        val otros = todos.filter { !it.optBoolean("mio") }.sortedBy { Silenciados.esta(this, it.getJSONObject("usuario").optInt("id")) }
-        for (g in otros) {
-            val u = g.getJSONObject("usuario"); val est = g.getJSONArray("estados")
-            val callado = Silenciados.esta(this, u.optInt("id"))
-            val sinVer = (0 until est.length()).any { !est.getJSONObject(it).optBoolean("visto") }
-            historias.addView(circulo(u.optString("nombre"), u.optString("foto").ifEmpty { null }, u.optString("nombre").substringBefore(' '),
-                if (sinVer && !callado) Ui.ROSA else 0xFF4A4A4A.toInt()) { abrirHistoria(g) }.apply {
-                if (callado) alpha = 0.4f
-                setOnLongClickListener {
-                    Silenciados.poner(this@MainActivity, u.optInt("id"), !callado)
-                    Ui.aviso(this@MainActivity, if (callado) "Historias de ${u.optString("nombre")} visibles" else "🔕 Historias de ${u.optString("nombre")} silenciadas")
-                    pintarHistorias(grupos); true
-                }
-            })
+        val mia = yo.takeIf { !it.isNull("nota") }?.optString("nota")
+        historias.addView(notaCirculo(yo.optString("nombre"), yo.optString("foto").ifEmpty { null }, mia, "Tu nota", true) { editarNota() })
+        val vistos = mutableSetOf<Int>()
+        for (i in 0 until ultimosChats.length()) {
+            val c = ultimosChats.getJSONObject(i)
+            val o = c.optJSONObject("otro") ?: continue
+            if (c.optString("tipo") == "grupo" || o.isNull("nota") || !vistos.add(o.optInt("id"))) continue
+            historias.addView(notaCirculo(o.optString("nombre"), o.optString("foto").ifEmpty { null }, o.optString("nota"), o.optString("nombre").substringBefore(' '), false) {
+                startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", c.optInt("id"))) })
         }
+    }
+
+    /** Círculo con la burbuja de pensamiento encima (estilo Instagram). */
+    private fun notaCirculo(nombre: String, foto: String?, nota: String?, etiqueta: String, mio: Boolean, accion: () -> Unit): View {
+        val ancho = Ui.dp(this, 84)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setOnClickListener { accion() }
+            layoutParams = LinearLayout.LayoutParams(ancho, -2).apply { rightMargin = Ui.dp(context, 4) }
+        }
+        val marco = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 30), 0, 0) }
+        marco.addView(Ui.avatar(this, 62, nombre, foto), FrameLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        // Burbuja de pensamiento: globo + dos puntitos que bajan hacia la foto
+        val globo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START }
+        globo.addView(Ui.texto(this, nota ?: if (mio) "Comparte una nota" else "", 11f, if (nota == null) 0xFFBBBBBB.toInt() else Color.WHITE).apply {
+            maxLines = 2; ellipsize = TextUtils.TruncateAt.END; maxWidth = ancho - Ui.dp(context, 4); gravity = Gravity.CENTER
+            background = Ui.fondo(0xFF2C2C2E.toInt(), Ui.dp(context, 14).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x22FFFFFF) }
+            setPadding(Ui.dp(context, 9), Ui.dp(context, 5), Ui.dp(context, 9), Ui.dp(context, 5)); elevation = 3f
+        })
+        globo.addView(View(this).apply { background = Ui.fondo(0xFF2C2C2E.toInt(), Ui.dp(context, 4).toFloat()) },
+            LinearLayout.LayoutParams(Ui.dp(this, 8), Ui.dp(this, 8)).apply { leftMargin = Ui.dp(this@MainActivity, 16); topMargin = -Ui.dp(this@MainActivity, 2) })
+        globo.addView(View(this).apply { background = Ui.fondo(0xFF2C2C2E.toInt(), Ui.dp(context, 2).toFloat()) },
+            LinearLayout.LayoutParams(Ui.dp(this, 4), Ui.dp(this, 4)).apply { leftMargin = Ui.dp(this@MainActivity, 13) })
+        marco.addView(globo, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = -Ui.dp(this@MainActivity, 6) })
+        if (mio) marco.addView(Ui.texto(this, "+", 14f, Ui.NEGRO, true).apply {
+            gravity = Gravity.CENTER; background = Ui.fondo(Color.WHITE, Ui.dp(context, 10).toFloat()).apply { setStroke(Ui.dp(context, 2), 0xFF111114.toInt()) }
+        }, FrameLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20), Gravity.BOTTOM or Gravity.END).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
+        col.addView(marco, LinearLayout.LayoutParams(-1, -2))
+        col.addView(Ui.texto(this, etiqueta, 12f, 0xFFCCCCCC.toInt()).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 4), 0, 0) },
+            LinearLayout.LayoutParams(-1, -2))
+        return col
     }
 
     private fun abrirHistoria(g: JSONObject) { EstadoActivity.grupo = g; startActivity(Intent(this, EstadoActivity::class.java)) }

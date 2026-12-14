@@ -272,16 +272,22 @@ class ChatActivity : Activity() {
         }
         val de = m.optJSONObject("de")
         val mio = de?.optInt("id") == Api.miId
+        // 💬 Como WhatsApp: la colita solo sale en el primer mensaje de una racha de la misma persona
+        val previo = mensajes.keys.filter { it < m.optInt("id") }.maxOrNull()?.let { mensajes[it] }
+        val conCola = previo == null || previo.optBoolean("sistema") || previo.optJSONObject("de")?.optInt("id") != de?.optInt("id")
+        val est = if (mio) estiloMio else estiloOtro
+        val wa = est.forma == 0
         val envoltura = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = if (mio) Gravity.END else Gravity.START
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, 3) }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, if (conCola) 7 else 2) }
         }
         val caja = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            // Burbuja elegida en Personalizar (la mía y la de los demás)
-            background = Estilo.dibujo(context, if (mio) estiloMio else estiloOtro, mio)
-            val h = if ((if (mio) estiloMio else estiloOtro).forma in listOf(1, 4)) 14 else 10
-            setPadding(Ui.dp(context, h), Ui.dp(context, 6), Ui.dp(context, h), Ui.dp(context, 5))
+            // Burbuja elegida en Personalizar (la mía y la de los demás). Forma clásica = igual a WhatsApp.
+            background = if (wa) Estilo.whatsapp(context, est, mio, conCola) else Estilo.dibujo(context, est, mio)
+            val h = if (est.forma in listOf(1, 4)) 14 else 9
+            val t = if (wa) Estilo.cola(context) else 0
+            setPadding(Ui.dp(context, h) + (if (mio) 0 else t), Ui.dp(context, 6), Ui.dp(context, h) + (if (mio) t else 0), Ui.dp(context, 5))
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { if (mio) leftMargin = Ui.dp(context, 50) else rightMargin = Ui.dp(context, 50) }
         }
         if (m.optBoolean("sticker")) caja.apply { background = null; setPadding(0, 0, 0, 0) }

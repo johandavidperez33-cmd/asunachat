@@ -131,8 +131,8 @@ object ServidorLocal {
             .put("sinLeer", sinLeer).put("leidoPorTodos", leidoTodos)
     }
 
-    private fun mensaje(chatId: Int, uid: Int?, texto: String, foto: String? = null, sistema: Boolean = false, respondeA: Int = 0, archivo: JSONObject? = null, sticker: Boolean = false): JSONObject {
-        val m = JSONObject().put("sticker", sticker).put("id", nuevoId()).put("chat", chatId).put("usuario", uid ?: 0).put("texto", texto).put("foto", foto ?: "")
+    private fun mensaje(chatId: Int, uid: Int?, texto: String, foto: String? = null, sistema: Boolean = false, respondeA: Int = 0, archivo: JSONObject? = null, sticker: Boolean = false, veces: Int = 0): JSONObject {
+        val m = JSONObject().put("sticker", sticker).put("veces", veces).put("id", nuevoId()).put("chat", chatId).put("usuario", uid ?: 0).put("texto", texto).put("foto", foto ?: "")
             .put("sistema", sistema).put("borrado", false).put("responde_a", respondeA).put("creado", ahora())
         if (archivo != null) m.put("archivo", archivo)
         lista("mensajes").put(m)
@@ -173,7 +173,9 @@ object ServidorLocal {
                         "?" in t -> "Buena pregunta… creo que sí 🤔"
                         else -> respuestas.random()
                     }
-                    mensaje(chatId, quien, r, respondeA = if (Math.random() < 0.3) ultimo.optInt("id") else 0)
+                    // 🧪 Si mandaste una foto de una vez, te responden con otra igual para que la pruebes
+                    if (ultimo.optInt("veces") > 0) mensaje(chatId, quien, "", ultimo.optString("foto"), veces = ultimo.optInt("veces"))
+                    else mensaje(chatId, quien, r, respondeA = if (Math.random() < 0.3) ultimo.optInt("id") else 0)
                     guardar()
                 }
             }, 1800)
@@ -355,7 +357,9 @@ object ServidorLocal {
                             arch = JSONObject().put("url", url).put("nombre", nombre).put("mime", b.optString("mime")).put("tam", bytes.size)
                                 .put("tipo", b.optString("tipo").takeIf { it in listOf("video", "audio", "voz", "documento") } ?: "documento")
                         }
-                        val m = mensaje(id, uid, t, if (b.has("foto")) guardarFoto(b.getString("foto")) else null, respondeA = b.optInt("responde_a"), archivo = arch, sticker = b.optBoolean("sticker") && b.has("foto")).also { it.put("veces", if (b.has("foto")) (if (b.optBoolean("una_vez")) 1 else b.optInt("una_vez")).coerceIn(0, 2) else 0) }
+                        val m = mensaje(id, uid, t, if (b.has("foto")) guardarFoto(b.getString("foto")) else null, respondeA = b.optInt("responde_a"), archivo = arch, sticker = b.optBoolean("sticker") && b.has("foto"),
+                            // ① / ② se guarda ANTES de avisar a la app (antes llegaba como foto normal)
+                            veces = if (b.has("foto")) (if (b.optBoolean("una_vez")) 1 else b.optInt("una_vez")).coerceIn(0, 2) else 0)
                         miembro(id, uid)?.put("leido", m.optInt("id"))
                         responderDemo(id, m)
                         JSONObject().put("mensaje", mensajeApp(m))

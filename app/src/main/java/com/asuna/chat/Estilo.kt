@@ -78,6 +78,44 @@ object Estilo {
         l
     }
 
+    /** Ancho de la colita de las burbujas estilo WhatsApp. */
+    fun cola(ctx: Context) = Ui.dp(ctx, 7)
+
+    /** 💬 Burbuja igual a WhatsApp (esquinas de 8 dp y colita arriba en el primer mensaje), con los colores elegidos. */
+    fun whatsapp(ctx: Context, b: Burbuja, mio: Boolean, conCola: Boolean): Drawable = object : Drawable() {
+        val relleno = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        val borde = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = Ui.dp(ctx, 2).toFloat() }
+        override fun draw(c: android.graphics.Canvas) {
+            val w = bounds.width().toFloat(); val h = bounds.height().toFloat(); val t = cola(ctx).toFloat(); val r = Ui.dp(ctx, 8).toFloat()
+            val L = if (mio) 0f else t; val R = if (mio) w - t else w
+            val ra = floatArrayOf(r, r, r, r, r, r, r, r)
+            if (conCola) { if (mio) { ra[2] = 0f; ra[3] = 0f } else { ra[0] = 0f; ra[1] = 0f } }
+            val p = android.graphics.Path().apply { addRoundRect(android.graphics.RectF(L, 0f, R, h), ra, android.graphics.Path.Direction.CW) }
+            if (conCola) {
+                val cp = android.graphics.Path()
+                if (mio) { cp.moveTo(R - 1, 0f); cp.lineTo(w - Ui.dp(ctx, 2), 0f); cp.quadTo(w, 0f, w - Ui.dp(ctx, 1.5f), Ui.dp(ctx, 2f)); cp.lineTo(R - 1, t * 1.6f) }
+                else { cp.moveTo(L + 1, 0f); cp.lineTo(Ui.dp(ctx, 2f), 0f); cp.quadTo(0f, 0f, Ui.dp(ctx, 1.5f), Ui.dp(ctx, 2f)); cp.lineTo(L + 1, t * 1.6f) }
+                cp.close(); p.op(cp, android.graphics.Path.Op.UNION)
+            }
+            when (b.tipo) {
+                1 -> relleno.shader = android.graphics.LinearGradient(0f, 0f, w, h, b.c1, b.c2, android.graphics.Shader.TileMode.CLAMP)
+                2 -> relleno.color = 0x14FFFFFF
+                3 -> relleno.shader = android.graphics.LinearGradient(0f, 0f, w, h, (b.c1 and 0x00FFFFFF) or 0x66000000, (b.c2 and 0x00FFFFFF) or 0x33000000, android.graphics.Shader.TileMode.CLAMP)
+                4 -> relleno.color = (b.c1 and 0x00FFFFFF) or 0x33000000
+                else -> relleno.color = b.c1
+            }
+            c.drawPath(p, relleno)
+            if (b.tipo == 2 || b.tipo == 4) {
+                borde.color = if (b.tipo == 2) b.c1 else b.c2
+                if (b.tipo == 4) borde.pathEffect = android.graphics.DashPathEffect(floatArrayOf(Ui.dp(ctx, 6).toFloat(), Ui.dp(ctx, 4).toFloat()), 0f)
+                c.drawPath(p, borde)
+            }
+        }
+        override fun setAlpha(a: Int) { relleno.alpha = a }
+        override fun setColorFilter(f: android.graphics.ColorFilter?) { relleno.colorFilter = f }
+        @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+    }
+
     fun dibujo(ctx: Context, b: Burbuja, mio: Boolean, chico: Boolean = false): Drawable {
         val r = Ui.dp(ctx, if (chico) 12 else 18).toFloat(); val p = Ui.dp(ctx, if (chico) 3 else 4).toFloat()
         val radios = when (b.forma) {

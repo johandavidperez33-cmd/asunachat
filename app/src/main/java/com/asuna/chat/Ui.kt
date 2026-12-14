@@ -41,6 +41,7 @@ object Ui {
     const val ROJO = 0xFFEB5757.toInt()
 
     fun dp(c: Context, v: Int) = (v * c.resources.displayMetrics.density).toInt()
+    fun dp(c: Context, v: Float) = v * c.resources.displayMetrics.density
 
     fun fondo(color: Int, radio: Float = 0f, borde: Int = 0) = GradientDrawable().apply {
         setColor(color); cornerRadius = radio; if (borde != 0) setStroke(2, borde)
