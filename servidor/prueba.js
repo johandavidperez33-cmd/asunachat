@@ -158,6 +158,11 @@ servidor.listen(0, async () => {
         revisar(im[0]?.vistos?.[0]?.usuario?.usuario === 'beto' && im[0].vistos[0].reaccion === '🔥', 'Ana ve que Beto la vio y reaccionó');
         revisar((await api('POST', `/api/instantaneas/${ins.instantanea.id}/borrar`, {}, b.token)).codigo === 404, 'otro no puede borrar mi instantánea');
         revisar((await api('POST', `/api/instantaneas/${ins.instantanea.id}/borrar`, {}, a.token)).ok, 'deshacer la instantánea');
+        // 👥 Audiencia "contactos": si Ana no tiene guardado a Beto, Beto no la ve
+        const solo = await api('POST', '/api/instantaneas', { foto: png.toString('base64'), audiencia: 'contactos' }, a.token);
+        revisar(solo.instantanea?.audiencia === 'contactos', 'instantánea solo para contactos');
+        revisar(!(await api('GET', '/api/instantaneas', null, b.token)).recibidas.some(x => x.id === solo.instantanea.id), 'quien no es contacto no ve la instantánea de "contactos"');
+        await api('POST', `/api/instantaneas/${solo.instantanea.id}/borrar`, {}, a.token);
         const d = await api('POST', '/api/registro', { usuario: 'dani', clave: 'secreta4' });
         revisar((await api('GET', '/api/estados', null, d.token)).estados.length === 0, 'un desconocido no ve los estados');
         revisar((await api('POST', `/api/estados/${eb[0].estados[0].id}/visto`, {}, d.token)).codigo === 404, 'un desconocido no puede abrir un estado');

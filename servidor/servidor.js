@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS vistas (
 // Columnas nuevas (si la base ya existía, se agregan sin borrar nada)
 for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez INTEGER'], ['usuarios', 'info TEXT'], ['usuarios', 'nota TEXT'], ['usuarios', 'nota_creado INTEGER'], ['usuarios', 'instantanea TEXT'], ['usuarios', 'priv_estados TEXT'], ['vistas', 'reaccion TEXT'], ['usuarios', 'instantanea_creado INTEGER'],
     ['chats', 'foto TEXT'], ['mensajes', 'responde_a INTEGER'], ['mensajes', 'una_vez INTEGER NOT NULL DEFAULT 0'], ['mensajes', 'borrado INTEGER NOT NULL DEFAULT 0'],
-    ['mensajes', 'archivo TEXT'], ['mensajes', 'archivo_nombre TEXT'], ['mensajes', 'archivo_mime TEXT'], ['mensajes', 'archivo_tipo TEXT'], ['mensajes', 'archivo_tam INTEGER'], ['mensajes', 'sticker INTEGER']]) {
+    ['mensajes', 'archivo TEXT'], ['mensajes', 'archivo_nombre TEXT'], ['mensajes', 'archivo_mime TEXT'], ['mensajes', 'archivo_tipo TEXT'], ['mensajes', 'archivo_tam INTEGER'], ['mensajes', 'sticker INTEGER'], ['instantaneas', "audiencia TEXT NOT NULL DEFAULT 'amigos'"]]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
 }
 const q = (sql) => db.prepare(sql);
@@ -146,6 +146,11 @@ const contactosDe = (uid) => q('SELECT DISTINCT m2.usuario_id id FROM miembros m
     .all(uid, uid).map(r => r.id);
 // 🔒 ¿Puede [quien] ver los estados de [dueno]? todos = mis chats · contactos = solo mis contactos guardados
 //    excepto = mis chats menos los elegidos · solo = solo los elegidos
+// 📸 ¿Puede [quien] ver esta instantánea? amigos = según privacidad de estados · contactos = solo mis contactos guardados
+function puedeVerInst(i, quien) {
+    if (i.audiencia === 'contactos') return i.usuario_id === quien || !!q('SELECT 1 FROM contactos WHERE usuario_id = ? AND contacto_id = ?').get(i.usuario_id, quien);
+    return puedeVerEstados(i.usuario_id, quien);
+}
 function puedeVerEstados(dueno, quien) {
     if (dueno === quien) return true;
     const modo = q('SELECT priv_estados p FROM usuarios WHERE id = ?').get(dueno)?.p || 'todos';
@@ -822,18 +827,20 @@ ruta('POST', '/api/estados/(\\d+)/borrar', ({ yo, params }) => {
     return { ok: true };
 });
 // ---------- 📸 Instantáneas (como Instagram): foto rápida, sin editar, se borra al verla y dura 24 h ----------
-const instParaApp = (i) => ({ id: i.id, foto: i.foto, texto: i.texto || '', creado: i.creado });
+const instParaApp = (i) => ({ id: i.id, foto: i.foto, texto: i.texto || '', creado: i.creado, audiencia: i.audiencia || 'amigos' });
 ruta('POST', '/api/instantaneas', ({ yo, cuerpo }) => {
     const foto = cuerpo.foto_subida ? tomarSubida(cuerpo.foto_subida, yo, 'foto').url : guardarFoto(cuerpo.foto);
-    const r = q('INSERT INTO instantaneas (usuario_id, foto, texto, creado) VALUES (?,?,?,?)').run(yo.id, foto, String(cuerpo.texto ?? '').trim().slice(0, 80) || null, ahora());
-    for (const uid of contactosDe(yo.id)) if (puedeVerEstados(yo.id, uid)) avisar(uid, { tipo: 'instantanea', de: yo.id });
+    const audiencia = cuerpo.audiencia === 'contactos' ? 'contactos' : 'amigos';
+    const r = q('INSERT INTO instantaneas (usuario_id, foto, texto, creado, audiencia) VALUES (?,?,?,?,?)').run(yo.id, foto, String(cuerpo.texto ?? '').trim().slice(0, 80) || null, ahora(), audiencia);
+    const nueva = q('SELECT * FROM instantaneas WHERE id = ?').get(r.lastInsertRowid);
+    for (const uid of contactosDe(yo.id)) if (puedeVerInst(nueva, uid)) avisar(uid, { tipo: 'instantanea', de: yo.id });
     return { instantanea: instParaApp(q('SELECT * FROM instantaneas WHERE id = ?').get(r.lastInsertRowid)) };
 });
 ruta('GET', '/api/instantaneas', ({ yo }) => {
     // Las que me mandaron y todavía no he visto (de más vieja a más nueva, como una pila)
     const recibidas = q(`SELECT i.* FROM instantaneas i WHERE i.usuario_id != ? AND i.creado > ?
         AND NOT EXISTS (SELECT 1 FROM inst_vistas v WHERE v.inst_id = i.id AND v.usuario_id = ?) ORDER BY i.id`).all(yo.id, ahora() - DIA, yo.id)
-        .filter(i => puedeVerEstados(i.usuario_id, yo.id))
+        .filter(i => puedeVerInst(i, yo.id))
         .map(i => ({ ...instParaApp(i), de: publico(q('SELECT * FROM usuarios WHERE id = ?').get(i.usuario_id)) }));
     const mias = q('SELECT * FROM instantaneas WHERE usuario_id = ? AND creado > ? ORDER BY id DESC').all(yo.id, ahora() - DIA).map(i => ({ ...instParaApp(i),
         vistos: q('SELECT v.reaccion, v.creado, u.* FROM inst_vistas v JOIN usuarios u ON u.id = v.usuario_id WHERE v.inst_id = ? ORDER BY v.creado DESC').all(i.id)
@@ -842,7 +849,7 @@ ruta('GET', '/api/instantaneas', ({ yo }) => {
 });
 function instAjena(yo, id) {
     const i = q('SELECT * FROM instantaneas WHERE id = ?').get(parseInt(id, 10) || 0);
-    if (!i || i.creado < ahora() - DIA || i.usuario_id === yo.id || !puedeVerEstados(i.usuario_id, yo.id)) falla(404, 'Esa instantánea ya no existe');
+    if (!i || i.creado < ahora() - DIA || i.usuario_id === yo.id || !puedeVerInst(i, yo.id)) falla(404, 'Esa instantánea ya no existe');
     return i;
 }
 ruta('POST', '/api/instantaneas/(\\d+)/visto', ({ yo, params, cuerpo }) => {
