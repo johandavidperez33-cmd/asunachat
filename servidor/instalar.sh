@@ -60,11 +60,11 @@ if command -v caddy >/dev/null || ! ss -ltn | grep -qE ':(80|443) '; then
     curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
     apt-get update -qq && apt-get install -y -qq caddy >/dev/null
   fi
+  cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.antes-asunachat 2>/dev/null || true
   grep -q "$DOMINIO" /etc/caddy/Caddyfile 2>/dev/null || {
     # Solo se limpia el ejemplo que trae Caddy recién instalado; una configuración que ya existía no se toca
     [ "$NUEVO" = 1 ] && : > /etc/caddy/Caddyfile
     printf '\n%s {\n    reverse_proxy 127.0.0.1:8200\n}\n' "$DOMINIO" >> /etc/caddy/Caddyfile; }
-  cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.antes-asunachat 2>/dev/null || true
   caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 || { echo "❌ El Caddyfile quedó mal; vuelvo al de antes"; cp /etc/caddy/Caddyfile.antes-asunachat /etc/caddy/Caddyfile; exit 1; }
   systemctl reload caddy 2>/dev/null || systemctl restart caddy
   DIRECCION="https://$DOMINIO"
