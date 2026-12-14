@@ -15,8 +15,11 @@ const DATOS = process.env.DATOS || path.join(__dirname, 'datos');
 const FOTOS = path.join(DATOS, 'fotos');
 const MAX_FOTO = 3 * 1024 * 1024;      // 3 MB por foto
 const MAX_TEXTO = 4000;                // letras por mensaje
-const MAX_CUERPO = 5 * 1024 * 1024;    // tamaño máximo de una petición
+const MAX_ARCHIVO = 20 * 1024 * 1024;  // 20 MB por video, audio o documento
+const MAX_CUERPO = 30 * 1024 * 1024;   // tamaño máximo de una petición (el archivo llega en base64)
+const ARCHIVOS = path.join(DATOS, 'archivos');
 fs.mkdirSync(FOTOS, { recursive: true });
+fs.mkdirSync(ARCHIVOS, { recursive: true });
 
 // ---------- 🗄️ Base de datos ----------
 const db = new DatabaseSync(path.join(DATOS, 'asunachat.db'));
@@ -51,7 +54,8 @@ CREATE TABLE IF NOT EXISTS vistas (
 `);
 // Columnas nuevas (si la base ya existía, se agregan sin borrar nada)
 for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez INTEGER'], ['usuarios', 'info TEXT'],
-    ['chats', 'foto TEXT'], ['mensajes', 'responde_a INTEGER'], ['mensajes', 'borrado INTEGER NOT NULL DEFAULT 0']]) {
+    ['chats', 'foto TEXT'], ['mensajes', 'responde_a INTEGER'], ['mensajes', 'borrado INTEGER NOT NULL DEFAULT 0'],
+    ['mensajes', 'archivo TEXT'], ['mensajes', 'archivo_nombre TEXT'], ['mensajes', 'archivo_mime TEXT'], ['mensajes', 'archivo_tipo TEXT'], ['mensajes', 'archivo_tam INTEGER']]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
 }
 const q = (sql) => db.prepare(sql);
@@ -117,15 +121,16 @@ function mensajeParaApp(m) {
     let resp = null;
     if (m.responde_a) {
         const r = q('SELECT m.*, u.nombre FROM mensajes m LEFT JOIN usuarios u ON u.id = m.usuario_id WHERE m.id = ?').get(m.responde_a);
-        if (r) resp = { id: r.id, nombre: r.nombre || '', texto: r.borrado ? '🚫 Mensaje eliminado' : (r.texto || (r.foto ? '📷 Foto' : '')) };
+        if (r) resp = { id: r.id, nombre: r.nombre || '', texto: r.borrado ? '🚫 Mensaje eliminado' : (r.texto || (r.foto ? '📷 Foto' : r.archivo ? '📎 ' + (r.archivo_nombre || 'Archivo') : '')) };
     }
     return { id: m.id, chat: m.chat_id, de: u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null },
         texto: m.borrado ? '' : (m.texto || ''), foto: m.borrado ? null : (m.foto || null), borrado: !!m.borrado,
+        archivo: (m.archivo && !m.borrado) ? { url: m.archivo, nombre: m.archivo_nombre || 'archivo', mime: m.archivo_mime || '', tipo: m.archivo_tipo || 'documento', tam: m.archivo_tam || 0 } : null,
         responde: resp, sistema: !!m.sistema, creado: m.creado };
 }
-function guardarMensaje(chatId, usuarioId, texto, foto, sistema = 0, respondeA = null) {
-    const r = q('INSERT INTO mensajes (chat_id, usuario_id, texto, foto, sistema, responde_a, creado) VALUES (?,?,?,?,?,?,?)')
-        .run(chatId, usuarioId, texto, foto, sistema, respondeA, ahora());
+function guardarMensaje(chatId, usuarioId, texto, foto, sistema = 0, respondeA = null, arch = null) {
+    const r = q('INSERT INTO mensajes (chat_id, usuario_id, texto, foto, sistema, responde_a, archivo, archivo_nombre, archivo_mime, archivo_tipo, archivo_tam, creado) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(chatId, usuarioId, texto, foto, sistema, respondeA, arch?.url ?? null, arch?.nombre ?? null, arch?.mime ?? null, arch?.tipo ?? null, arch?.tam ?? null, ahora());
     const m = mensajeParaApp(q('SELECT * FROM mensajes WHERE id = ?').get(r.lastInsertRowid));
     avisarChat(chatId, { tipo: 'mensaje', mensaje: m });
     return m;
@@ -282,11 +287,24 @@ ruta('GET', '/api/chats/(\\d+)/mensajes', ({ yo, params, url }) => {
 ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
     const chat = chatDe(params, yo);
     const t = String(cuerpo.texto ?? '').trim().slice(0, MAX_TEXTO);
-    if (!t && !cuerpo.foto) falla(400, 'El mensaje está vacío');
+    if (!t && !cuerpo.foto && !cuerpo.archivo) falla(400, 'El mensaje está vacío');
     const foto = cuerpo.foto ? guardarFoto(cuerpo.foto) : null;
+    // 📎 Video, audio o documento
+    let arch = null;
+    if (cuerpo.archivo) {
+        const datos = Buffer.from(String(cuerpo.archivo), 'base64');
+        if (!datos.length) falla(400, 'El archivo está vacío');
+        if (datos.length > MAX_ARCHIVO) falla(400, 'El archivo es muy pesado (máximo 20 MB)');
+        const nombre = String(cuerpo.nombre || 'archivo').replace(/[\\/\0]/g, '_').slice(0, 120);
+        const ext = (nombre.match(/\.([A-Za-z0-9]{1,8})$/) || [, 'bin'])[1].toLowerCase();
+        const tipo = ['video', 'audio', 'documento'].includes(cuerpo.tipo) ? cuerpo.tipo : 'documento';
+        arch = { url: aleatorio(18) + '.' + ext, nombre, mime: String(cuerpo.mime || '').slice(0, 100), tipo, tam: datos.length };
+        fs.writeFileSync(path.join(ARCHIVOS, arch.url), datos);
+    }
     const resp = parseInt(cuerpo.responde_a, 10) || 0;
     const respondeA = resp && q('SELECT id FROM mensajes WHERE id = ? AND chat_id = ?').get(resp, chat.id) ? resp : null;
-    const m = guardarMensaje(chat.id, yo.id, t, foto, 0, respondeA);
+    const m0 = guardarMensaje(chat.id, yo.id, t, foto, 0, respondeA, arch);
+    const m = m0;
     q('UPDATE miembros SET leido = ? WHERE chat_id = ? AND usuario_id = ?').run(m.id, chat.id, yo.id);
     return { mensaje: m };
 });
@@ -374,8 +392,9 @@ ruta('POST', '/api/mensajes/(\\d+)/borrar', ({ yo, params }) => {
     const m = q('SELECT * FROM mensajes WHERE id = ?').get(parseInt(params[1], 10) || 0);
     if (!m || !miembro(m.chat_id, yo.id) || m.sistema) falla(404, 'Ese mensaje no existe');
     if (m.usuario_id !== yo.id && !esAdmin(m.chat_id, yo.id)) falla(403, 'Solo puedes borrar tus mensajes');
-    q('UPDATE mensajes SET borrado = 1, texto = NULL, foto = NULL WHERE id = ?').run(m.id);
+    q('UPDATE mensajes SET borrado = 1, texto = NULL, foto = NULL, archivo = NULL WHERE id = ?').run(m.id);
     borrarFoto(m.foto);
+    if (m.archivo) fs.rm(path.join(ARCHIVOS, m.archivo), { force: true }, () => {});
     avisarChat(m.chat_id, { tipo: 'borrado', chat: m.chat_id, id: m.id });
     return { ok: true };
 });
@@ -404,7 +423,7 @@ ruta('POST', '/api/chats/(\\d+)/foto', ({ yo, params, cuerpo }) => {
 ruta('POST', '/api/estados', ({ yo, cuerpo }) => {
     const t = String(cuerpo.texto ?? '').trim().slice(0, 300);
     if (!t && !cuerpo.foto) falla(400, 'El estado está vacío');
-    const color = /^#[0-9a-fA-F]{6}$/.test(cuerpo.color || '') ? cuerpo.color : '#E0457B';
+    const color = /^#[0-9a-fA-F]{6}$/.test(cuerpo.color || '') ? cuerpo.color : '#1A1A1A';
     const foto = cuerpo.foto ? guardarFoto(cuerpo.foto) : null;
     const r = q('INSERT INTO estados (usuario_id, foto, texto, color, creado) VALUES (?,?,?,?,?)').run(yo.id, foto, t, color, ahora());
     for (const uid of contactosDe(yo.id)) avisar(uid, { tipo: 'estado', usuario: yo.id });
@@ -473,6 +492,15 @@ const servidor = http.createServer(async (req, res) => {
             const archivo = path.join(FOTOS, foto[1]);
             if (!fs.existsSync(archivo)) return responder(res, 404, { error: 'No existe' });
             res.writeHead(200, { 'Content-Type': foto[2] === 'png' ? 'image/png' : 'image/jpeg', 'Cache-Control': 'public, max-age=31536000' });
+            return fs.createReadStream(archivo).pipe(res);
+        }
+        // 📎 Archivos (videos, audios, documentos): también con nombre aleatorio imposible de adivinar
+        const arch = url.pathname.match(/^\/archivos\/([A-Za-z0-9_-]+\.[a-z0-9]{1,8})$/);
+        if (req.method === 'GET' && arch) {
+            const archivo = path.join(ARCHIVOS, arch[1]);
+            if (!fs.existsSync(archivo)) return responder(res, 404, { error: 'No existe' });
+            const fila = q('SELECT archivo_mime FROM mensajes WHERE archivo = ?').get(arch[1]);
+            res.writeHead(200, { 'Content-Type': fila?.archivo_mime || 'application/octet-stream', 'Content-Length': fs.statSync(archivo).size, 'Cache-Control': 'public, max-age=31536000' });
             return fs.createReadStream(archivo).pipe(res);
         }
         const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || url.searchParams.get('token') || '';

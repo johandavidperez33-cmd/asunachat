@@ -96,7 +96,7 @@ class EstadoActivity : Activity() {
             texto.textSize = 18f; texto.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; texto.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 20), Ui.dp(this, 60))
             texto.setShadowLayer(8f, 0f, 0f, Color.BLACK)
         } else { foto.visibility = View.GONE; foto.setImageDrawable(null)
-            fondo.setBackgroundColor(try { Color.parseColor(e.optString("color", "#E0457B")) } catch (_: Exception) { Ui.ROSA })
+            fondo.setBackgroundColor(try { Color.parseColor(e.optString("color", "#1A1A1A")) } catch (_: Exception) { Ui.PANEL })
             texto.textSize = 28f; texto.gravity = Gravity.CENTER; texto.setPadding(Ui.dp(this, 28), 0, Ui.dp(this, 28), 0)
         }
         texto.text = e.optString("texto")
@@ -119,7 +119,7 @@ class EstadoActivity : Activity() {
 
 /** Publicar una instantánea: texto sobre color o una foto con texto. Dura 24 horas. */
 class NuevoEstadoActivity : Activity() {
-    private val colores = listOf("#E0457B", "#8E5BD6", "#2E9CCA", "#1FA67A", "#E08A2E", "#1A1520")
+    private val colores = listOf("#1A1A1A", "#000000", "#2E2E2E", "#3F3F3F", "#545454", "#6B6B6B")
     private var color = 0
     private var fotoB64: String? = null
     private lateinit var lienzo: FrameLayout

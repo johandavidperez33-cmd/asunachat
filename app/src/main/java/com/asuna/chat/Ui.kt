@@ -26,16 +26,17 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 
-/** Colores y piezas de pantalla de AsunaChat (negro y rosado). */
+/** Colores y piezas de pantalla de AsunaChat (blanco y negro, neutros). */
 object Ui {
-    const val FONDO = 0xFF0E0B12.toInt()
-    const val PANEL = 0xFF1A1520.toInt()
-    const val PANEL2 = 0xFF251D2C.toInt()
-    const val ROSA = 0xFFFF4F9A.toInt()
-    const val ROSA_OSCURO = 0xFF9C2A63.toInt()
-    const val TEXTO = 0xFFF4EEF6.toInt()
-    const val GRIS = 0xFF9A90A3.toInt()
-    const val AZUL = 0xFF53BDEB.toInt()
+    const val FONDO = 0xFF0A0A0A.toInt()
+    const val PANEL = 0xFF141414.toInt()
+    const val PANEL2 = 0xFF222222.toInt()
+    const val ROSA = 0xFFFFFFFF.toInt()          // acento: blanco
+    const val ROSA_OSCURO = 0xFFF2F2F2.toInt()   // burbuja propia: blanca
+    const val NEGRO = 0xFF0A0A0A.toInt()         // texto sobre blanco
+    const val TEXTO = 0xFFF2F2F2.toInt()
+    const val GRIS = 0xFF8C8C8C.toInt()
+    const val AZUL = 0xFF2F80ED.toInt()
     const val VERDE = 0xFF3DDC84.toInt()
     const val ROJO = 0xFFEB5757.toInt()
 
@@ -51,7 +52,7 @@ object Ui {
 
     fun boton(c: Context, t: String, principal: Boolean = true, accion: () -> Unit) = Button(c).apply {
         text = t; isAllCaps = false; textSize = 15f
-        setTextColor(if (principal) Color.WHITE else ROSA)
+        setTextColor(if (principal) NEGRO else ROSA)
         background = fondo(if (principal) ROSA else Color.TRANSPARENT, dp(c, 24).toFloat(), if (principal) 0 else ROSA)
         setPadding(dp(c, 18), dp(c, 10), dp(c, 18), dp(c, 10))
         setOnClickListener { accion() }
@@ -115,8 +116,11 @@ object Ui {
             background = fondo(colorDe(nombre), px / 2f); layoutParams = LinearLayout.LayoutParams(px, px)
         }
     }
-    private val paleta = intArrayOf(0xFFE0457B.toInt(), 0xFF8E5BD6.toInt(), 0xFF2E9CCA.toInt(), 0xFF1FA67A.toInt(), 0xFFE08A2E.toInt(), 0xFFC2410C.toInt())
+    private val paleta = intArrayOf(0xFF3A3A3A.toInt(), 0xFF4A4A4A.toInt(), 0xFF2C2C2C.toInt(), 0xFF555555.toInt(), 0xFF333333.toInt(), 0xFF444444.toInt())
     fun colorDe(s: String) = paleta[Math.abs(s.hashCode()) % paleta.size]
+    private val grises = intArrayOf(0xFFFFFFFF.toInt(), 0xFFD6D6D6.toInt(), 0xFFBDBDBD.toInt(), 0xFFE8E8E8.toInt(), 0xFFC8C8C8.toInt())
+    /** Color del nombre de cada persona en los grupos (tonos claros de gris). */
+    fun colorNombre(s: String) = grises[Math.abs(s.hashCode()) % grises.size]
 
     // ---------- 📷 Fotos elegidas del celular → JPG en base64 (máx. 1280 px) ----------
     fun fotoEnBase64(c: Context, uri: Uri, lado: Int = 1280): String? = try {

@@ -72,9 +72,9 @@ object ServidorLocal {
         mensaje(g.optInt("id"), null, "Asuna 🌸 creó el grupo \"Grupo de prueba 🧪\"", sistema = true)
         mensaje(g.optInt("id"), kirito.optInt("id"), "¡Bienvenidos al grupo de prueba!")
         val hace = ahora() - 3 * 60 * 60 * 1000L
-        lista("estados").put(JSONObject().put("id", nuevoId()).put("usuario", asuna.optInt("id")).put("texto", "¡Hola! Así se ven las instantáneas ✨").put("color", "#E0457B").put("creado", hace).put("vistas", JSONArray()))
-        lista("estados").put(JSONObject().put("id", nuevoId()).put("usuario", asuna.optInt("id")).put("texto", "Toca a la derecha para pasar 👉").put("color", "#8E5BD6").put("creado", hace + 60000).put("vistas", JSONArray()))
-        lista("estados").put(JSONObject().put("id", nuevoId()).put("usuario", yui.optInt("id")).put("texto", "Buenos días 💗").put("color", "#2E9CCA").put("creado", ahora() - 40 * 60000).put("vistas", JSONArray()))
+        lista("estados").put(JSONObject().put("id", nuevoId()).put("usuario", asuna.optInt("id")).put("texto", "¡Hola! Así se ven las instantáneas ✨").put("color", "#1A1A1A").put("creado", hace).put("vistas", JSONArray()))
+        lista("estados").put(JSONObject().put("id", nuevoId()).put("usuario", asuna.optInt("id")).put("texto", "Toca a la derecha para pasar 👉").put("color", "#2E2E2E").put("creado", hace + 60000).put("vistas", JSONArray()))
+        lista("estados").put(JSONObject().put("id", nuevoId()).put("usuario", yui.optInt("id")).put("texto", "Buenos días 💗").put("color", "#3F3F3F").put("creado", ahora() - 40 * 60000).put("vistas", JSONArray()))
         guardar()
     }
 
@@ -95,6 +95,7 @@ object ServidorLocal {
         val o = JSONObject().put("id", m.optInt("id")).put("chat", m.optInt("chat")).put("de", if (u == null) JSONObject.NULL else publico(u))
             .put("texto", if (m.optBoolean("borrado")) "" else m.optString("texto")).put("foto", if (m.optBoolean("borrado") || m.optString("foto").isEmpty()) JSONObject.NULL else m.optString("foto"))
             .put("borrado", m.optBoolean("borrado")).put("sistema", m.optBoolean("sistema")).put("creado", m.optLong("creado")).put("responde", JSONObject.NULL)
+            .put("archivo", m.optJSONObject("archivo")?.takeIf { !m.optBoolean("borrado") } ?: JSONObject.NULL)
         val r = m.optInt("responde_a")
         if (r > 0) cada("mensajes").firstOrNull { it.optInt("id") == r }?.let { x ->
             o.put("responde", JSONObject().put("id", r).put("nombre", usuario(x.optInt("usuario"))?.optString("nombre") ?: "")
@@ -119,9 +120,10 @@ object ServidorLocal {
             .put("sinLeer", sinLeer).put("leidoPorTodos", leidoTodos)
     }
 
-    private fun mensaje(chatId: Int, uid: Int?, texto: String, foto: String? = null, sistema: Boolean = false, respondeA: Int = 0): JSONObject {
+    private fun mensaje(chatId: Int, uid: Int?, texto: String, foto: String? = null, sistema: Boolean = false, respondeA: Int = 0, archivo: JSONObject? = null): JSONObject {
         val m = JSONObject().put("id", nuevoId()).put("chat", chatId).put("usuario", uid ?: 0).put("texto", texto).put("foto", foto ?: "")
             .put("sistema", sistema).put("borrado", false).put("responde_a", respondeA).put("creado", ahora())
+        if (archivo != null) m.put("archivo", archivo)
         lista("mensajes").put(m)
         avisar(JSONObject().put("tipo", "mensaje").put("mensaje", mensajeApp(m)))
         return m
@@ -155,6 +157,7 @@ object ServidorLocal {
                     val t = ultimo.optString("texto").lowercase()
                     val r = when {
                         ultimo.optString("foto").isNotEmpty() -> "¡Qué buena foto! 📸"
+                        ultimo.has("archivo") -> "Recibido 📎 ¡gracias!"
                         Regex("hola|buenas|hey").containsMatchIn(t) -> "¡Hola! 👋 ¿Cómo estás?"
                         "?" in t -> "Buena pregunta… creo que sí 🤔"
                         else -> respuestas.random()
@@ -258,7 +261,7 @@ object ServidorLocal {
             }
             camino == "/api/estados" && metodo == "POST" -> {
                 if (b.optString("texto").isBlank() && !b.has("foto")) throw Api.Error(400, "El estado está vacío")
-                val e = JSONObject().put("id", nuevoId()).put("usuario", uid).put("texto", b.optString("texto").take(300)).put("color", b.optString("color", "#E0457B"))
+                val e = JSONObject().put("id", nuevoId()).put("usuario", uid).put("texto", b.optString("texto").take(300)).put("color", b.optString("color", "#1A1A1A"))
                     .put("foto", if (b.has("foto")) guardarFoto(b.getString("foto")) else "").put("creado", ahora()).put("vistas", JSONArray())
                 lista("estados").put(e)
                 // La gente de prueba lo ve al rato
@@ -307,8 +310,19 @@ object ServidorLocal {
                         JSONObject().put("mensajes", JSONArray(ms.map { mensajeApp(it) }))
                     } else {
                         val t = b.optString("texto").trim().take(4000)
-                        if (t.isEmpty() && !b.has("foto")) throw Api.Error(400, "El mensaje está vacío")
-                        val m = mensaje(id, uid, t, if (b.has("foto")) guardarFoto(b.getString("foto")) else null, respondeA = b.optInt("responde_a"))
+                        if (t.isEmpty() && !b.has("foto") && !b.has("archivo")) throw Api.Error(400, "El mensaje está vacío")
+                        var arch: JSONObject? = null
+                        if (b.has("archivo")) {
+                            val bytes = Base64.decode(b.getString("archivo"), Base64.DEFAULT)
+                            if (bytes.size > 20 * 1024 * 1024) throw Api.Error(400, "El archivo es muy pesado (máximo 20 MB)")
+                            val nombre = b.optString("nombre", "archivo").replace(Regex("[\\\\/]"), "_").take(120)
+                            val ext = Regex("\\.([A-Za-z0-9]{1,8})$").find(nombre)?.groupValues?.get(1)?.lowercase() ?: "bin"
+                            val url = codigo() + codigo() + "." + ext
+                            File(carpetaFotos, url).writeBytes(bytes)
+                            arch = JSONObject().put("url", url).put("nombre", nombre).put("mime", b.optString("mime")).put("tam", bytes.size)
+                                .put("tipo", b.optString("tipo").takeIf { it in listOf("video", "audio", "documento") } ?: "documento")
+                        }
+                        val m = mensaje(id, uid, t, if (b.has("foto")) guardarFoto(b.getString("foto")) else null, respondeA = b.optInt("responde_a"), archivo = arch)
                         miembro(id, uid)?.put("leido", m.optInt("id"))
                         responderDemo(id, m)
                         JSONObject().put("mensaje", mensajeApp(m))

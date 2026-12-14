@@ -1,11 +1,11 @@
 <resources>
     <style name="Tema" parent="android:Theme.Material.NoActionBar">
-        <item name="android:colorPrimary">#FF4F9A</item>
-        <item name="android:colorAccent">#FF4F9A</item>
-        <item name="android:statusBarColor">#0E0B12</item>
-        <item name="android:navigationBarColor">#0E0B12</item>
+        <item name="android:colorPrimary">#FFFFFF</item>
+        <item name="android:colorAccent">#FFFFFF</item>
+        <item name="android:statusBarColor">#0A0A0A</item>
+        <item name="android:navigationBarColor">#0A0A0A</item>
         <item name="android:windowBackground">@color/fondo</item>
-        <item name="android:textColor">#F4EEF6</item>
+        <item name="android:textColor">#F2F2F2</item>
     </style>
     <style name="TemaNegro" parent="Tema">
         <item name="android:windowBackground">@android:color/black</item>
