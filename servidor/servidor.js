@@ -135,7 +135,7 @@ function mensajeParaApp(m) {
     return { id: m.id, chat: m.chat_id, de: u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null },
         texto: m.borrado ? '' : (m.texto || ''), foto: m.borrado ? null : (m.foto || null), borrado: !!m.borrado,
         archivo: (m.archivo && !m.borrado) ? { url: m.archivo, nombre: m.archivo_nombre || 'archivo', mime: m.archivo_mime || '', tipo: m.archivo_tipo || 'documento', tam: m.archivo_tam || 0 } : null,
-        responde: resp, sistema: !!m.sistema, sticker: !!m.sticker && !m.borrado, unaVez: !!m.una_vez && !m.borrado, creado: m.creado, reacciones: reaccionesDe(m.id) };
+        responde: resp, sistema: !!m.sistema, sticker: !!m.sticker && !m.borrado, unaVez: !!m.una_vez && !m.borrado, veces: m.borrado ? 0 : (m.una_vez || 0), creado: m.creado, reacciones: reaccionesDe(m.id) };
 }
 const reaccionesDe = (id) => q('SELECT usuario_id AS usuario, emoji FROM reacciones WHERE mensaje_id = ? ORDER BY rowid').all(id);
 function guardarMensaje(chatId, usuarioId, texto, foto, sistema = 0, respondeA = null, arch = null, sticker = 0, unaVez = 0) {
@@ -319,7 +319,7 @@ ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
     }
     const resp = parseInt(cuerpo.responde_a, 10) || 0;
     const respondeA = resp && q('SELECT id FROM mensajes WHERE id = ? AND chat_id = ?').get(resp, chat.id) ? resp : null;
-    const m0 = guardarMensaje(chat.id, yo.id, t, foto, 0, respondeA, arch, cuerpo.sticker && foto ? 1 : 0, cuerpo.una_vez && foto ? 1 : 0);
+    const m0 = guardarMensaje(chat.id, yo.id, t, foto, 0, respondeA, arch, cuerpo.sticker && foto ? 1 : 0, foto ? Math.min(2, Math.max(0, cuerpo.una_vez === true ? 1 : parseInt(cuerpo.una_vez, 10) || 0)) : 0);
     const m = m0;
     q('UPDATE miembros SET leido = ? WHERE chat_id = ? AND usuario_id = ?').run(m.id, chat.id, yo.id);
     return { mensaje: m };

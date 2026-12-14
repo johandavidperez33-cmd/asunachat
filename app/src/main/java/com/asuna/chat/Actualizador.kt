@@ -72,23 +72,59 @@ object Actualizador {
             act.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${act.packageName}")))
             return
         }
-        Toast.makeText(act, "Descargando la versión nueva…", Toast.LENGTH_SHORT).show()
+        // Ventana con barra de progreso
+        val barra = android.widget.ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; isIndeterminate = true }
+        val texto = Ui.texto(act, "Conectando…", 14f, Ui.GRIS)
+        val col = Ui.columna(act, 22).apply { addView(Ui.texto(act, "⬇️ Descargando AsunaChat", 17f, android.graphics.Color.WHITE, true)); addView(barra, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(act, 14) }); addView(texto) }
+        val dialogo = AlertDialog.Builder(act).setView(col).setCancelable(false).show()
         Thread {
             try {
-                val archivo = File(act.cacheDir, "actualizacion/asunachat.apk")
-                archivo.parentFile?.mkdirs()
-                descargar(BASE + "asunachat.apk", 120000).inputStream.use { entrada ->
-                    archivo.outputStream().use { entrada.copyTo(it) }
+                val con = descargar(BASE + "asunachat.apk", 120000)
+                val total = con.contentLengthLong
+                val pi = act.packageManager.packageInstaller
+                val params = android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                if (total > 0) params.setSize(total)
+                val id = pi.createSession(params)
+                pi.openSession(id).use { sesion ->
+                    sesion.openWrite("asunachat.apk", 0, if (total > 0) total else -1).use { salida ->
+                        con.inputStream.use { entrada ->
+                            val buf = ByteArray(64 * 1024); var leido = 0L; var ultimo = -1
+                            while (true) {
+                                val n = entrada.read(buf); if (n < 0) break
+                                salida.write(buf, 0, n); leido += n
+                                val pct = if (total > 0) (leido * 100 / total).toInt() else -1
+                                if (pct != ultimo) { ultimo = pct; act.runOnUiThread {
+                                    barra.isIndeterminate = pct < 0; if (pct >= 0) barra.progress = pct
+                                    texto.text = (if (pct >= 0) "$pct %  ·  " else "") + String.format("%.1f", leido / 1048576.0) + (if (total > 0) " de " + String.format("%.1f", total / 1048576.0) else "") + " MB"
+                                } }
+                            }
+                        }
+                        sesion.fsync(salida)
+                    }
+                    act.runOnUiThread { barra.isIndeterminate = true; texto.text = "Instalando…" }
+                    val intento = Intent(act, InstaladorReceiver::class.java)
+                    val flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) android.app.PendingIntent.FLAG_MUTABLE else 0)
+                    sesion.commit(android.app.PendingIntent.getBroadcast(act, id, intento, flags).intentSender)
                 }
-                val uri = FileProvider.getUriForFile(act, "${act.packageName}.archivos", archivo)
-                val i = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                act.runOnUiThread { act.startActivity(i) }
+                act.runOnUiThread { act.window.decorView.postDelayed({ try { dialogo.dismiss() } catch (_: Exception) {} }, 1500) }
             } catch (e: Exception) {
-                act.runOnUiThread { Toast.makeText(act, "No pude descargar la actualización: ${e.message}", Toast.LENGTH_LONG).show() }
+                act.runOnUiThread { try { dialogo.dismiss() } catch (_: Exception) {}; Toast.makeText(act, "No pude actualizar: ${e.message}", Toast.LENGTH_LONG).show() }
             }
         }.start()
+    }
+}
+
+/** Recibe la respuesta del instalador: si Android pide confirmar, muestra su ventana. */
+class InstaladorReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(c: android.content.Context, i: Intent) {
+        when (i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999)) {
+            android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                @Suppress("DEPRECATION")
+                val confirmar = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
+                c.startActivity(confirmar.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            android.content.pm.PackageInstaller.STATUS_SUCCESS -> {}
+            else -> Toast.makeText(c, "No se pudo instalar: " + (i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""), Toast.LENGTH_LONG).show()
+        }
     }
 }

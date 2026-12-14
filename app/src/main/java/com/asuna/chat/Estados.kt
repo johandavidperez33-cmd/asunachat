@@ -210,7 +210,7 @@ class NuevoEstadoActivity : Activity() {
         val raiz = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         raiz.addView(Ui.barra(this, "Nueva instantánea").first)
         lienzo = FrameLayout(this).apply { setBackgroundColor(Color.parseColor(colores[0])) }
-        vistaFoto = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; visibility = View.GONE }
+        vistaFoto = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
         lienzo.addView(vistaFoto, FrameLayout.LayoutParams(-1, -1))
         val campo = Ui.campo(this, "Escribe algo…").apply {
             background = null; gravity = Gravity.CENTER; textSize = 26f; setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
@@ -222,7 +222,11 @@ class NuevoEstadoActivity : Activity() {
         abajo.addView(Ui.texto(this, "🎨", 24f).apply { setPadding(0, 0, Ui.dp(context, 16), 0); setOnClickListener {
             color = (color + 1) % colores.size; fotoB64 = null; vistaFoto.visibility = View.GONE; lienzo.setBackgroundColor(Color.parseColor(colores[color]))
         } })
-        abajo.addView(Ui.texto(this, "📷", 24f).apply { setOnClickListener { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 8) } })
+        abajo.addView(Ui.texto(this, "📷", 24f).apply { setPadding(0, 0, Ui.dp(context, 16), 0); setOnClickListener { camara() } })
+        abajo.addView(Ui.texto(this, "🖼️", 24f).apply { setOnClickListener {
+            try { startActivityForResult(Intent(Intent.ACTION_PICK).setDataAndType(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*"), 8) }
+            catch (_: Exception) { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 8) }
+        } })
         abajo.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         abajo.addView(Ui.boton(this, "Publicar") {
             val t = campo.text.toString().trim()
@@ -236,11 +240,24 @@ class NuevoEstadoActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
-        val uri = data?.data ?: return
-        if (req != 8 || res != RESULT_OK) return
+        if (res != RESULT_OK) return
+        val uri = (if (req == 9) fotoCamara else data?.data) ?: return
+        if (req != 8 && req != 9) return
         enFondo({ Ui.fotoEnBase64(this, uri) ?: throw Api.Error(0, "No pude leer esa foto") }) {
             fotoB64 = it; vistaFoto.setImageURI(uri); vistaFoto.visibility = View.VISIBLE; lienzo.setBackgroundColor(Color.BLACK)
+            vistaFoto.alpha = 0f; vistaFoto.scaleX = 1.08f; vistaFoto.scaleY = 1.08f
+            vistaFoto.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320).start()
         }
+    }
+
+    /** 📷 Foto con la cámara a resolución completa (no la miniatura). */
+    private var fotoCamara: android.net.Uri? = null
+    private fun camara() {
+        val f = java.io.File(java.io.File(cacheDir, "adjuntos").apply { mkdirs() }, "historia_${System.currentTimeMillis()}.jpg")
+        fotoCamara = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.archivos", f)
+        val i = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, fotoCamara)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try { startActivityForResult(i, 9) } catch (_: Exception) { Ui.aviso(this, "No encontré la cámara") }
     }
 }
 

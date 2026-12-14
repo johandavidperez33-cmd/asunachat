@@ -175,7 +175,16 @@ class MainActivity : Activity() {
                 "Todavía no estás en ningún grupo.\nToca + para crear uno o unirte con un enlace.")
             else -> pintarChats(ultimosChats)
         }
+        // ✨ Las tarjetas entran una tras otra al cambiar de pestaña
+        if (pestana != pestanaAnimada) {
+            pestanaAnimada = pestana
+            for (i in 0 until lista.childCount) lista.getChildAt(i).apply {
+                alpha = 0f; translationY = Ui.dp(context, 14).toFloat()
+                animate().alpha(1f).translationY(0f).setStartDelay(minOf(i, 10) * 35L).setDuration(240).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            }
+        }
     }
+    private var pestanaAnimada = -1
 
     /** Pestaña Estados: una tarjeta por persona. */
     private fun pintarEstados() {

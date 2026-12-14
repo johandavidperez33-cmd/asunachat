@@ -185,7 +185,10 @@ object Ui {
         val bmp = c.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = muestra }) }
         bmp?.let {
             val esc = minOf(1f, lado.toFloat() / maxOf(it.width, it.height))
-            val final = if (esc < 1f) Bitmap.createScaledBitmap(it, (it.width * esc).toInt(), (it.height * esc).toInt(), true) else it
+            var final = if (esc < 1f) Bitmap.createScaledBitmap(it, (it.width * esc).toInt(), (it.height * esc).toInt(), true) else it
+            val giro = try { c.contentResolver.openInputStream(uri)?.use { s -> android.media.ExifInterface(s).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) } ?: 1 } catch (_: Exception) { 1 }
+            val grados = when (giro) { 6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f }
+            if (grados != 0f) final = Bitmap.createBitmap(final, 0, 0, final.width, final.height, android.graphics.Matrix().apply { postRotate(grados) }, true)
             val out = ByteArrayOutputStream(); final.compress(Bitmap.CompressFormat.JPEG, if (lado >= 2000) 92 else 82, out)
             Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         }

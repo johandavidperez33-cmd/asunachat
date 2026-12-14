@@ -97,7 +97,7 @@ object ServidorLocal {
             .put("texto", if (m.optBoolean("borrado")) "" else m.optString("texto")).put("foto", if (m.optBoolean("borrado") || m.optString("foto").isEmpty()) JSONObject.NULL else m.optString("foto"))
             .put("borrado", m.optBoolean("borrado")).put("sistema", m.optBoolean("sistema")).put("creado", m.optLong("creado")).put("responde", JSONObject.NULL)
             .put("archivo", m.optJSONObject("archivo")?.takeIf { !m.optBoolean("borrado") } ?: JSONObject.NULL)
-            .put("reacciones", reaccionesApp(m)).put("sticker", m.optBoolean("sticker") && !m.optBoolean("borrado")).put("unaVez", m.optBoolean("unaVez") && !m.optBoolean("borrado"))
+            .put("reacciones", reaccionesApp(m)).put("sticker", m.optBoolean("sticker") && !m.optBoolean("borrado")).put("unaVez", m.optInt("veces") > 0 && !m.optBoolean("borrado")).put("veces", if (m.optBoolean("borrado")) 0 else m.optInt("veces"))
         val r = m.optInt("responde_a")
         if (r > 0) cada("mensajes").firstOrNull { it.optInt("id") == r }?.let { x ->
             o.put("responde", JSONObject().put("id", r).put("nombre", usuario(x.optInt("usuario"))?.optString("nombre") ?: "")
@@ -349,7 +349,7 @@ object ServidorLocal {
                             arch = JSONObject().put("url", url).put("nombre", nombre).put("mime", b.optString("mime")).put("tam", bytes.size)
                                 .put("tipo", b.optString("tipo").takeIf { it in listOf("video", "audio", "voz", "documento") } ?: "documento")
                         }
-                        val m = mensaje(id, uid, t, if (b.has("foto")) guardarFoto(b.getString("foto")) else null, respondeA = b.optInt("responde_a"), archivo = arch, sticker = b.optBoolean("sticker") && b.has("foto")).also { it.put("unaVez", b.optBoolean("una_vez") && b.has("foto")) }
+                        val m = mensaje(id, uid, t, if (b.has("foto")) guardarFoto(b.getString("foto")) else null, respondeA = b.optInt("responde_a"), archivo = arch, sticker = b.optBoolean("sticker") && b.has("foto")).also { it.put("veces", if (b.has("foto")) (if (b.optBoolean("una_vez")) 1 else b.optInt("una_vez")).coerceIn(0, 2) else 0) }
                         miembro(id, uid)?.put("leido", m.optInt("id"))
                         responderDemo(id, m)
                         JSONObject().put("mensaje", mensajeApp(m))

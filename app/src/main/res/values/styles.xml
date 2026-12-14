@@ -6,6 +6,14 @@
         <item name="android:navigationBarColor">#0A0A0A</item>
         <item name="android:windowBackground">@color/fondo</item>
         <item name="android:textColor">#F2F2F2</item>
+        <item name="android:windowAnimationStyle">@style/Animaciones</item>
+    </style>
+    <!-- ✨ Transiciones suaves entre pantallas -->
+    <style name="Animaciones" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/entrar</item>
+        <item name="android:activityOpenExitAnimation">@anim/quedarse</item>
+        <item name="android:activityCloseEnterAnimation">@anim/volver</item>
+        <item name="android:activityCloseExitAnimation">@anim/salir</item>
     </style>
     <style name="TemaNegro" parent="Tema">
         <item name="android:windowBackground">@android:color/black</item>

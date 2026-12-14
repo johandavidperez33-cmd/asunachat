@@ -28,6 +28,8 @@
         <activity android:name=".EstadoActivity" android:theme="@style/TemaNegro" />
         <activity android:name=".NuevoEstadoActivity" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".FotoActivity" android:theme="@style/TemaNegro" />
+        <receiver android:name=".InstaladorReceiver" android:exported="false" />
+        <activity android:name=".PreviaActivity" android:theme="@style/TemaNegro" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".VideoActivity" android:theme="@style/TemaNegro" android:configChanges="orientation|screenSize" />
 
         <provider

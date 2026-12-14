@@ -1,0 +1,204 @@
+package com.asuna.chat
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.os.Bundle
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/** 🖼️ Vista previa antes de enviar (como WhatsApp): girar, recortar, dibujar, texto, HD y ver 1 o 2 veces. */
+class PreviaActivity : Activity() {
+    private var base: Bitmap? = null
+    private lateinit var imagen: ImageView
+    private lateinit var lienzo: Dibujo
+    private lateinit var campo: android.widget.EditText
+    private var veces = 0
+    private var hd = true
+    private var recorte = 0          // 0 original · 1 cuadrado · 2 4:5 · 3 9:16
+    private var original: Bitmap? = null
+    private val nombresRecorte = listOf("Original", "1:1", "4:5", "9:16")
+
+    /** Capa para dibujar con el dedo encima de la foto. */
+    inner class Dibujo(c: android.content.Context) : View(c) {
+        val trazos = mutableListOf<Pair<Path, Int>>()
+        var color = Color.WHITE
+        var activo = false
+        private val pincel = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = Ui.dp(c, 5).toFloat(); strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+        override fun onDraw(cv: Canvas) { for ((p, col) in trazos) { pincel.color = col; cv.drawPath(p, pincel) } }
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (!activo) return false
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> trazos.add(Path().apply { moveTo(e.x, e.y) } to color)
+                MotionEvent.ACTION_MOVE -> trazos.lastOrNull()?.first?.lineTo(e.x, e.y)
+            }
+            invalidate(); return true
+        }
+        fun grosor() = pincel.strokeWidth
+    }
+
+    override fun onCreate(s: Bundle?) {
+        super.onCreate(s)
+        Api.iniciar(this)
+        val uri = intent.data ?: return finish()
+        val esVideo = intent.getBooleanExtra("video", false)
+        veces = intent.getIntExtra("veces", 0)
+        val raiz = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+
+        if (esVideo) {
+            val v = android.widget.VideoView(this)
+            raiz.addView(v, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+            v.setVideoURI(uri); v.setOnPreparedListener { it.isLooping = true; v.start() }
+            v.setOnErrorListener { _, _, _ -> Ui.aviso(this, "No pude mostrar este video"); true }
+        } else {
+            imagen = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+            raiz.addView(imagen, FrameLayout.LayoutParams(-1, -1))
+            lienzo = Dibujo(this)
+            raiz.addView(lienzo, FrameLayout.LayoutParams(-1, -1))
+            enFondo({ cargar(uri) }) { b -> original = b; base = b; imagen.setImageBitmap(b); imagen.alpha = 0f; imagen.animate().alpha(1f).setDuration(250).start() }
+        }
+
+        // Barra de arriba: cerrar + herramientas
+        val arriba = Ui.fila(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 10), Ui.dp(context, 30), Ui.dp(context, 10), Ui.dp(context, 10))
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xAA000000.toInt(), 0))
+        }
+        arriba.addView(herramienta("✕") { setResult(RESULT_CANCELED); finish() })
+        arriba.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        val colores = Ui.fila(this).apply { visibility = View.GONE; gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 6), 0, 0) }
+        if (!esVideo) {
+            val hdBtn = herramienta("HD") { }
+            hdBtn.setOnClickListener { hd = !hd; hdBtn.alpha = if (hd) 1f else 0.45f; Ui.aviso(this, if (hd) "Alta calidad" else "Calidad normal (pesa menos)") }
+            arriba.addView(hdBtn)
+            val recBtn = herramienta("⛶") { }
+            recBtn.setOnClickListener { recorte = (recorte + 1) % 4; aplicarRecorte(); Ui.aviso(this, "Recorte: " + nombresRecorte[recorte]) }
+            arriba.addView(recBtn)
+            arriba.addView(herramienta("⟳") { girar() })
+            val lapiz = herramienta("✎") { }
+            lapiz.setOnClickListener {
+                lienzo.activo = !lienzo.activo; lapiz.alpha = if (lienzo.activo) 1f else 0.6f
+                colores.visibility = if (lienzo.activo) View.VISIBLE else View.GONE
+                if (lienzo.activo) Ui.aviso(this, "Dibuja con el dedo")
+            }
+            lapiz.alpha = 0.6f
+            arriba.addView(lapiz)
+            arriba.addView(herramienta("↶") { lienzo.trazos.removeLastOrNull(); lienzo.invalidate() })
+            for (c in listOf(Color.WHITE, Color.BLACK, 0xFFFF3B30.toInt(), 0xFFFFCC00.toInt(), 0xFF34C759.toInt(), 0xFF0A84FF.toInt(), 0xFFFF6FAE.toInt(), 0xFFAF52DE.toInt())) {
+                colores.addView(View(this).apply {
+                    background = Ui.fondo(c, Ui.dp(context, 13).toFloat(), Color.WHITE)
+                    setOnClickListener { lienzo.color = c; for (i in 0 until colores.childCount) colores.getChildAt(i).animate().scaleX(1f).scaleY(1f).start(); animate().scaleX(1.3f).scaleY(1.3f).start() }
+                }, LinearLayout.LayoutParams(Ui.dp(this, 26), Ui.dp(this, 26)).apply { setMargins(Ui.dp(this@PreviaActivity, 5), 0, Ui.dp(this@PreviaActivity, 5), 0) })
+            }
+        }
+        val cabeza = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(arriba, LinearLayout.LayoutParams(-1, -2)); addView(colores, LinearLayout.LayoutParams(-1, -2)) }
+        raiz.addView(cabeza, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+
+        // Abajo: texto + 1/2 veces + enviar
+        val abajo = Ui.fila(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 18))
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xCC000000.toInt(), 0))
+        }
+        campo = Ui.campo(this, "Añade un comentario…").apply {
+            setText(intent.getStringExtra("texto") ?: ""); maxLines = 4
+            background = Ui.fondo(0xCC1C1C1E.toInt(), Ui.dp(context, 22).toFloat()); setPadding(Ui.dp(context, 16), Ui.dp(context, 11), Ui.dp(context, 16), Ui.dp(context, 11))
+        }
+        abajo.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
+        if (!esVideo) {
+            val vecesBtn = Ui.texto(this, "", 15f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; background = Ui.fondo(0xCC1C1C1E.toInt(), Ui.dp(context, 22).toFloat())
+            }
+            fun pintarVeces() { vecesBtn.text = when (veces) { 1 -> "①"; 2 -> "②"; else -> "∞" }; vecesBtn.setTextColor(if (veces > 0) Ui.NEGRO else Color.WHITE)
+                vecesBtn.background = Ui.fondo(if (veces > 0) Color.WHITE else 0xCC1C1C1E.toInt(), Ui.dp(this, 22).toFloat()) }
+            pintarVeces()
+            vecesBtn.setOnClickListener {
+                veces = (veces + 1) % 3; pintarVeces()
+                vecesBtn.animate().scaleX(1.2f).scaleY(1.2f).setDuration(90).withEndAction { vecesBtn.animate().scaleX(1f).scaleY(1f).setDuration(90).start() }.start()
+                Ui.aviso(this, when (veces) { 1 -> "Se podrá ver 1 vez"; 2 -> "Se podrá ver 2 veces"; else -> "Foto normal" })
+            }
+            abajo.addView(vecesBtn, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply { leftMargin = Ui.dp(this@PreviaActivity, 8) })
+        }
+        val enviar = FrameLayout(this).apply {
+            background = Ui.fondo(Color.WHITE, Ui.dp(context, 25).toFloat())
+            addView(Ui.icono(context, R.drawable.ic_enviar, Ui.NEGRO, 24), FrameLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24), Gravity.CENTER))
+            setOnClickListener { listo(esVideo) }
+        }
+        abajo.addView(enviar, LinearLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 50)).apply { leftMargin = Ui.dp(this@PreviaActivity, 8) })
+        raiz.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        setContentView(raiz)
+        abajo.translationY = Ui.dp(this, 80).toFloat(); abajo.animate().translationY(0f).setDuration(260).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+    }
+
+    private fun herramienta(t: String, hacer: () -> Unit) = Ui.texto(this, t, 20f, Color.WHITE, true).apply {
+        gravity = Gravity.CENTER; background = Ui.fondo(0x66000000, Ui.dp(context, 21).toFloat())
+        layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 42), Ui.dp(context, 42)).apply { leftMargin = Ui.dp(context, 6) }
+        setOnClickListener { hacer() }
+    }
+
+    /** Carga la foto en alta resolución (hasta 4096 px) respetando la rotación de la cámara. */
+    private fun cargar(uri: android.net.Uri): Bitmap {
+        val op = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, op) }
+        var m = 1; while (op.outWidth / m > 4096 * 2 || op.outHeight / m > 4096 * 2) m *= 2
+        var b = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = m }) } ?: throw Api.Error(0, "No pude leer la foto")
+        val giro = try { contentResolver.openInputStream(uri)?.use { android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) } ?: 1 } catch (_: Exception) { 1 }
+        val grados = when (giro) { 6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f }
+        if (grados != 0f) b = Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(grados) }, true)
+        val esc = minOf(1f, 4096f / maxOf(b.width, b.height))
+        return if (esc < 1f) Bitmap.createScaledBitmap(b, (b.width * esc).toInt(), (b.height * esc).toInt(), true) else b
+    }
+
+    private fun girar() {
+        val o = original ?: return
+        original = Bitmap.createBitmap(o, 0, 0, o.width, o.height, Matrix().apply { postRotate(90f) }, true)
+        lienzo.trazos.clear(); lienzo.invalidate()
+        imagen.animate().rotationBy(90f).setDuration(200).withEndAction { imagen.rotation = 0f; aplicarRecorte() }.start()
+    }
+
+    private fun aplicarRecorte() {
+        val o = original ?: return
+        val prop = when (recorte) { 1 -> 1f; 2 -> 4f / 5f; 3 -> 9f / 16f; else -> 0f }
+        base = if (prop == 0f) o else {
+            var w = o.width; var h = (w / prop).toInt()
+            if (h > o.height) { h = o.height; w = (h * prop).toInt() }
+            Bitmap.createBitmap(o, (o.width - w) / 2, (o.height - h) / 2, w, h)
+        }
+        lienzo.trazos.clear(); lienzo.invalidate()
+        imagen.setImageBitmap(base)
+    }
+
+    private fun listo(esVideo: Boolean) {
+        val res = Intent().putExtra("texto", campo.text.toString().trim())
+        if (esVideo) { setResult(RESULT_OK, res.setData(intent.data).putExtra("video", true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish(); return }
+        val b = base ?: return
+        Ui.aviso(this, "Preparando…")
+        val trazos = lienzo.trazos.toList(); val grosor = lienzo.grosor()
+        val inversa = Matrix().also { imagen.imageMatrix.invert(it) }
+        enFondo({
+            var final = b.copy(Bitmap.Config.ARGB_8888, true)
+            if (trazos.isNotEmpty()) {
+                val cv = Canvas(final)
+                val esc = FloatArray(9).also { inversa.getValues(it) }[0]
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = grosor * esc; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+                for ((path, col) in trazos) { p.color = col; cv.drawPath(Path(path).apply { transform(inversa) }, p) }
+            }
+            if (!hd) { val e = minOf(1f, 1600f / maxOf(final.width, final.height)); if (e < 1f) final = Bitmap.createScaledBitmap(final, (final.width * e).toInt(), (final.height * e).toInt(), true) }
+            val f = java.io.File(cacheDir, "previa_${System.currentTimeMillis()}.jpg")
+            var calidad = if (hd) 95 else 85
+            do { f.outputStream().use { final.compress(Bitmap.CompressFormat.JPEG, calidad, it) }; calidad -= 7 } while (f.length() > 11L * 1024 * 1024 && calidad > 50)
+            f.absolutePath
+        }) { ruta -> setResult(RESULT_OK, res.putExtra("archivo", ruta).putExtra("veces", veces)); finish() }
+    }
+
+    override fun finish() { super.finish(); overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out) }
+}

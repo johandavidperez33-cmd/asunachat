@@ -35,7 +35,9 @@ servidor.listen(0, async () => {
             revisar((await api('POST', '/api/reportar', { tipo: 'usuario', id: 99999 }, b.token)).codigo === 404, 'reportar algo que no existe');
             const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
             const f = await api('POST', `/api/chats/${g.chat.id}/mensajes`, { foto: png, una_vez: true }, a.token);
-            revisar(f.mensaje && f.mensaje.unaVez === true, 'foto de una vez');
+            revisar(f.mensaje && f.mensaje.unaVez === true && f.mensaje.veces === 1, 'foto de una vez');
+            const f2 = await api('POST', `/api/chats/${g.chat.id}/mensajes`, { foto: png, una_vez: 2 }, a.token);
+            revisar(f2.mensaje && f2.mensaje.veces === 2, 'foto de dos veces');
             revisar((await api('GET', `/api/chats/${g.chat.id}`, null, b.token)).invitacion, 'miembro ve el enlace del grupo');
         }
         // 🚫 Bloqueo
