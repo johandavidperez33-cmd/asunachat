@@ -61,7 +61,8 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         hayMas = false
         pagina = 0
         estado = ""
-        if (activa && (lista.isEmpty() || lista in Catalogos.remotos)) {
+        val destino = BusquedaYouTube.proveedor(lista, buscar.text.toString())
+        if (destino == null && activa && (lista.isEmpty() || lista in Catalogos.remotos)) {
             val texto = buscar.text.toString().trim()
             if (texto.isEmpty() && lista == Catalogos.APPLE) estado = "Escribe un artista, canción o álbum"
             else if (texto.length == 1) estado = "Escribe al menos dos caracteres"
@@ -99,6 +100,15 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 pintar()
             }
         }
+    }
+
+    private fun youtube(nombre: String) {
+        val q = buscar.text.toString().trim()
+        if (q.isEmpty()) return
+        if (ServicioMusica.enLlamada) return Ui.aviso(a, "Termina la llamada para escuchar música")
+        ServicioMusica.interrumpir()
+        a.startActivity(Intent(a, YouTubeActivity::class.java)
+            .putExtra("consulta", q).putExtra("musica", nombre == BusquedaYouTube.MUSICA))
     }
 
     private fun externo(url: String) {
@@ -145,7 +155,11 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         })
         buscar.setSingleLine()
         buscar.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
-        buscar.setOnEditorActionListener { v, _, _ ->
+        buscar.setOnEditorActionListener { v, action, event ->
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH &&
+                (event?.keyCode != android.view.KeyEvent.KEYCODE_ENTER ||
+                    event.action != android.view.KeyEvent.ACTION_UP)) return@setOnEditorActionListener false
+            BusquedaYouTube.proveedor(lista, v.text.toString())?.let { youtube(it) }
             a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
                 .hideSoftInputFromWindow(v.windowToken, 0)
             true
@@ -163,8 +177,13 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private fun leer(key: String) = prefs.getStringSet(key, emptySet()).orEmpty()
     private fun seleccionar(key: String) {
         lista = key
+        buscar.hint = when (key) {
+            "", BusquedaYouTube.VIDEO -> "Buscar en YouTube"
+            BusquedaYouTube.MUSICA -> "Buscar en YouTube Music"
+            else -> "Canción, artista o álbum"
+        }
         filtros.removeAllViews()
-        for (k in listOf("", "fav", Catalogos.RADIO, Catalogos.APPLE, Catalogos.AUDIUS, Catalogos.LIBRE, "local") + listas()) {
+        for (k in listOf("", BusquedaYouTube.VIDEO, BusquedaYouTube.MUSICA, "fav", Catalogos.RADIO, Catalogos.APPLE, Catalogos.AUDIUS, Catalogos.LIBRE, "local") + listas()) {
             val nombre = when (k) {
                 "" -> "Explorar"
                 "local" -> "Mi música"
@@ -220,20 +239,32 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         val ids = leer(lista)
         val fav = leer("fav")
         val q = buscar.text.toString().trim()
+        val destino = BusquedaYouTube.proveedor(lista, q)
         val cola = when (lista) {
+            BusquedaYouTube.VIDEO, BusquedaYouTube.MUSICA -> emptyList()
             "" -> (red + biblioteca.filter { it.coincide(q) } + libres.filter { it.coincide(q) }).distinctBy { it.url }
             "local" -> biblioteca.filter { it.url.startsWith("content:") && it.coincide(q) }
             Catalogos.LIBRE -> libres.filter { it.coincide(q) }
             in Catalogos.remotos -> red.toList()
             else -> biblioteca.filter { it.url in ids && it.coincide(q) }
         }
+        if (destino != null) {
+            val otro = if (destino == BusquedaYouTube.VIDEO) BusquedaYouTube.MUSICA else BusquedaYouTube.VIDEO
+            resultados.addView(accion("Buscar en $destino", true) { youtube(destino) }, LayoutParams(-1, -2))
+            resultados.addView(accion("Buscar en $otro") { youtube(otro) }, LayoutParams(-1, -2))
+        } else if (lista == BusquedaYouTube.VIDEO || lista == BusquedaYouTube.MUSICA) {
+            resultados.addView(Ui.texto(a, "Escribe una canción o artista y pulsa Buscar.", 15f))
+        }
         if (q.isNotBlank() && (lista.isEmpty() || lista in Catalogos.remotos)) {
             val links = Ui.fila(a)
             Catalogos.enlaces(q).forEach { (nombre, url) ->
-                links.addView(accion("$nombre ↗") { externo(url) })
+                if (nombre == BusquedaYouTube.VIDEO || nombre == BusquedaYouTube.MUSICA)
+                    { if (destino == null) links.addView(accion(nombre) { youtube(nombre) }) }
+                else links.addView(accion("$nombre ↗") { externo(url) })
             }
             resultados.addView(HorizontalScrollView(a).apply { addView(links) })
         }
+        if (destino != null && cola.isNotEmpty()) resultados.addView(Ui.texto(a, "En tu biblioteca e Incompetech", 13f, Ui.GRIS))
         if (estado.isNotEmpty()) {
             resultados.addView(Ui.fila(a).apply {
                 addView(Ui.texto(a, estado, 13f, Ui.GRIS), LayoutParams(0, -2, 1f))
@@ -248,11 +279,11 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 seleccionar("")
             })
         })
-        if (cola.isEmpty() && estado.isEmpty()) resultados.addView(Ui.texto(a, "No hay canciones aquí", 16f, Ui.GRIS))
+        if (cola.isEmpty() && estado.isEmpty() && resultados.childCount == 0) resultados.addView(Ui.texto(a, "No hay canciones aquí", 16f, Ui.GRIS))
         val pos = scroll.firstVisiblePosition
         val top = scroll.getChildAt(0)?.top ?: 0
         scroll.adapter = object : BaseAdapter() {
-            override fun getCount() = cola.size + 1
+            override fun getCount() = if (cola.isEmpty()) 0 else cola.size + 1
             override fun getItem(position: Int) = cola.getOrNull(position)
             override fun getItemId(position: Int) = position.toLong()
             override fun getView(i: Int, reciclada: View?, parent: android.view.ViewGroup): View {
