@@ -288,7 +288,6 @@ class LlamadaActivity : Activity() {
         try { enterPictureInPictureMode(paramsVentanita()) } catch (_: Exception) { }
     }
     override fun onUserLeaveHint() { super.onUserLeaveHint(); if (Build.VERSION.SDK_INT < 31) ventanita() }
-    override fun onBackPressed() { if (puedeVentanita()) ventanita() else super.onBackPressed() }
     override fun onPictureInPictureModeChanged(enVentana: Boolean, cfg: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(enVentana, cfg)
         // En la ventanita solo se ve el video de la otra persona: sin botones ni textos
@@ -455,5 +454,5 @@ class LlamadaActivity : Activity() {
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { if (entrante && !conectada) colgar() else moveTaskToBack(true) }
+    override fun onBackPressed() { if (entrante && !conectada) colgar() else if (puedeVentanita()) ventanita() else moveTaskToBack(true) }
 }
