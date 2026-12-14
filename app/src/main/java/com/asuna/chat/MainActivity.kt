@@ -198,7 +198,13 @@ class MainActivity : Activity() {
                 if (isFinishing) return@runOnUiThread
                 if (yo == null) { pidiendoTelefono = false; return@runOnUiThread }   // sin conexión: se pregunta la próxima vez
                 Api.yo = yo
-                if (yo.optString("telefono").isNotEmpty()) pidiendoTelefono = false else pedirTelefono(null)
+                val guardado = Api.prefs.getString("miTelefono", "").orEmpty()
+                when {
+                    yo.optString("telefono").isNotEmpty() -> pidiendoTelefono = false
+                    // Ya lo escribió antes: no se vuelve a preguntar; se manda solo (cuando el servidor ya acepte números)
+                    guardado.isNotEmpty() -> Thread { try { Api.yo = Api.post("/api/yo/telefono", "telefono" to guardado).getJSONObject("yo") } catch (_: Exception) { } }.start()
+                    else -> pedirTelefono(null)
+                }
             }
         }.start()
     }
@@ -206,13 +212,16 @@ class MainActivity : Activity() {
         val campo = Ui.campo(this, "Ej. +57 300 123 4567").apply { inputType = android.text.InputType.TYPE_CLASS_PHONE; setText("+57 ") ; setSelection(text.length) }
         Ui.dialogo(this, "📱 Tu número de teléfono", campo, "Guardar", null, subtitulo = error ?: "Ahora AsunaChat usa tu número, como WhatsApp: tus amigos te encuentran con él y puedes entrar con él.", alPrimario = {
             val t = campo.text.toString().trim()
+            if (t.count { it.isDigit() } < 8) { pedirTelefono("⚠️ Escribe tu número completo con el código de país"); return@dialogo }
             Thread {
                 val r = try { Result.success(Api.post("/api/yo/telefono", "telefono" to t).getJSONObject("yo")) } catch (e: Exception) { Result.failure(e) }
                 runOnUiThread {
                     if (isFinishing) return@runOnUiThread
-                    r.onSuccess { Api.yo = it; pidiendoTelefono = false; Ui.aviso(this, "✅ Número guardado") }
-                     .onFailure { e -> if (e is Api.Error && e.codigo == 404) pidiendoTelefono = false   // servidor viejo (aún sin números): no insiste
-                        else pedirTelefono("⚠️ " + (e.message ?: "No se pudo guardar")) }
+                    r.onSuccess { Api.yo = it; Api.prefs.edit().putString("miTelefono", t).apply(); pidiendoTelefono = false; Ui.aviso(this, "✅ Número guardado") }
+                     .onFailure { e -> if (e is Api.Error && (e.codigo == 404 || Api.esCaida(e))) {
+                            // Servidor viejo o caído: se guarda en el celular y se envía solo después (no vuelve a preguntar)
+                            Api.prefs.edit().putString("miTelefono", t).apply(); pidiendoTelefono = false; Ui.aviso(this, "✅ Número guardado")
+                        } else pedirTelefono("⚠️ " + (e.message ?: "No se pudo guardar")) }
                 }
             }.start()
         }).setCancelable(false)

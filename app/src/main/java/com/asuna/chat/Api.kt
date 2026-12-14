@@ -161,7 +161,7 @@ object Api {
         return con to BufferedReader(InputStreamReader(con.inputStream))
     }
 
-    fun cerrarSesion() { prefs.edit().remove("token").remove("yo").apply(); Eventos.parar(); contexto?.let { ServicioConexion.parar(it) } }
+    fun cerrarSesion() { prefs.edit().remove("token").remove("yo").remove("miTelefono").apply(); Eventos.parar(); contexto?.let { ServicioConexion.parar(it) } }
 }
 
 /** Corre [trabajo] en otro hilo y entrega el resultado en la pantalla. Los errores salen como aviso. */
