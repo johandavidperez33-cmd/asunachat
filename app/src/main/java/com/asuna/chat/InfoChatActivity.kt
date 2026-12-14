@@ -1,7 +1,6 @@
 package com.asuna.chat
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -62,11 +61,9 @@ class InfoChatActivity : Activity() {
             opcionesComunes()
             tarjeta().apply {
                 addView(fila(R.drawable.ic_grupo, "Guardar en contactos", android.graphics.Color.WHITE) {
-                    val c = Ui.campo(this@InfoChatActivity, "Nombre para el contacto").apply { setText(o.optString("nombre")) }
-                    AlertDialog.Builder(this@InfoChatActivity).setTitle("📇 Guardar contacto").setView(Ui.columna(this@InfoChatActivity).apply { addView(c) })
-                        .setPositiveButton("Guardar") { _, _ -> enFondo({ Api.post("/api/contactos", "usuario" to o.optString("usuario"), "nombre" to c.text.toString()) }) {
+                    Ui.pedirTexto(this@InfoChatActivity, "📇 Guardar contacto", "Nombre para el contacto", o.optString("nombre")) { t ->
+                        enFondo({ Api.post("/api/contactos", "usuario" to o.optString("usuario"), "nombre" to t) }) {
                             Ui.aviso(this@InfoChatActivity, "📇 Guardado en tus contactos") } }
-                        .setNegativeButton("Cancelar", null).show()
                 })
                 addView(fila(R.drawable.ic_bloquear, if (o.optBoolean("bloqueado")) "Desbloquear a ${o.optString("nombre")}" else "Bloquear a ${o.optString("nombre")}", Ui.ROJO) { AccionesChat.bloquear(this@InfoChatActivity, o) { cargar() } })
                 addView(fila(R.drawable.ic_reportar, "Reportar a ${o.optString("nombre")}", Ui.ROJO) { AccionesChat.reportar(this@InfoChatActivity, "usuario", o.optInt("id"), o.optString("nombre")) })
@@ -100,19 +97,15 @@ class InfoChatActivity : Activity() {
 
         if (puedeEditar) {
             val cambiar = Ui.boton(this, "✏️ Cambiar nombre", false) {
-                val c = Ui.campo(this, "Nombre del grupo").apply { setText(chat.optString("nombre")) }
-                AlertDialog.Builder(this).setView(Ui.columna(this).apply { addView(c) }).setPositiveButton("Guardar") { _, _ ->
-                    enFondo({ Api.post("/api/chats/$chatId/nombre", "nombre" to c.text.toString()) }) { cargar() }
-                }.setNegativeButton("Cancelar", null).show()
+                Ui.pedirTexto(this, "✏️ Nombre del grupo", "Nombre del grupo", chat.optString("nombre")) { t ->
+                    enFondo({ Api.post("/api/chats/$chatId/nombre", "nombre" to t) }) { cargar() } }
             }
             col.addView(cambiar); Ui.margen(cambiar, this, arriba = 16)
         }
         if (puedeAgregar) {
             val agregar = Ui.boton(this, "➕ Agregar persona") {
-                val c = Ui.campo(this, "@usuario o número (+57…)")
-                AlertDialog.Builder(this).setTitle("Agregar al grupo").setView(Ui.columna(this).apply { addView(c) }).setPositiveButton("Agregar") { _, _ ->
-                    enFondo({ Api.post("/api/chats/$chatId/agregar", "usuario" to c.text.toString().trim().removePrefix("@")) }) { cargar() }
-                }.setNegativeButton("Cancelar", null).show()
+                Ui.pedirTexto(this, "➕ Agregar al grupo", "@usuario o número (+57…)", boton = "Agregar", subtitulo = "Escribe su usuario o su número completo") { t ->
+                    enFondo({ Api.post("/api/chats/$chatId/agregar", "usuario" to t.trim().removePrefix("@")) }) { Ui.aviso(this, "✅ Agregado al grupo"); cargar() } }
             }
             col.addView(agregar); Ui.margen(agregar, this, arriba = 18)
         }
@@ -125,23 +118,20 @@ class InfoChatActivity : Activity() {
             tarjeta().apply {
                 addView(Ui.texto(context, "⚙️ Ajustes del grupo (solo admins)", 13f, Ui.GRIS, true))
                 fun quien(v: String) = if (v == "admins") "Solo admins" else "Todos"
-                fun opcion(titulo: String, clave: String, porDefecto: String) {
+                fun opcion(icono: Int, titulo: String, explica: String, clave: String, porDefecto: String) {
                     val actual = aj.optString(clave, porDefecto)
-                    addView(fila(R.drawable.ic_info, "$titulo:  ${quien(actual)}") {
-                        AlertDialog.Builder(this@InfoChatActivity).setTitle(titulo)
-                            .setSingleChoiceItems(arrayOf("Todos los miembros", "Solo admins"), if (actual == "admins") 1 else 0) { d, i ->
-                                d.dismiss(); guardarAjuste(clave to if (i == 1) "admins" else "todos") }.show()
+                    addView(fila(icono, "$titulo:  ${quien(actual)}") {
+                        Ui.elegir(this@InfoChatActivity, titulo, listOf("Todos los miembros" to "Cualquiera del grupo puede hacerlo", "Solo admins" to "Solo los administradores"),
+                            if (actual == "admins") 1 else 0, subtitulo = explica) { i -> guardarAjuste(clave to if (i == 1) "admins" else "todos") }
                     })
                 }
-                opcion("Enviar mensajes", "enviar", "todos")
-                opcion("Editar la info del grupo", "editar", "todos")
-                opcion("Agregar personas", "agregar", "admins")
+                opcion(R.drawable.ic_enviar, "Enviar mensajes", "¿Quién puede escribir en el grupo?", "enviar", "todos")
+                opcion(R.drawable.ic_editar, "Editar la info del grupo", "Nombre, foto y descripción", "editar", "todos")
+                opcion(R.drawable.ic_grupo, "Agregar personas", "¿Quién puede sumar gente al grupo?", "agregar", "admins")
                 val apr = aj.optBoolean("aprobar")
-                addView(fila(R.drawable.ic_info, "Aprobar nuevos miembros:  " + if (apr) "Sí" else "No") {
-                    AlertDialog.Builder(this@InfoChatActivity).setTitle("Aprobar nuevos miembros")
-                        .setMessage("Si lo activas, quien entre con el enlace queda en espera hasta que un admin lo apruebe.")
-                        .setPositiveButton(if (apr) "Desactivar" else "Activar") { _, _ -> guardarAjuste("aprobar" to !apr) }
-                        .setNegativeButton("Cancelar", null).show()
+                addView(fila(R.drawable.ic_leido, "Aprobar nuevos miembros:  " + if (apr) "Sí" else "No") {
+                    Ui.elegir(this@InfoChatActivity, "Aprobar nuevos miembros", listOf("Desactivado" to "Entran directo con el enlace", "Activado" to "Quedan en espera hasta que un admin los apruebe"),
+                        if (apr) 1 else 0) { i -> guardarAjuste("aprobar" to (i == 1)) }
                 })
             }
         }
@@ -160,11 +150,11 @@ class InfoChatActivity : Activity() {
         }
 
         val salir = Ui.boton(this, "🚪 Salir del grupo", false) {
-            AlertDialog.Builder(this).setMessage("¿Salir de \"${chat.optString("nombre")}\"?").setPositiveButton("Salir") { _, _ ->
+            Ui.confirmar(this, "🚪 Salir del grupo", "¿Seguro que quieres salir de \"${chat.optString("nombre")}\"?", "Salir") {
                 enFondo({ Api.post("/api/chats/$chatId/salir") }) {
                     startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)); finish()
                 }
-            }.setNegativeButton("Cancelar", null).show()
+            }
         }
         salir.setTextColor(Ui.ROJO)
         tarjeta().addView(fila(R.drawable.ic_reportar, "Reportar grupo", Ui.ROJO) { AccionesChat.reportar(this, "grupo", chatId, chat.optString("nombre")) })
@@ -249,9 +239,9 @@ class InfoChatActivity : Activity() {
             })
             addView(fila(R.drawable.ic_reenviar, "Enviar por AsunaChat") { enviarPorChat(invitacion) })
             if (admin) addView(fila(R.drawable.ic_refrescar, "Restablecer enlace", Ui.ROJO) {
-                AlertDialog.Builder(this@InfoChatActivity).setMessage("El enlace viejo dejará de servir. ¿Restablecer?").setPositiveButton("Sí") { _, _ ->
+                Ui.confirmar(this@InfoChatActivity, "🔄 Restablecer enlace", "El enlace viejo dejará de servir. ¿Crear uno nuevo?", "Restablecer") {
                     enFondo({ Api.post("/api/chats/$chatId/invitacion") }) { cargar() }
-                }.setNegativeButton("No", null).show()
+                }
             })
         }
     }
@@ -259,20 +249,21 @@ class InfoChatActivity : Activity() {
     private fun enviarPorChat(texto: String): Unit = enFondo({ Api.get("/api/chats").getJSONArray("chats") }) { cs ->
         val lista = (0 until cs.length()).map { cs.getJSONObject(it) }.filter { it.optInt("id") != chatId }
         if (lista.isEmpty()) { Ui.aviso(this, "No tienes otros chats"); return@enFondo }
-        AlertDialog.Builder(this).setTitle("Enviar a…").setItems(lista.map { it.optString("nombre") }.toTypedArray()) { _, i ->
+        Ui.acciones(this, "Enviar a…", lista.map { Triple(if (it.optString("tipo") == "grupo") R.drawable.ic_grupo else R.drawable.ic_chat, it.optString("nombre"), android.graphics.Color.WHITE) }) { i ->
             enFondo({ Api.post("/api/chats/${lista[i].optInt("id")}/mensajes", "texto" to texto) }) { Ui.aviso(this, "✅ Enviado a ${lista[i].optString("nombre")}") }
-        }.show()
+        }
     }
 
     private fun opcionesMiembro(m: JSONObject) {
         val esAdmin = m.optString("rol") == "admin"
-        val items = arrayOf(if (esAdmin) "Quitar de admin" else "⭐ Hacer admin", "🚫 Expulsar")
-        AlertDialog.Builder(this).setTitle(m.optString("nombre")).setItems(items) { _, i ->
+        Ui.acciones(this, m.optString("nombre"), listOf(
+            Triple(R.drawable.ic_estrella, if (esAdmin) "Quitar de admin" else "Hacer admin del grupo", android.graphics.Color.WHITE),
+            Triple(R.drawable.ic_bloquear, "Expulsar del grupo", Ui.ROJO))) { i ->
             if (i == 0) enFondo({ Api.post("/api/chats/$chatId/admin", "usuario_id" to m.optInt("id"), "admin" to !esAdmin) }) { cargar() }
-            else AlertDialog.Builder(this).setMessage("¿Expulsar a ${m.optString("nombre")}?").setPositiveButton("Expulsar") { _, _ ->
+            else Ui.confirmar(this, "🚫 Expulsar", "¿Expulsar a ${m.optString("nombre")} del grupo?", "Expulsar") {
                 enFondo({ Api.post("/api/chats/$chatId/expulsar", "usuario_id" to m.optInt("id")) }) { cargar() }
-            }.setNegativeButton("Cancelar", null).show()
-        }.show()
+            }
+        }
     }
 
     @Deprecated("Deprecated in Java")
