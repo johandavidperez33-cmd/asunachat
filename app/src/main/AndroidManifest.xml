@@ -38,6 +38,7 @@
         <activity android:name=".EstadoActivity" android:theme="@style/TemaNegro" />
         <activity android:name=".NuevoEstadoActivity" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".FotoActivity" android:theme="@style/TemaNegro" />
+        <activity android:name=".InstantaneasActivity" android:theme="@style/TemaNegro" android:screenOrientation="portrait" />
         <receiver android:name=".InstaladorReceiver" android:exported="false" />
         <service android:name=".ServicioConexion" android:exported="false" android:foregroundServiceType="dataSync" />
         <receiver android:name=".AlEncender" android:exported="true">

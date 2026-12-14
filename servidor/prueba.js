@@ -147,6 +147,17 @@ servidor.listen(0, async () => {
         await api('POST', `/api/estados/${eb[0].estados[0].id}/visto`, {}, b.token);
         const ea = (await api('GET', '/api/estados', null, a.token)).estados;
         revisar(ea[0].mio && ea[0].estados[0].vistas?.[0] === 'Beto', 'Ana ve que Beto vio su estado');
+        // 📸 Instantáneas tipo Instagram
+        const ins = await api('POST', '/api/instantaneas', { foto: png.toString('base64'), texto: 'mira' }, a.token);
+        revisar(ins.instantanea?.id, 'Ana manda una instantánea');
+        const ib = (await api('GET', '/api/instantaneas', null, b.token)).recibidas;
+        revisar(ib.length === 1 && ib[0].de?.usuario === 'ana' && ib[0].texto === 'mira', 'Beto tiene la instantánea en su pila');
+        await api('POST', `/api/instantaneas/${ib[0].id}/visto`, { reaccion: '🔥' }, b.token);
+        revisar((await api('GET', '/api/instantaneas', null, b.token)).recibidas.length === 0, 'al verla desaparece de la pila');
+        const im = (await api('GET', '/api/instantaneas', null, a.token)).mias;
+        revisar(im[0]?.vistos?.[0]?.usuario?.usuario === 'beto' && im[0].vistos[0].reaccion === '🔥', 'Ana ve que Beto la vio y reaccionó');
+        revisar((await api('POST', `/api/instantaneas/${ins.instantanea.id}/borrar`, {}, b.token)).codigo === 404, 'otro no puede borrar mi instantánea');
+        revisar((await api('POST', `/api/instantaneas/${ins.instantanea.id}/borrar`, {}, a.token)).ok, 'deshacer la instantánea');
         const d = await api('POST', '/api/registro', { usuario: 'dani', clave: 'secreta4' });
         revisar((await api('GET', '/api/estados', null, d.token)).estados.length === 0, 'un desconocido no ve los estados');
         revisar((await api('POST', `/api/estados/${eb[0].estados[0].id}/visto`, {}, d.token)).codigo === 404, 'un desconocido no puede abrir un estado');
@@ -202,10 +213,9 @@ servidor.listen(0, async () => {
         const chs = await api('GET', '/api/chats', null, b.token);
         revisar(chs.chats.some(c => c.otro?.nota === 'Maratón 🍿'), 'la nota sale en los chats del otro');
         revisar((await api('POST', '/api/yo/nota', { nota: '' }, a.token)).yo?.nota === null, 'quitar nota');
-        const ins = await api('POST', '/api/yo/instantanea', { foto: png.toString('base64') }, a.token);
-        revisar(typeof ins.yo?.instantanea === 'string', 'poner instantánea');
-        revisar((await api('GET', '/api/chats', null, b.token)).chats.some(c => c.otro?.instantanea), 'la instantánea sale en los chats del otro');
-        revisar((await api('POST', '/api/yo/instantanea', {}, a.token)).yo?.instantanea === null, 'quitar instantánea');
+        // (la instantánea vieja encima de la nota se quitó: ahora son las de /api/instantaneas)
+        await api('POST', '/api/yo/instantanea', { foto: png.toString('base64') }, a.token);
+        revisar(!(await api('GET', '/api/chats', null, b.token)).chats.some(c => c.otro?.instantanea), 'ya no sale la instantánea vieja encima de la nota');
         const bm = await api('GET', '/api/buscar?q=hola', null, b.token);
         revisar(Array.isArray(bm.mensajes) && bm.mensajes.length > 0, 'buscar en mensajes');
         revisar((await api('GET', '/api/buscar?q=hola', null, c.token)).mensajes.every(m => m.chat !== p.chat.id), 'no encuentra mensajes de chats ajenos');

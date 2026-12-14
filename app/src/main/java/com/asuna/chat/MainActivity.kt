@@ -40,6 +40,7 @@ class MainActivity : Activity() {
     private val oyente: (JSONObject) -> Unit = { e ->
         when (e.optString("tipo")) {
             "mensaje", "leido", "fuera", "borrado", "presencia", "hola" -> cargarChats()
+            "instantanea" -> cargarInstantaneas()
             "estado" -> cargarHistorias()
         }
     }
@@ -148,6 +149,13 @@ class MainActivity : Activity() {
         }
         raiz.addView(ia, FrameLayout.LayoutParams(-2, Ui.dp(this, 52), Gravity.BOTTOM or Gravity.END).apply {
             rightMargin = Ui.dp(this@MainActivity, 10); bottomMargin = Ui.dp(this@MainActivity, 76) })
+        // 📸 Instantáneas: pila de fotitos (como Instagram). Toca = verlas; sin ninguna = tomar una
+        pila = PilaInstantaneas(this).apply {
+            setOnClickListener { startActivity(Intent(this@MainActivity, InstantaneasActivity::class.java).putExtra("camara", pilaVacia)) }
+            setOnLongClickListener { startActivity(Intent(this@MainActivity, InstantaneasActivity::class.java).putExtra("camara", true)); true }
+        }
+        raiz.addView(pila, FrameLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 72), Gravity.BOTTOM or Gravity.END).apply {
+            rightMargin = Ui.dp(this@MainActivity, 18); bottomMargin = Ui.dp(this@MainActivity, 140) })
         // ✎ y 📷 flotantes de la pestaña Estados (como WhatsApp)
         botonesEstado = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; visibility = View.GONE
@@ -181,7 +189,7 @@ class MainActivity : Activity() {
         Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar() } }
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente) }
 
-    private fun cargar() { cargarHistorias(); cargarChats() }
+    private fun cargar() { cargarHistorias(); cargarChats(); cargarInstantaneas() }
     // 📦 Caché: si el servidor se apaga (al actualizarlo), se siguen viendo los chats y se reintenta solo
     private val cache get() = getSharedPreferences("asunachat_cache", MODE_PRIVATE)
     private var bandaCaida: TextView? = null
@@ -227,6 +235,7 @@ class MainActivity : Activity() {
         }
         filaHistorias.visibility = if (i == 0) View.VISIBLE else View.GONE
         botonesEstado.visibility = if (i == 1) View.VISIBLE else View.GONE
+        pila?.visibility = if (i == 0) View.VISIBLE else View.GONE
         if (cargarAhora) pintarLista()
     }
 
@@ -411,9 +420,14 @@ class MainActivity : Activity() {
     }
 
     private var botonIA: View? = null
+    private var pila: PilaInstantaneas? = null
+    private var pilaVacia = true
+    private fun cargarInstantaneas() { if (Api.esLocal) return
+        enFondo({ Api.get("/api/instantaneas").optJSONArray("recibidas") ?: JSONArray() }, {}) { pilaVacia = it.length() == 0; pila?.pintar(it) } }
     private fun desenfocar(si: Boolean) {
         botonIA?.animate()?.alpha(if (si) 0f else 1f)?.setDuration(150)?.withEndAction { botonIA?.visibility = if (si) View.INVISIBLE else View.VISIBLE }?.start()
         if (!si) botonIA?.visibility = View.VISIBLE
+        pila?.animate()?.alpha(if (si) 0f else 1f)?.setDuration(150)?.start()
         for (i in 0 until raiz.childCount) {
             val v = raiz.getChildAt(i)
             if (v === botonMas || v === abanico) continue
@@ -530,13 +544,13 @@ class MainActivity : Activity() {
         historias.removeAllViews()
         val yo = Api.yo
         val mia = yo.takeIf { !it.isNull("nota") }?.optString("nota")
-        historias.addView(notaCirculo(yo.optString("nombre"), yo.optString("foto").ifEmpty { null }, mia, "Tu nota", true, inst(yo)) { editarNota() })
+        historias.addView(notaCirculo(yo.optString("nombre"), yo.optString("foto").ifEmpty { null }, mia, "Tu nota", true) { editarNota() })
         val vistos = mutableSetOf<Int>()
         for (i in 0 until ultimosChats.length()) {
             val c = ultimosChats.getJSONObject(i)
             val o = c.optJSONObject("otro") ?: continue
             if (c.optString("tipo") == "grupo" || (o.isNull("nota") && inst(o) == null) || !vistos.add(o.optInt("id"))) continue
-            historias.addView(notaCirculo(o.optString("nombre"), o.optString("foto").ifEmpty { null }, o.optString("nota").takeIf { !o.isNull("nota") }, o.optString("nombre").substringBefore(' '), false, inst(o)) {
+            historias.addView(notaCirculo(o.optString("nombre"), o.optString("foto").ifEmpty { null }, o.optString("nota").takeIf { !o.isNull("nota") }, o.optString("nombre").substringBefore(' '), false) {
                 startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", c.optInt("id"))) })
         }
     }
@@ -635,23 +649,6 @@ class MainActivity : Activity() {
         var dialogo: android.app.Dialog? = null
         campo.textSize = 18f
         if (actual.isNotEmpty()) col.addView(Ui.boton(this, "Quitar nota", false) { dialogo?.dismiss(); guardar("") }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 10) })
-        // 📸 Instantánea (foto rápida que dura 24 h)
-        val tengo = inst(Api.yo) != null
-        val filaInst = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 14), 0, 0) }
-        fun redondo(ic: Int, t: String, hacer: () -> Unit) = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setOnClickListener { dialogo?.dismiss(); hacer() }
-            addView(FrameLayout(context).apply { background = Ui.fondo(Color.WHITE, Ui.dp(context, 28).toFloat())
-                addView(Ui.icono(context, ic, Ui.NEGRO, 24), FrameLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24), Gravity.CENTER)) },
-                LinearLayout.LayoutParams(Ui.dp(context, 56), Ui.dp(context, 56)))
-            addView(Ui.texto(context, t, 12f, 0xFFDDDDDD.toInt()).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 6), 0, 0) }) }
-        filaInst.gravity = Gravity.CENTER
-        col.addView(Ui.texto(this, "📸 Instantánea · se borra al verla", 13f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 18), 0, 0) })
-        filaInst.addView(redondo(R.drawable.ic_cam, "Cámara") { startActivityForResult(Intent(this, CamaraActivity::class.java), 31) }, LinearLayout.LayoutParams(0, -2, 1f))
-        filaInst.addView(redondo(R.drawable.ic_img, "Galería") { startActivityForResult(Intent(Intent.ACTION_PICK).setType("image/*"), 31) }, LinearLayout.LayoutParams(0, -2, 1f))
-        col.addView(filaInst)
-        if (tengo) col.addView(Ui.boton(this, "Quitar instantánea", false) { dialogo?.dismiss()
-            enFondo({ Api.post("/api/yo/instantanea").getJSONObject("yo") }) { Api.yo = it; Ui.aviso(this, "Instantánea quitada"); pintarHistorias(ultimasHistorias) } },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 8) })
         dialogo = Ui.dialogo(this, "💭 Tu nota", col, "Compartir", alPrimario = { guardar(campo.text.toString().trim()) })
     }
 

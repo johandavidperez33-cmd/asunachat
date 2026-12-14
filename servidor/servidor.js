@@ -67,6 +67,13 @@ CREATE TABLE IF NOT EXISTS contactos (
 CREATE TABLE IF NOT EXISTS priv_estados (
   usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, otro_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
   PRIMARY KEY (usuario_id, otro_id));
+CREATE TABLE IF NOT EXISTS instantaneas (
+  id INTEGER PRIMARY KEY, usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  foto TEXT NOT NULL, texto TEXT, creado INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS inst_vistas (
+  inst_id INTEGER NOT NULL REFERENCES instantaneas(id) ON DELETE CASCADE,
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, reaccion TEXT, creado INTEGER NOT NULL,
+  PRIMARY KEY (inst_id, usuario_id));
 CREATE TABLE IF NOT EXISTS vistas (
   estado_id INTEGER NOT NULL REFERENCES estados(id) ON DELETE CASCADE,
   usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, creado INTEGER NOT NULL,
@@ -120,8 +127,7 @@ const publico = (u) => u && { id: u.id, usuario: u.usuario, nombre: u.nombre, fo
     enLinea: enLinea(u.id), ultimaVez: u.ultima_vez || null,
     // 💭 Nota (como Instagram): dura 24 h, sale encima de la foto en la lista de chats
     nota: u.nota && u.nota_creado > Date.now() - DIA ? u.nota : null,
-    // 📸 Instantánea (foto rápida como Instagram): dura 24 h, sale encima de la nota
-    instantanea: u.instantanea && u.instantanea_creado > Date.now() - DIA ? u.instantanea : null };
+    instantanea: null };   // (el sistema viejo de instantáneas se reemplazó por /api/instantaneas)
 const DIA = 24 * 60 * 60 * 1000;
 
 // 🖼️ Guarda una foto que llega en base64 (JPG o PNG, máx. 3 MB) y devuelve su nombre
@@ -806,11 +812,58 @@ ruta('POST', '/api/estados/(\\d+)/borrar', ({ yo, params }) => {
     q('DELETE FROM estados WHERE id = ?').run(e.id); borrarFoto(e.foto);
     return { ok: true };
 });
+// ---------- 📸 Instantáneas (como Instagram): foto rápida, sin editar, se borra al verla y dura 24 h ----------
+const instParaApp = (i) => ({ id: i.id, foto: i.foto, texto: i.texto || '', creado: i.creado });
+ruta('POST', '/api/instantaneas', ({ yo, cuerpo }) => {
+    const foto = cuerpo.foto_subida ? tomarSubida(cuerpo.foto_subida, yo, 'foto').url : guardarFoto(cuerpo.foto);
+    const r = q('INSERT INTO instantaneas (usuario_id, foto, texto, creado) VALUES (?,?,?,?)').run(yo.id, foto, String(cuerpo.texto ?? '').trim().slice(0, 80) || null, ahora());
+    for (const uid of contactosDe(yo.id)) if (puedeVerEstados(yo.id, uid)) avisar(uid, { tipo: 'instantanea', de: yo.id });
+    return { instantanea: instParaApp(q('SELECT * FROM instantaneas WHERE id = ?').get(r.lastInsertRowid)) };
+});
+ruta('GET', '/api/instantaneas', ({ yo }) => {
+    // Las que me mandaron y todavía no he visto (de más vieja a más nueva, como una pila)
+    const recibidas = q(`SELECT i.* FROM instantaneas i WHERE i.usuario_id != ? AND i.creado > ?
+        AND NOT EXISTS (SELECT 1 FROM inst_vistas v WHERE v.inst_id = i.id AND v.usuario_id = ?) ORDER BY i.id`).all(yo.id, ahora() - DIA, yo.id)
+        .filter(i => puedeVerEstados(i.usuario_id, yo.id))
+        .map(i => ({ ...instParaApp(i), de: publico(q('SELECT * FROM usuarios WHERE id = ?').get(i.usuario_id)) }));
+    const mias = q('SELECT * FROM instantaneas WHERE usuario_id = ? AND creado > ? ORDER BY id DESC').all(yo.id, ahora() - DIA).map(i => ({ ...instParaApp(i),
+        vistos: q('SELECT v.reaccion, v.creado, u.* FROM inst_vistas v JOIN usuarios u ON u.id = v.usuario_id WHERE v.inst_id = ? ORDER BY v.creado DESC').all(i.id)
+            .map(v => ({ usuario: publico(v), reaccion: v.reaccion || null, creado: v.creado })) }));
+    return { recibidas, mias };
+});
+function instAjena(yo, id) {
+    const i = q('SELECT * FROM instantaneas WHERE id = ?').get(parseInt(id, 10) || 0);
+    if (!i || i.creado < ahora() - DIA || i.usuario_id === yo.id || !puedeVerEstados(i.usuario_id, yo.id)) falla(404, 'Esa instantánea ya no existe');
+    return i;
+}
+ruta('POST', '/api/instantaneas/(\\d+)/visto', ({ yo, params, cuerpo }) => {
+    const i = instAjena(yo, params[1]);
+    const reaccion = String(cuerpo.reaccion ?? '').trim().slice(0, 16) || null;
+    q('INSERT OR REPLACE INTO inst_vistas (inst_id, usuario_id, reaccion, creado) VALUES (?,?,?,?)').run(i.id, yo.id, reaccion, ahora());
+    if (reaccion) guardarMensaje(privadoEntre(yo.id, i.usuario_id).id, yo.id, `${reaccion} Reaccionó a tu instantánea 📸`, null);
+    avisar(i.usuario_id, { tipo: 'instantanea', de: yo.id });
+    return { ok: true };
+});
+ruta('POST', '/api/instantaneas/(\\d+)/responder', ({ yo, params, cuerpo }) => {
+    const i = instAjena(yo, params[1]);
+    const t = String(cuerpo.texto ?? '').trim().slice(0, 2000);
+    if (!t) falla(400, 'Escribe una respuesta');
+    q('INSERT OR IGNORE INTO inst_vistas (inst_id, usuario_id, creado) VALUES (?,?,?)').run(i.id, yo.id, ahora());
+    return { mensaje: guardarMensaje(privadoEntre(yo.id, i.usuario_id).id, yo.id, `↩️ Respondió a tu instantánea 📸\n${t}`, null) };
+});
+ruta('POST', '/api/instantaneas/(\\d+)/borrar', ({ yo, params }) => {
+    const i = q('SELECT * FROM instantaneas WHERE id = ? AND usuario_id = ?').get(parseInt(params[1], 10) || 0, yo.id);
+    if (!i) falla(404, 'Esa instantánea no existe');
+    q('DELETE FROM instantaneas WHERE id = ?').run(i.id); borrarFoto(i.foto);
+    return { ok: true };
+});
+
 // Cada hora se borran los estados de más de 24 h (y sus fotos)
 setInterval(() => {
     for (const e of q('SELECT * FROM estados WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM estados WHERE id = ?').run(e.id); borrarFoto(e.foto); }
     for (const u of q('SELECT id, instantanea FROM usuarios WHERE instantanea IS NOT NULL AND instantanea_creado < ?').all(ahora() - DIA)) {
         q('UPDATE usuarios SET instantanea = NULL WHERE id = ?').run(u.id); borrarFoto(u.instantanea); }
+    for (const i of q('SELECT * FROM instantaneas WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM instantaneas WHERE id = ?').run(i.id); borrarFoto(i.foto); }
 }, 60 * 60 * 1000).unref();
 
 // ---------- 🌐 Servidor HTTP ----------
