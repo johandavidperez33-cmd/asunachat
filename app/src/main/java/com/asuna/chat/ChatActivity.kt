@@ -271,7 +271,7 @@ class ChatActivity : Activity() {
         }
         val pie = Ui.texto(this, estrella(m) + Ui.horaCorta(m.optLong("creado")), 11f, if (m.optBoolean("sticker")) 0xFF9A9A9A.toInt() else (tinta and 0x00FFFFFF) or 0x99000000.toInt()).apply { gravity = Gravity.END; tag = "pie" }
         caja.addView(pie, LinearLayout.LayoutParams(-1, -2))
-        envoltura.addView(caja)
+        envoltura.addView(if (m.optBoolean("sticker") || m.optBoolean("borrado")) caja else Estilo.conDeco(caja, if (mio) estiloMio else estiloOtro, mio))
         caja.setOnLongClickListener { menuMensaje(m); true }
         // Reacciones debajo de la burbuja (tocar = quitar / poner la mía)
         val reac = m.optJSONArray("reacciones")

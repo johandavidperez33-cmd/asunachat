@@ -9,8 +9,9 @@ import android.graphics.drawable.GradientDrawable
 /** Personalización del chat: burbujas, fondo, chulitos y letra. Se guarda en el celular. */
 object Estilo {
     /** forma: 0 clásica · 1 pastilla · 2 cuadrada · 3 hoja · 4 nube.  tipo: 0 sólido · 1 degradado · 2 contorno · 3 vidrio */
-    class Burbuja(val nombre: String, val cat: String, val c1: Int, val c2: Int, val tipo: Int, val forma: Int) {
-        val texto: Int get() = if (tipo == 2 || tipo == 3) Color.WHITE else if (claro(c1) && claro(c2)) 0xFF111111.toInt() else Color.WHITE
+    /** tipo 4 = punteado. deco = adorno (emoji) en la esquina; deco2 = otro adorno en la esquina contraria. */
+    class Burbuja(val nombre: String, val cat: String, val c1: Int, val c2: Int, val tipo: Int, val forma: Int, val deco: String = "", val deco2: String = "", val borde: Int = 0) {
+        val texto: Int get() = if (tipo == 2 || tipo == 3 || tipo == 4) Color.WHITE else if (claro(c1) && claro(c2)) 0xFF111111.toInt() else Color.WHITE
     }
 
     private fun claro(c: Int): Boolean {
@@ -54,7 +55,27 @@ object Estilo {
             }
         }
         agregar("Hombre", hombre, 35); agregar("Mujer", mujer, 35); agregar("Neutro", neutro, 30)
-        l.take(100)
+        // 🎀 Kawaii: pasteles con adornos (moños, fresas, gatitos, nubes…)
+        val kawaii = listOf(
+            Triple("Moñito", "#FFD1DC", "#FFB6C9") to ("🎀" to ""), Triple("Fresita", "#FF8FAB", "#FFC2D1") to ("🍓" to ""),
+            Triple("Gatita", "#FFE5EC", "#FFC8DD") to ("🐱" to "🎀"), Triple("Conejita", "#F8E1F4", "#E9C6F2") to ("🐰" to "💕"),
+            Triple("Nube", "#DCEBFF", "#F3F8FF") to ("☁️" to "⭐"), Triple("Mariposa", "#E0C3FC", "#8EC5FC") to ("🦋" to ""),
+            Triple("Dulce", "#FFC6FF", "#FFADAD") to ("🍭" to "🍬"), Triple("Arcoíris", "#FFADAD", "#A0C4FF") to ("🌈" to ""),
+            Triple("Cerezo", "#FFB7C5", "#FFE4EC") to ("🌸" to "🌸"), Triple("Corazones", "#FF6FAE", "#FF9CCB") to ("💖" to "💕"),
+            Triple("Estrellita", "#FFF1A8", "#FFD6E0") to ("⭐" to "✨"), Triple("Cupcake", "#FFD6A5", "#FDFFB6") to ("🧁" to ""),
+            Triple("Osita", "#E8D5C4", "#F5E6DA") to ("🧸" to "🎀"), Triple("Unicornio", "#E7C6FF", "#C8B6FF") to ("🦄" to "✨"),
+            Triple("Princesa", "#FFC8DD", "#CDB4DB") to ("👑" to "💎"), Triple("Helado", "#BDE0FE", "#FFC8DD") to ("🍦" to ""),
+            Triple("Patito", "#FFF3B0", "#FFE66D") to ("🐥" to ""), Triple("Durazno", "#FFDAB9", "#FFC4A3") to ("🍑" to "🌼"),
+            Triple("Luna", "#2E2A4F", "#5B4B8A") to ("🌙" to "⭐"), Triple("Sirena", "#A0E7E5", "#B4F8C8") to ("🐚" to "🫧"),
+            Triple("Rosa negra", "#1E1E1E", "#3A1C2C") to ("🥀" to ""), Triple("Cereza", "#FF4D6D", "#FF8FA3") to ("🍒" to ""),
+            Triple("Flor", "#FBE7C6", "#FFAEBC") to ("🌷" to "🌷"), Triple("Panda", "#F2F2F2", "#DADADA") to ("🐼" to "🎋"),
+            Triple("Gatito negro", "#2B2B2B", "#4A4A4A") to ("🐈‍⬛" to "🎀"))
+        kawaii.forEachIndexed { i, (pal, d) ->
+            val (n, a, b) = pal
+            l.add(Burbuja(n, "Kawaii", c(a), c(b), if (i % 3 == 2) 0 else 1, listOf(1, 4, 0, 3)[i % 4], d.first, d.second))
+            l.add(Burbuja("$n punteado", "Kawaii", c(a), c(b), 4, listOf(4, 1, 3, 0)[i % 4], d.first, ""))
+        }
+        l
     }
 
     fun dibujo(ctx: Context, b: Burbuja, mio: Boolean, chico: Boolean = false): Drawable {
@@ -71,6 +92,7 @@ object Estilo {
             when (b.tipo) {
                 1 -> { orientation = GradientDrawable.Orientation.TL_BR; colors = intArrayOf(b.c1, b.c2) }
                 2 -> { setColor(0x14FFFFFF); setStroke(Ui.dp(ctx, 2), b.c1) }
+                4 -> { setColor((b.c1 and 0x00FFFFFF) or 0x33000000); setStroke(Ui.dp(ctx, 2), b.c2, Ui.dp(ctx, 6).toFloat(), Ui.dp(ctx, 4).toFloat()) }
                 3 -> { orientation = GradientDrawable.Orientation.TL_BR; colors = intArrayOf((b.c1 and 0x00FFFFFF) or 0x66000000, (b.c2 and 0x00FFFFFF) or 0x33000000); setStroke(Ui.dp(ctx, 1), 0x55FFFFFF) }
                 else -> setColor(b.c1)
             }
@@ -90,11 +112,25 @@ object Estilo {
 
     // ---- Chulitos (enviado, leído, color de leído) ----
     class Chulito(val nombre: String, val enviado: String, val leido: String, val color: Int)
-    val chulitos = listOf(
-        Chulito("Clásico azul", "✓", "✓✓", c("#2F80ED")), Chulito("Blanco", "✓", "✓✓", Color.WHITE), Chulito("Verde", "✓", "✓✓", c("#25D366")),
-        Chulito("Rosa", "✓", "✓✓", c("#FF6FAE")), Chulito("Dorado", "✓", "✓✓", c("#F1C40F")), Chulito("Puntos", "•", "••", c("#2F80ED")),
-        Chulito("Corazones", "♡", "♥♥", c("#FF4D6D")), Chulito("Estrellas", "☆", "★★", c("#F1C40F")), Chulito("Círculos", "○", "●", c("#2F80ED")),
-        Chulito("Palabras", "Enviado", "Visto", c("#2F80ED")), Chulito("Ojo", "✓", "👁", c("#FFFFFF")), Chulito("Rayo", "✓", "⚡", c("#F1C40F")))
+    val chulitos: List<Chulito> by lazy {
+        val base = listOf(Chulito("Clásico azul", "✓", "✓✓", c("#2F80ED")), Chulito("Blanco", "✓", "✓✓", Color.WHITE), Chulito("Verde", "✓", "✓✓", c("#25D366")),
+            Chulito("Rosa", "✓", "✓✓", c("#FF6FAE")), Chulito("Dorado", "✓", "✓✓", c("#F1C40F")), Chulito("Rojo", "✓", "✓✓", c("#FF4D4D")),
+            Chulito("Lila", "✓", "✓✓", c("#B28DFF")), Chulito("Cian", "✓", "✓✓", c("#00E5FF")), Chulito("Naranja", "✓", "✓✓", c("#FF9F1C")))
+        // Pares (enviado, leído) con símbolos; cada uno en varios colores
+        val simbolos = listOf("Gruesos" to ("✔" to "✔✔"), "Puntos" to ("•" to "••"), "Corazón" to ("♡" to "♥♥"), "Estrella" to ("☆" to "★★"),
+            "Círculo" to ("○" to "●"), "Flecha" to ("➤" to "➤➤"), "Avión" to ("✈" to "✈✈"), "Rombo" to ("◇" to "◆◆"), "Nota" to ("♪" to "♫"),
+            "Brillo" to ("✧" to "✦✦"), "Flor" to ("✿" to "❀❀"), "Ojo" to ("⊙" to "◉"), "Cuadro" to ("▫" to "▪▪"), "Sol" to ("☁" to "☀"),
+            "Palabras" to ("Enviado" to "Visto"), "Inglés" to ("Sent" to "Seen"), "Corto" to ("env" to "visto"))
+        val colores = listOf("azul" to "#2F80ED", "rosa" to "#FF6FAE", "verde" to "#25D366", "dorado" to "#F1C40F", "blanco" to "#FFFFFF")
+        val conColor = simbolos.flatMap { (n, par) -> colores.map { (cn, ch) -> Chulito("$n $cn", par.first, par.second, c(ch)) } }
+        // Con emojis (su color ya viene en el dibujo)
+        val emojis = listOf("Corazones" to ("🤍" to "❤️"), "Luna" to ("🌑" to "🌕"), "Flor" to ("🌱" to "🌸"), "Carta" to ("💌" to "💖"),
+            "Pollito" to ("🐣" to "🐥"), "Monito" to ("🙈" to "👀"), "Rayo" to ("💤" to "⚡"), "Trébol" to ("🍃" to "🍀"), "Fuego" to ("🔥" to "🔥🔥"),
+            "Estrella" to ("⭐" to "🌟"), "Moño" to ("🎀" to "💝"), "Fresa" to ("🍓" to "🍓🍓"), "Mariposa" to ("🐛" to "🦋"), "Gatito" to ("🐱" to "😻"),
+            "Corona" to ("👑" to "💎"), "Cohete" to ("🚀" to "🌠"), "Diamante" to ("💎" to "💎💎"), "Ojo" to ("✓" to "👁"), "Pulgar" to ("👍" to "👍👍"),
+            "Rosa" to ("🥀" to "🌹"))
+        (base + conColor + emojis.map { (n, par) -> Chulito(n, par.first, par.second, Color.WHITE) }).take(100)
+    }
 
     // ---- Tipos de letra del sistema ----
     val fuentes = listOf("Normal" to "sans-serif", "Media" to "sans-serif-medium", "Ligera" to "sans-serif-light", "Fina" to "sans-serif-thin",
@@ -124,6 +160,23 @@ object Estilo {
                 ?: GradientDrawable().apply { setColor(Ui.FONDO) }
             f.colores.size == 1 -> GradientDrawable().apply { setColor(f.colores[0]) }
             else -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, f.colores)
+        }
+    }
+
+    /** Envuelve la burbuja y le pega los adornos (deco arriba, deco2 abajo en la esquina contraria). */
+    fun conDeco(v: android.view.View, b: Burbuja, mio: Boolean, chico: Boolean = false): android.view.View {
+        if (b.deco.isEmpty() && b.deco2.isEmpty()) return v
+        val ctx = v.context
+        val tam = if (chico) 11f else 17f
+        val m = Ui.dp(ctx, if (chico) 6 else 9)
+        return android.widget.FrameLayout(ctx).apply {
+            clipChildren = false; clipToPadding = false
+            setPadding(m, m, m, m)
+            addView(v, android.widget.FrameLayout.LayoutParams(-2, -2))
+            fun adorno(t: String, g: Int) = addView(android.widget.TextView(ctx).apply { text = t; textSize = tam },
+                android.widget.FrameLayout.LayoutParams(-2, -2, g))
+            if (b.deco.isNotEmpty()) adorno(b.deco, android.view.Gravity.TOP or (if (mio) android.view.Gravity.START else android.view.Gravity.END))
+            if (b.deco2.isNotEmpty()) adorno(b.deco2, android.view.Gravity.BOTTOM or (if (mio) android.view.Gravity.END else android.view.Gravity.START))
         }
     }
 }

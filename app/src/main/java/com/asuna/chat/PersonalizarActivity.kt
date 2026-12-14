@@ -43,7 +43,7 @@ class PersonalizarActivity : Activity() {
         caja.addView(TextView(this).apply { text = texto; setTextColor(b.texto); textSize = Estilo.tamano(context); typeface = Estilo.fuente(context) })
         caja.addView(TextView(this).apply { text = pie; textSize = 11f; gravity = Gravity.END
             setTextColor(if (mio) Estilo.chulito(context).color else (b.texto and 0x00FFFFFF) or 0x99000000.toInt()) })
-        return LinearLayout(this).apply { gravity = if (mio) Gravity.END else Gravity.START; setPadding(Ui.dp(context, 12), Ui.dp(context, 6), Ui.dp(context, 12), 0); addView(caja) }
+        return LinearLayout(this).apply { gravity = if (mio) Gravity.END else Gravity.START; setPadding(Ui.dp(context, 12), Ui.dp(context, 6), Ui.dp(context, 12), 0); addView(Estilo.conDeco(caja, b, mio)) }
     }
 
     private fun pintarPrevia() {
@@ -80,10 +80,10 @@ class PersonalizarActivity : Activity() {
                 setPadding(Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 4), Ui.dp(context, 6))
                 if (i == elegida) background = Ui.fondo(0x22FFFFFF, Ui.dp(context, 10).toFloat()).apply { setStroke(Ui.dp(context, 2), Color.WHITE) }
                 layoutParams = GridLayout.LayoutParams().apply { width = ancho }
-                addView(TextView(context).apply {
+                addView(Estilo.conDeco(TextView(context).apply {
                     text = "Hola"; textSize = 12f; setTextColor(b.texto); background = Estilo.dibujo(context, b, mio, chico = true)
                     setPadding(Ui.dp(context, 10), Ui.dp(context, 5), Ui.dp(context, 10), Ui.dp(context, 5))
-                })
+                }, b, mio, chico = true))
                 addView(Ui.texto(context, b.nombre, 9.5f, Ui.GRIS).apply { gravity = Gravity.CENTER; maxLines = 2; setPadding(0, Ui.dp(context, 3), 0, 0) })
                 setOnClickListener { Estilo.guardar(context, clave, i); pintar() }
             }
@@ -95,7 +95,7 @@ class PersonalizarActivity : Activity() {
     private fun pintarOpciones() {
         val y = (cuerpo.parent as? ScrollView)?.scrollY ?: 0
         cuerpo.removeAllViews()
-        val cats = listOf("Todas", "Hombre", "Mujer", "Neutro")
+        val cats = listOf("Todas", "Hombre", "Mujer", "Neutro", "Kawaii")
         titulo("💬 Mi burbuja")
         chips(cats, filtroMia) { filtroMia = it; pintarOpciones() }
         grillaBurbujas("burbujaMia", filtroMia, true)
