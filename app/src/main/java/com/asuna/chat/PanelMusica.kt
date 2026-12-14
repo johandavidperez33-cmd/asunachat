@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
-import android.net.Uri
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -29,6 +28,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private var pagina = 0
     private var estado = ""
     private var hayMas = false
+    private var pendiente = false
     private val consultar = Runnable { cargar(0) }
 
     fun abrir() {
@@ -58,18 +58,19 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         cerrarVideo()
         removeCallbacks(consultar)
         solicitud?.cancel(true)
+        pendiente = false
         generacion++
         red.clear()
         hayMas = false
         pagina = 0
         estado = ""
-        val destino = BusquedaYouTube.proveedor(lista, buscar.text.toString())
-        if (destino == null && activa && (lista.isEmpty() || lista in Catalogos.remotos)) {
-            val texto = buscar.text.toString().trim()
-            if (texto.isEmpty() && lista == Catalogos.APPLE) estado = "Escribe un artista, canción o álbum"
-            else if (texto.length == 1) estado = "Escribe al menos dos caracteres"
+        val texto = buscar.text.toString().trim()
+        val fuente = Catalogos.fuente(lista, texto)
+        if (activa && fuente != null) {
+            if (texto.length == 1) estado = "Escribe al menos dos caracteres"
             else {
-                estado = "Buscando en ${lista.ifEmpty { Catalogos.AUDIUS }}…"
+                estado = "Buscando en $fuente…"
+                pendiente = true
                 postDelayed(consultar, if (texto.isEmpty()) 0L else 550L)
             }
         }
@@ -78,9 +79,10 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     }
 
     private fun cargar(n: Int) {
+        pendiente = false
         val turno = ++generacion
-        val fuente = lista.ifEmpty { Catalogos.AUDIUS }
         val consulta = buscar.text.toString().trim()
+        val fuente = Catalogos.fuente(lista, consulta) ?: return
         estado = "Buscando en $fuente…"
         hayMas = false
         pintar()
@@ -91,11 +93,12 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 val nuevas = r.getOrNull().orEmpty().filter { p -> red.none { it.url == p.url } }
                 red.addAll(nuevas)
                 pagina = n
-                hayMas = nuevas.isNotEmpty() && fuente != Catalogos.APPLE
+                hayMas = nuevas.isNotEmpty()
                 estado = when {
                     r.isFailure -> "No se pudo consultar $fuente"
+                    nuevas.isEmpty() && n == 0 -> "Sin coincidencias en $fuente. Prueba otro título o artista."
                     nuevas.isEmpty() -> "Sin más resultados en $fuente"
-                    fuente == Catalogos.APPLE -> "Abrir en Apple Music ↗"
+
                     consulta.isEmpty() && fuente == Catalogos.AUDIUS -> "Tendencias de Audius"
                     else -> "$fuente · ${red.size} resultados"
                 }
@@ -115,18 +118,14 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         return true
     }
 
-    fun volverVideo(): Boolean = video?.atras() == true || cerrarVideo()
-
-    private fun youtube(nombre: String) {
-        val q = buscar.text.toString().trim()
-        if (q.isEmpty()) return
+    private fun youtube(id: String) {
         if (ServicioMusica.enLlamada) return Ui.aviso(a, "Termina la llamada para escuchar música")
         cerrarVideo()
         a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
             .hideSoftInputFromWindow(buscar.windowToken, 0)
         buscar.clearFocus()
         val panel = runCatching {
-            PanelYouTube(a, q, nombre == BusquedaYouTube.MUSICA) { cerrarVideo() }
+            PanelYouTube(a, id) { cerrarVideo() }
         }.getOrElse {
             Ui.aviso(a, "Actualiza Android System WebView para reproducir YouTube aquí")
             return
@@ -135,14 +134,6 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         video = panel
         scroll.visibility = GONE
         addView(panel, LayoutParams(-1, 0, 1f))
-    }
-
-    private fun externo(url: String) {
-        try {
-            a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (_: android.content.ActivityNotFoundException) {
-            Ui.aviso(a, "No hay navegador disponible")
-        }
     }
 
     private fun recordar(p: Pista) {
@@ -185,7 +176,10 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH &&
                 (event?.keyCode != android.view.KeyEvent.KEYCODE_ENTER ||
                     event.action != android.view.KeyEvent.ACTION_UP)) return@setOnEditorActionListener false
-            BusquedaYouTube.proveedor(lista, v.text.toString())?.let { youtube(it) }
+            if (pendiente) {
+                removeCallbacks(consultar)
+                cargar(0)
+            }
             a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
                 .hideSoftInputFromWindow(v.windowToken, 0)
             true
@@ -203,13 +197,9 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private fun leer(key: String) = prefs.getStringSet(key, emptySet()).orEmpty()
     private fun seleccionar(key: String) {
         lista = key
-        buscar.hint = when (key) {
-            "", BusquedaYouTube.VIDEO -> "Buscar en YouTube"
-            BusquedaYouTube.MUSICA -> "Buscar en YouTube Music"
-            else -> "Canción, artista o álbum"
-        }
+        buscar.hint = if (key == Catalogos.RADIO) "Buscar emisora" else "Canción, artista o álbum"
         filtros.removeAllViews()
-        for (k in listOf("", BusquedaYouTube.VIDEO, BusquedaYouTube.MUSICA, "fav", Catalogos.RADIO, Catalogos.APPLE, Catalogos.AUDIUS, Catalogos.LIBRE, "local") + listas()) {
+        for (k in listOf("", "fav", "local", Catalogos.AUDIUS, Catalogos.RADIO, Catalogos.LIBRE) + listas()) {
             val nombre = when (k) {
                 "" -> "Explorar"
                 "local" -> "Mi música"
@@ -265,32 +255,17 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         val ids = leer(lista)
         val fav = leer("fav")
         val q = buscar.text.toString().trim()
-        val destino = BusquedaYouTube.proveedor(lista, q)
+        val idVideo = if (lista.isEmpty()) BusquedaYouTube.videoId(q) else null
         val cola = when (lista) {
-            BusquedaYouTube.VIDEO, BusquedaYouTube.MUSICA -> emptyList()
-            "" -> (red + biblioteca.filter { it.coincide(q) } + libres.filter { it.coincide(q) }).distinctBy { it.url }
+            "" -> Catalogos.explorar(q, red, biblioteca, libres)
             "local" -> biblioteca.filter { it.url.startsWith("content:") && it.coincide(q) }
             Catalogos.LIBRE -> libres.filter { it.coincide(q) }
             in Catalogos.remotos -> red.toList()
             else -> biblioteca.filter { it.url in ids && it.coincide(q) }
         }
-        if (destino != null) {
-            val otro = if (destino == BusquedaYouTube.VIDEO) BusquedaYouTube.MUSICA else BusquedaYouTube.VIDEO
-            resultados.addView(accion("Buscar en $destino", true) { youtube(destino) }, LayoutParams(-1, -2))
-            resultados.addView(accion("Buscar en $otro") { youtube(otro) }, LayoutParams(-1, -2))
-        } else if (lista == BusquedaYouTube.VIDEO || lista == BusquedaYouTube.MUSICA) {
-            resultados.addView(Ui.texto(a, "Escribe una canción o artista y pulsa Buscar.", 15f))
+        if (idVideo != null) {
+            resultados.addView(accion("▶ Reproducir vídeo aquí", true) { youtube(idVideo) })
         }
-        if (q.isNotBlank() && (lista.isEmpty() || lista in Catalogos.remotos)) {
-            val links = Ui.fila(a)
-            Catalogos.enlaces(q).forEach { (nombre, url) ->
-                if (nombre == BusquedaYouTube.VIDEO || nombre == BusquedaYouTube.MUSICA)
-                    { if (destino == null) links.addView(accion(nombre) { youtube(nombre) }) }
-                else links.addView(accion("$nombre ↗") { externo(url) })
-            }
-            resultados.addView(HorizontalScrollView(a).apply { addView(links) })
-        }
-        if (destino != null && cola.isNotEmpty()) resultados.addView(Ui.texto(a, "En tu biblioteca e Incompetech", 13f, Ui.GRIS))
         if (estado.isNotEmpty()) {
             resultados.addView(Ui.fila(a).apply {
                 addView(Ui.texto(a, estado, 13f, Ui.GRIS), LayoutParams(0, -2, 1f))
@@ -323,29 +298,34 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private fun filaPista(p: Pista, fav: Set<String>, cola: List<Pista>, i: Int) =
             Ui.fila(a).apply {
                 setPadding(0, dp(7), 0, dp(7))
-                addView(ImageView(a).apply { setImageBitmap(p.portada(a)) },
+                addView(FrameLayout(a).apply {
+                    addView(ImageView(a).apply { setImageBitmap(p.portada(a)) }, FrameLayout.LayoutParams(-1, -1))
+                    addView(Ui.texto(a, "▶", 18f, Ui.TEXTO).apply {
+                        gravity = Gravity.CENTER
+                        setBackgroundColor(0x60000000)
+                    }, FrameLayout.LayoutParams(-1, -1))
+                },
                     LayoutParams(dp(52), dp(52)).apply { rightMargin = dp(10) })
                 addView(Ui.columna(a, 0).apply {
                     addView(Ui.texto(a, p.titulo, 16f, Ui.TEXTO, true).apply { maxLines = 2 })
                     addView(Ui.texto(a, "${p.artista} · ${p.album}", 12f, Ui.GRIS).apply { maxLines = 2 })
                 }, LayoutParams(0, -2, 1f))
-                if (lista == Catalogos.APPLE) {
-                    addView(accion("Abrir ↗") { externo(p.url) })
-                    setOnClickListener { externo(p.url) }
-                    return@apply
-                }
+                contentDescription = "Reproducir ${p.titulo} · ${p.artista}"
                 addView(accion(if (p.url in fav) "♥" else "♡", p.url in fav) { alternar("fav", p) }
                     .apply { contentDescription = "Favorito: ${p.titulo}" })
                 addView(accion("⋯") { opciones(p) }.apply { contentDescription = "Listas y opciones" })
                 setOnClickListener {
+                    a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                        .hideSoftInputFromWindow(buscar.windowToken, 0)
+                    buscar.clearFocus()
                     val inicio = (i - 10).coerceAtLeast(0)
                     mini.reproducir(cola.drop(inicio).take(50), i - inicio)
                 }
             }
 
-    private fun creditos() = Ui.texto(a, "Audius · Radio Browser · Apple Music ↗\nIncompetech · Kevin MacLeod · CC BY 4.0", 12f, Ui.GRIS).apply {
+    private fun creditos() = Ui.texto(a, "Audius · Radio Browser\nIncompetech · Kevin MacLeod · CC BY 4.0", 12f, Ui.GRIS).apply {
             setPadding(0, dp(15), 0, dp(20))
-            setOnClickListener { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://creativecommons.org/licenses/by/4.0/"))) }
+            setOnClickListener { Ui.aviso(a, "https://creativecommons.org/licenses/by/4.0/") }
         }
 
     fun importar(data: Intent) {

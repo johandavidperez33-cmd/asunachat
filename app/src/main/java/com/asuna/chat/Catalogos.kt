@@ -9,9 +9,8 @@ import java.net.URLEncoder
 object Catalogos {
     const val AUDIUS = "Audius"
     const val RADIO = "Radio"
-    const val APPLE = "Apple Music"
     const val LIBRE = "Incompetech"
-    val remotos = listOf(AUDIUS, RADIO, APPLE)
+    val remotos = listOf(AUDIUS, RADIO)
 
     private fun codificar(q: String) = URLEncoder.encode(q, "UTF-8").replace("+", "%20")
 
@@ -22,18 +21,25 @@ object Catalogos {
                 campos[1], "Kevin MacLeod", "Royalty Free")
     }.toList()
 
-    fun enlaces(texto: String): Map<String, String> {
-        val q = codificar(texto.trim())
-        return linkedMapOf(
-            "YouTube Music" to "https://music.youtube.com/search?q=$q",
-            "Spotify" to "https://open.spotify.com/search/$q",
-            "YouTube" to "https://www.youtube.com/results?search_query=$q",
-            "SoundCloud" to "https://soundcloud.com/search/sounds?q=$q",
-            "Deezer" to "https://www.deezer.com/search/$q",
-            "Bandcamp" to "https://bandcamp.com/search?q=$q",
-            "Jamendo" to "https://www.jamendo.com/search?q=$q",
-            "Apple Music" to "https://music.apple.com/us/search?term=$q"
-        )
+    fun fuente(filtro: String, q: String): String? = when {
+        q.startsWith("https://", true) || q.startsWith("http://", true) -> null
+        filtro.isEmpty() -> AUDIUS
+        filtro in remotos -> filtro
+        else -> null
+    }
+
+    fun explorar(q: String, red: List<Pista>, biblioteca: List<Pista>, libres: List<Pista>): List<Pista> {
+        val temas = (red + biblioteca.filter { it.coincide(q) } + libres.filter { it.coincide(q) })
+            .distinctBy { it.url }
+        if (q.isBlank()) return temas
+        return temas.sortedBy {
+            when {
+                it.titulo.equals(q, ignoreCase = true) -> 0
+                it.titulo.contains(q, ignoreCase = true) -> 1
+                it.coincide(q) -> 2
+                else -> 3
+            }
+        }
     }
 
     fun consultar(fuente: String, texto: String, pagina: Int): List<Pista> {
@@ -45,7 +51,6 @@ object Catalogos {
                 "limit=25&offset=$offset&app_name=AsunaChat"
             RADIO -> "https://de1.api.radio-browser.info/json/stations/search?" +
                 "name=$q&limit=25&offset=$offset&order=clickcount&reverse=true&hidebroken=true"
-            APPLE -> "https://itunes.apple.com/search?media=music&entity=song&limit=25&term=$q"
             else -> error("Fuente desconocida")
         }
         val c = URI(url).toURL().openConnection() as HttpURLConnection
@@ -61,7 +66,6 @@ object Catalogos {
     fun interpretar(fuente: String, json: String): List<Pista> {
         val datos = when (fuente) {
             RADIO -> JSONArray(json)
-            APPLE -> JSONObject(json).getJSONArray("results")
             else -> JSONObject(json).getJSONArray("data")
         }
         return (0 until datos.length()).mapNotNull { i ->
@@ -82,11 +86,6 @@ object Catalogos {
                         host.endsWith(".local", true) || t.optInt("hls") != 0 ||
                         t.optString("codec") !in listOf("MP3", "AAC", "AAC+")) return@mapNotNull null
                     Pista(url, t.optString("name").trim(), t.optString("country"), "Radio en vivo")
-                }
-                APPLE -> {
-                    val url = t.optString("trackViewUrl")
-                    if (!url.startsWith("https://music.apple.com/")) return@mapNotNull null
-                    Pista(url, t.optString("trackName"), t.optString("artistName"), t.optString("collectionName"))
                 }
                 else -> null
             }

@@ -21,10 +21,13 @@ class CatalogosTest {
         assertEquals("Jazz", Catalogos.interpretar(Catalogos.RADIO, json).single().titulo)
     }
 
-    @Test fun appleAbrePaginaOficial() {
-        val json = """{"results":[{"trackName":"Mar","trackViewUrl":"https://music.apple.com/us/album/mar"},
-            {"trackName":"Otro","trackViewUrl":"https://music.apple.com.example/test"}]}"""
-        assertEquals("Mar", Catalogos.interpretar(Catalogos.APPLE, json).single().titulo)
+    @Test fun bachateoPrimeroYConAudio() {
+        val json = """{"data":[{"id":"6EV3xY3","title":"Bachata","is_available":true,"is_streamable":true},
+            {"id":"QW6J3","title":"TITI ME BACHATEO","is_available":true,"is_streamable":true}]}"""
+        val temas = Catalogos.interpretar(Catalogos.AUDIUS, json)
+        val cola = Catalogos.explorar("bachateo", temas, listOf(temas.last()), emptyList())
+        assertEquals(2, cola.size)
+        assertEquals("https://api.audius.co/v1/tracks/QW6J3/stream?app_name=AsunaChat", cola.first().url)
     }
 
     @Test fun indiceCompleto() {
@@ -34,8 +37,9 @@ class CatalogosTest {
         assertTrue(pistas.containsAll(Pista.catalogo))
     }
 
-    @Test fun codificaBusqueda() {
-        val enlaces = Catalogos.enlaces("Luz & Mar")
-        assertTrue(enlaces.values.all { it.contains("Luz%20%26%20Mar") })
+    @Test fun sinConexionMantieneMusicaLocal() {
+        val tema = Pista("content://audio/2", "Río", "Sol", "Azul")
+        assertEquals(listOf(tema), Catalogos.explorar("rio", emptyList(), listOf(tema), Pista.catalogo))
+        assertTrue(Catalogos.explorar("xyz123", emptyList(), listOf(tema), Pista.catalogo).isEmpty())
     }
 }

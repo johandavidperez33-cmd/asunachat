@@ -6,26 +6,19 @@ import android.webkit.*
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 
-/** Buscador oficial y reproductor visible dentro de la pestaña Música. */
+/** Reproductor de enlaces explícitos dentro de la pestaña Música. */
 internal class PanelYouTube(
-    private val a: Activity, consulta: String, musica: Boolean, cerrar: () -> Unit
+    private val a: Activity, private val id: String, cerrar: () -> Unit
 ) : LinearLayout(a) {
     private val web = WebView(a)
-    private val busqueda = BusquedaYouTube.url(consulta, musica)
     private val progreso = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal)
     private val aviso = Ui.texto(a, "No se pudo cargar YouTube. Toca para reintentar.", 14f)
-    private var actual: String? = null
-    private var liberado = false
-
     init {
         orientation = VERTICAL
-        addView(Ui.fila(a).apply {
-            addView(Ui.boton(a, "‹ Resultados", false) { resultados() }, LayoutParams(0, -2, 1f))
-            addView(Ui.boton(a, "Cerrar", false) { cerrar() }, LayoutParams(-2, -2))
-        })
+        addView(Ui.boton(a, "Cerrar vídeo", false) { cerrar() })
         addView(progreso, LayoutParams(-1, Ui.dp(a, 3)))
         aviso.visibility = GONE
-        aviso.setOnClickListener { actual?.let { reproducir(it) } ?: resultados() }
+        aviso.setOnClickListener { reproducir() }
         addView(aviso)
         addView(web, LayoutParams(-1, 0, 1f))
         web.settings.apply {
@@ -47,21 +40,8 @@ internal class PanelYouTube(
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                 val u = req.url
                 if (!req.isForMainFrame) return u.scheme != "https"
-                val id = BusquedaYouTube.videoId(u.toString())
-                if (id != null) {
-                    if (id != actual) reproducir(id)
-                    return true
-                }
-                if (actual == null && BusquedaYouTube.integrada(u.scheme, u.host)) return false
                 if (req.hasGesture()) Ui.aviso(a, "Este enlace no está disponible dentro de Asuna Music")
                 return true
-            }
-
-            override fun doUpdateVisitedHistory(view: WebView, url: String, reload: Boolean) {
-                // YouTube también cambia el vídeo sin recargar la página.
-                if (actual != null) return
-                val id = BusquedaYouTube.videoId(url) ?: return
-                view.post { if (!liberado && actual == null && web.url == url) reproducir(id) }
             }
 
             override fun onReceivedError(view: WebView, req: WebResourceRequest, error: WebResourceError) {
@@ -71,18 +51,11 @@ internal class PanelYouTube(
                 if (req.isForMainFrame) aviso.visibility = VISIBLE
             }
         }
-        BusquedaYouTube.videoId(consulta)?.let { reproducir(it) } ?: resultados()
+        reproducir()
     }
 
-    private fun resultados() {
-        actual = null
-        aviso.visibility = GONE
-        web.loadUrl(busqueda)
-    }
-
-    private fun reproducir(id: String) {
-        if (liberado || ServicioMusica.enLlamada) return
-        actual = id
+    private fun reproducir() {
+        if (ServicioMusica.enLlamada || !id.matches(Regex("[A-Za-z0-9_-]{11}"))) return
         aviso.visibility = GONE
         // Identidad de la aplicación para el Referer del reproductor de YouTube.
         val base = "https://${a.packageName}/"
@@ -96,14 +69,7 @@ internal class PanelYouTube(
         web.loadDataWithBaseURL(base, html, "text/html", "UTF-8", null)
     }
 
-    fun atras(): Boolean {
-        if (actual == null) return false
-        resultados()
-        return true
-    }
-
     fun liberar() {
-        liberado = true
         web.stopLoading()
         removeView(web)
         web.destroy()
