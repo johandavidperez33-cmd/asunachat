@@ -510,6 +510,8 @@ class ChatActivity : Activity() {
     /** ✓ enviado, ✓✓ azul = leído por todos. */
     private fun pintarChecks() {
         val hasta = chat.optInt("leidoPorTodos")
+        // ✓ enviado · ✓✓ gris = ya le llegó · ✓✓ azul = ya lo leyó
+        val llego = maxOf(hasta, chat.optInt("entregadoPorTodos", hasta))
         for ((id, m) in mensajes) {
             if (m.optJSONObject("de")?.optInt("id") != Api.miId || m.optBoolean("borrado")) continue
             val pie = vistas[id]?.findViewWithTag<TextView>("pie") ?: continue
@@ -517,7 +519,7 @@ class ChatActivity : Activity() {
             val ch = Estilo.chulito(this)
             // Como WhatsApp: la hora en gris y los chulitos pegaditos, de color solo si ya se leyó
             val gris = if (pie.currentTextColor == Color.WHITE) Color.WHITE else (estiloMio.texto and 0x00FFFFFF) or 0x99000000.toInt()
-            val marca = if (leido) ch.leido else ch.enviado
+            val marca = if (leido || id <= llego) ch.leido else ch.enviado
             pie.text = android.text.SpannableStringBuilder(estrella(m) + Ui.hora12(m.optLong("creado")) + "\u2009").also { sb ->
                 val i = sb.length; sb.append(marca)
                 sb.setSpan(android.text.style.ForegroundColorSpan(if (leido) ch.color else gris), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -1395,7 +1397,7 @@ class ChatActivity : Activity() {
                 subtitulo.text = subtituloBase
                 if (m.optJSONObject("de")?.optInt("id") != Api.miId) marcarLeido()
             }
-            "leido" -> if (e.optInt("chat") == chatId && e.optInt("usuario") != Api.miId) cargarInfo()
+            "leido", "entregado" -> if (e.optInt("chat") == chatId && e.optInt("usuario") != Api.miId) cargarInfo()
             "borrado" -> if (e.optInt("chat") == chatId) {
                 val id = e.optInt("id")
                 mensajes[id]?.let { m ->
