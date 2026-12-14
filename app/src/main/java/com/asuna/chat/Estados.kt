@@ -379,7 +379,7 @@ class NuevoEstadoActivity : Activity() {
             setOnClickListener { Ui.confirmar(this@NuevoEstadoActivity, "🎵 Quitar canción", "¿Quitar «${m.optString("titulo")}» de la historia?", "Quitar") {
                 parar(); lienzo.removeView(this); tarjetaMusica = null; musica = null } }
         }
-        lienzo.addView(tarjetaMusica, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = Ui.dp(this, 110) })
+        lienzo.addView(tarjetaMusica, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = Ui.dp(this@NuevoEstadoActivity, 110) })
         tarjetaMusica?.iniciar()
     }
     override fun onPause() { super.onPause(); tarjetaMusica?.pausar(true) }
