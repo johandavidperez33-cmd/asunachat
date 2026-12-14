@@ -10,6 +10,25 @@ db.exec('CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT)
 const actual = db.prepare("SELECT valor FROM ajustes WHERE clave = 'owner_id'").get()?.valor;
 const quien = process.argv.slice(2).join(' ').trim().replace(/^@/, '');
 
+// ♻️ Recuperar una cuenta eliminada y dejarla como Owner:  node dueno.js recuperar 3 miusuario miclave123
+if (process.argv[2] === 'recuperar') {
+    const [, , , idTxt, usuario = '', clave = ''] = process.argv;
+    const id = parseInt(String(idTxt).replace('#', ''), 10) || 0;
+    const nuevo = usuario.replace(/^@/, '').toLowerCase();
+    const cu = db.prepare('SELECT id, usuario FROM usuarios WHERE id = ?').get(id);
+    if (!cu) { console.log(`❌ No existe la cuenta #${id}`); process.exit(1); }
+    if (!/^[a-z0-9._]{3,20}$/.test(nuevo)) { console.log('❌ Usuario: de 3 a 20 letras, números, punto o guion bajo'); process.exit(1); }
+    if (clave.length < 6) { console.log('❌ La clave debe tener al menos 6 caracteres'); process.exit(1); }
+    const otro = db.prepare('SELECT id FROM usuarios WHERE LOWER(usuario) = ? AND id <> ?').get(nuevo, id);
+    if (otro) { console.log(`❌ El usuario @${nuevo} ya lo tiene la cuenta #${otro.id}`); process.exit(1); }
+    const crypto = require('crypto'); const sal = crypto.randomBytes(16);
+    const cifrada = sal.toString('hex') + ':' + crypto.scryptSync(clave, sal, 32).toString('hex');
+    db.prepare('UPDATE usuarios SET usuario = ?, nombre = ?, clave = ?, suspendido = 0 WHERE id = ?').run(nuevo, nuevo, cifrada, id);
+    db.prepare("INSERT INTO ajustes (clave, valor) VALUES ('owner_id', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor").run(String(id));
+    console.log(`✅ Cuenta #${id} recuperada: entra con @${nuevo} y tu clave. Es el Owner. Corre: systemctl restart asunachat`);
+    process.exit(0);
+}
+
 if (!quien) {
     console.log(`👑 Owner guardado ahora: ${actual ? '#' + actual : '(ninguno: se usa la primera cuenta)'}`);
     for (const u of db.prepare("SELECT id, usuario, nombre, telefono FROM usuarios WHERE usuario NOT IN ('asunaia', 'asunabot') ORDER BY id LIMIT 30").all())
