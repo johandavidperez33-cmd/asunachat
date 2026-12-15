@@ -43,6 +43,9 @@ class MainActivity : Activity() {
     private val oyente: (JSONObject) -> Unit = { e ->
         when (e.optString("tipo")) {
             "mensaje", "leido", "entregado", "fuera", "editado", "borrado", "presencia", "hola", "aprobado" -> cargarChats()
+            "solicitud_mensaje" -> runOnUiThread {
+                Ui.aviso(this, "Tienes una nueva solicitud de mensaje")
+            }
             "instantanea" -> cargarInstantaneas()
             "estado" -> cargarHistorias()
         }
