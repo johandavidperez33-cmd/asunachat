@@ -333,16 +333,6 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private fun pintar() {
         resultados.removeAllViews()
         if (lista in listOf("YouTube", "TikTok")) { resultados.addView(accion(if (lista == "TikTok") "▶ Abrir TikTok" else "▶ Buscar canciones", true) { buscarYouTube() }); if (lista == "YouTube") {
-            resultados.addView(accion("▶ Reproductor integrado") {
-                val id = BusquedaYouTube.videoId(buscar.text.toString().trim())
-                if (id != null) youtube(id) else {
-                    val enlace = Ui.campo(a, "Enlace del vídeo de YouTube")
-                    Ui.dialogo(a, "Reproducir en Asuna", enlace, "Reproducir", alPrimario = {
-                        val videoId = BusquedaYouTube.videoId(enlace.text.toString().trim())
-                        if (videoId == null) Ui.aviso(a, "Introduce un enlace válido de YouTube") else youtube(videoId)
-                    })
-                }
-            })
             resultados.addView(accion("Escuchar en Audius") { seleccionar(Catalogos.AUDIUS) })
         }; scroll.adapter = object : BaseAdapter() { override fun getCount() = 0; override fun getItem(position: Int): Any? = null; override fun getItemId(position: Int) = position.toLong(); override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = View(a) }; return }
         val ids = leer(lista)
