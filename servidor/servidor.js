@@ -741,6 +741,47 @@ function servidoresICE(uid) {
     }
     return l;
 }
+// Group call signaling, isolated from private calls. Rooms expire without heartbeats.
+const salasGrupo = new Map();
+function salaGrupo(chatId, uid) {
+    const chat = q("SELECT * FROM chats WHERE id=? AND tipo='grupo'").get(chatId);
+    if (!chat || !miembro(chatId, uid)) falla(403, 'No perteneces al grupo');
+    let sala = salasGrupo.get(chatId);
+    if (sala) {
+        for (const [id, t] of sala.gente) if (Date.now()-t > 60000 || !miembro(chatId,id)) sala.gente.delete(id);
+        if (!sala.gente.size) { salasGrupo.delete(chatId); sala = null; }
+    }
+    return sala;
+}
+ruta('POST', '/api/grupollamada/unir', ({yo,cuerpo}) => {
+    const chatId = Number(cuerpo.chat);
+    let sala = salaGrupo(chatId,yo.id);
+    if (!sala) { sala = {video: !!cuerpo.video, gente: new Map(), id: crypto.randomUUID()}; salasGrupo.set(chatId,sala); }
+    if (!sala.gente.has(yo.id) && sala.gente.size >= 8) falla(409,'Llamada llena');
+    sala.gente.set(yo.id,Date.now());
+    return {id:sala.id, video:sala.video, participantes:[...sala.gente.keys()], ice:servidoresICE(yo.id)};
+});
+ruta('POST', '/api/grupollamada/estado', ({yo,cuerpo}) => {
+    const sala = salaGrupo(Number(cuerpo.chat),yo.id);
+    if (!sala) return {activa:false};
+    if (sala.gente.has(yo.id) && cuerpo.id === sala.id) sala.gente.set(yo.id,Date.now());
+    return {activa:true,id:sala.id,video:sala.video,participantes:[...sala.gente.keys()]};
+});
+ruta('POST', '/api/grupollamada/senal', ({yo,cuerpo}) => {
+    const chat = Number(cuerpo.chat), para = Number(cuerpo.para), sala = salaGrupo(chat,yo.id);
+    if (!sala || sala.id !== cuerpo.id || !sala.gente.has(yo.id) || !sala.gente.has(para) || para === yo.id) falla(403,'Participante no disponible');
+    if (!cuerpo.datos || JSON.stringify(cuerpo.datos).length > 100000) falla(400,'Señal inválida');
+    avisar(para,{tipo:'senal_grupo',chat,sala:sala.id,de:yo.id,datos:cuerpo.datos});
+    return {ok:true};
+});
+ruta('POST', '/api/grupollamada/salir', ({yo,cuerpo}) => {
+    const chat = Number(cuerpo.chat), sala = salaGrupo(chat,yo.id);
+    if (sala && sala.id === cuerpo.id) {
+        sala.gente.delete(yo.id);
+        if (!sala.gente.size) salasGrupo.delete(chat);
+    }
+    return {ok:true};
+});
 const llamadaMia = (params, yo) => {
     const l = q('SELECT * FROM llamadas WHERE id = ?').get(parseInt(params[1], 10) || 0);
     if (!l || (l.de !== yo.id && l.para !== yo.id)) falla(404, 'Esa llamada no existe');
