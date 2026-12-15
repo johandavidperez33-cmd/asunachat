@@ -413,6 +413,7 @@ class MainActivity : Activity() {
     private fun pintarEstados() {
         lista.removeAllViews()
         val todos = (0 until ultimasHistorias.length()).map { ultimasHistorias.getJSONObject(it) }
+            .filter { it.optBoolean("mio") || it.optJSONObject("usuario")?.optInt("id") !in usuariosBoveda() }
         val mio = todos.firstOrNull { it.optBoolean("mio") }
         val yo = Api.yo
         lista.addView(filaEstado(yo.optString("nombre"), yo.optString("foto").ifEmpty { null }, "Mi estado",
@@ -644,27 +645,76 @@ class MainActivity : Activity() {
         if (intento == null) Ui.aviso(this, "Configura primero un PIN o contraseña del dispositivo")
         else startActivityForResult(intento, 7319)
     }
+    private fun usuariosBoveda(): Set<Int> {
+        if (!Api.yo.optBoolean("creador")) return emptySet()
+        val ocultos = chatsBoveda()
+        return (0 until ultimosChats.length()).mapNotNull {
+            val c = ultimosChats.getJSONObject(it)
+            if (c.optInt("id").toString() in ocultos && c.optString("tipo") != "grupo")
+                c.optJSONObject("otro")?.optInt("id")?.takeIf { id -> id > 0 }
+            else null
+        }.toSet()
+    }
+
     private fun mostrarBoveda() {
         if (!Api.yo.optBoolean("creador")) return
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 18), Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 18)); addView(Ui.texto(context, "🔒  Conversaciones privadas", 20f, Ui.TEXTO, true)); addView(Ui.texto(context, "Solo tú puedes acceder a esta sección", 13f, Ui.GRIS)) }
-        val d = AlertDialog.Builder(this).setTitle("Bóveda privada").setView(ScrollView(this).apply { addView(col) }).setNegativeButton("Cerrar", null).create()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 16))
+        }
         val ocultos = chatsBoveda()
-        if (ocultos.isEmpty()) col.addView(Ui.texto(this, "No hay chats ocultos", 16f))
+        val usuarios = usuariosBoveda()
+        var d: android.app.Dialog? = null
+        fun titulo(t: String) {
+            col.addView(Ui.texto(this, t, 12f, Ui.GRIS, true).apply {
+                letterSpacing = 0.08f
+                setPadding(0, Ui.dp(context, 16), 0, Ui.dp(context, 8))
+            })
+        }
+        titulo("CONVERSACIONES PRIVADAS")
+        if (ocultos.isEmpty()) col.addView(vacio("No hay chats ocultos"))
         for (i in 0 until ultimosChats.length()) {
             val c = ultimosChats.getJSONObject(i)
             val id = c.optInt("id")
             if (id.toString() !in ocultos) continue
-            col.addView(Ui.boton(this, c.optString("nombre"), false) {
-                d.dismiss()
-                if (Api.yo.optBoolean("creador")) { permisoBoveda = Api.miId to id; startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id)) }
-            })
-            col.addView(Ui.boton(this, "Devolver a chats", false) {
-                prefs.edit().putStringSet(claveBoveda(), chatsBoveda() - id.toString()).apply()
-                d.dismiss(); pintarLista(); pintarHistorias()
+            val otro = c.optJSONObject("otro")
+            val nombre = c.optString("nombre").ifEmpty { otro?.optString("nombre").orEmpty() }
+            val foto = otro?.optString("foto")?.ifEmpty { null }
+            col.addView(tarjeta(nombre, foto, nombre, "Conversación protegida", "", 0) {
+                d?.dismiss()
+                if (Api.yo.optBoolean("creador")) {
+                    permisoBoveda = Api.miId to id
+                    startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id))
+                }
+            }.apply {
+                setOnLongClickListener {
+                    Ui.confirmar(this@MainActivity, "Restaurar conversación", "El chat y sus estados volverán a aparecer fuera de la bóveda.", "Restaurar") {
+                        prefs.edit().putStringSet(claveBoveda(), chatsBoveda() - id.toString()).apply()
+                        d?.dismiss(); pintarLista(); pintarHistorias()
+                    }
+                    true
+                }
             })
         }
-        d.show()
-        d.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        titulo("ESTADOS PRIVADOS")
+        var cantidad = 0
+        for (i in 0 until ultimasHistorias.length()) {
+            val g = ultimasHistorias.getJSONObject(i)
+            val u = g.optJSONObject("usuario") ?: continue
+            if (g.optBoolean("mio") || u.optInt("id") !in usuarios) continue
+            val est = g.optJSONArray("estados") ?: continue
+            if (est.length() == 0) continue
+            cantidad++
+            val vistos = (0 until est.length()).count { est.getJSONObject(it).optBoolean("visto") }
+            col.addView(filaEstado(u.optString("nombre"), u.optString("foto").ifEmpty { null }, u.optString("nombre"),
+                Ui.haceCuanto(est.getJSONObject(est.length() - 1).optLong("creado")), est.length(), vistos) {
+                d?.dismiss(); abrirHistoria(g)
+            }.apply { background = vidrio(Ui.dp(context, 22).toFloat()) })
+        }
+        if (cantidad == 0) col.addView(vacio("No hay estados privados recientes"))
+        d = Ui.dialogo(this, "Bóveda privada", ScrollView(this).apply { addView(col) }, "Cerrar", "Volver",
+            alPrimario = {}, subtitulo = "Acceso protegido · Mantén pulsado un chat para restaurarlo", alto = 460)
+        d?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     private fun ids(clave: String): MutableSet<String> = (prefs.getStringSet(clave, emptySet()) ?: emptySet()).toMutableSet()
