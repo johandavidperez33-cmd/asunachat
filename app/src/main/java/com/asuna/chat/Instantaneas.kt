@@ -295,6 +295,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
     }
 
     @Suppress("DEPRECATION")
+    private var camaraVideo: androidx.camera.core.Camera? = null
     private fun iniciarCamara() {
         val v = visor ?: return
         val futuro = androidx.camera.lifecycle.ProcessCameraProvider.getInstance(this)
@@ -307,7 +308,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
             try {
                 prov.unbindAll()
                 val video = androidx.camera.video.VideoCapture.withOutput(androidx.camera.video.Recorder.Builder().setQualitySelector(androidx.camera.video.QualitySelector.from(androidx.camera.video.Quality.SD)).build())
-                try { prov.bindToLifecycle(this, sel, vista, captura, video); videoCapture = video }
+                try { camaraVideo = prov.bindToLifecycle(this, sel, vista, captura, video); videoCapture = video }
                 catch (_: Exception) { prov.unbindAll(); videoCapture = null; prov.bindToLifecycle(this, sel, vista, captura) }
             } catch (e: Exception) { Ui.aviso(this, "No pude abrir la cámara") }
         }, androidx.core.content.ContextCompat.getMainExecutor(this))
@@ -321,15 +322,28 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         ocupada = true
         val f = java.io.File(cacheDir, "inst_${System.currentTimeMillis()}.mp4")
         val opciones = androidx.camera.video.FileOutputOptions.Builder(f).build()
+        val fondoAnterior = boton.background
+        val brilloAnterior = window.attributes.screenBrightness
+        val luz = flash == androidx.camera.core.ImageCapture.FLASH_MODE_ON
+        fun restaurar() {
+            boton.background = fondoAnterior
+            camaraVideo?.cameraControl?.enableTorch(false)
+            window.attributes = window.attributes.apply { screenBrightness = brilloAnterior }
+        }
+        if (luz) {
+            if (camaraVideo?.cameraInfo?.hasFlashUnit() == true) camaraVideo?.cameraControl?.enableTorch(true)
+            else if (!trasera) window.attributes = window.attributes.apply { screenBrightness = 1f }
+        }
+        boton.background = Ui.fondo(Color.RED,d(100).toFloat())
         try {
             val pendiente = video.output.prepareRecording(this, opciones)
             if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) pendiente.withAudioEnabled()
             grabacion = pendiente.start(androidx.core.content.ContextCompat.getMainExecutor(this)) { evento ->
                 when (evento) {
-                    is androidx.camera.video.VideoRecordEvent.Start -> { boton.alpha = 0.5f }
+                    is androidx.camera.video.VideoRecordEvent.Start -> { boton.alpha = 1f }
                     is androidx.camera.video.VideoRecordEvent.Status -> { if (evento.recordingStats.recordedDurationNanos >= 5_800_000_000L) grabacion?.stop() }
                     is androidx.camera.video.VideoRecordEvent.Finalize -> {
-                        grabacion = null; ocupada = false; boton.alpha = 1f
+                        grabacion = null; ocupada = false; boton.alpha = 1f; restaurar()
                         if (evento.hasError() || !f.exists() || f.length() == 0L) { f.delete(); Ui.aviso(this, "No pude grabar el vídeo") }
                         else { apagarCamara(); previsualizarVideo(f) }
                     }
@@ -337,7 +351,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
             }
             val actual = grabacion
             boton.postDelayed({ if (grabacion === actual) actual?.stop() }, 5800)
-        } catch (_: Exception) { ocupada = false; f.delete(); Ui.aviso(this, "No pude grabar el vídeo") }
+        } catch (_: Exception) { restaurar(); ocupada = false; f.delete(); Ui.aviso(this, "No pude grabar el vídeo") }
     }
 
     private fun previsualizarVideo(f: java.io.File) {
