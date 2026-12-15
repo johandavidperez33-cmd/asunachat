@@ -317,22 +317,31 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
             gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 120), 0, 0) })
         else {
             col.addView(Ui.texto(this, "Tus instantáneas de hoy", 15f, Color.WHITE, true).apply { setPadding(0, 0, 0, Ui.dp(context, 10)) })
+            val ancho = (resources.displayMetrics.widthPixels - d(52)) / 3
+            var fila = Ui.fila(this)
             for (i in 0 until mias.length()) {
-                val m = mias.getJSONObject(i); val vistos = m.optJSONArray("vistos") ?: JSONArray()
-                val f = Ui.fila(this).apply { setPadding(Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 10))
-                    background = Ui.fondo(0x1AFFFFFF, Ui.dp(context, 16).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x30FFFFFF) } }
-                f.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; rotation = -4f
-                    background = Ui.fondo(Color.WHITE, Ui.dp(context, 6).toFloat()); setPadding(Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2))
-                    Imagenes.poner(this, m.optString("foto"), 240) }, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 56)))
-                val quien = (0 until vistos.length()).joinToString("  ") { k -> vistos.getJSONObject(k).let { v -> v.optJSONObject("usuario")?.optString("nombre")?.substringBefore(' ') + (v.optString("reaccion").takeIf { !v.isNull("reaccion") }?.let { " $it" } ?: "") } }
-                f.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, 0, 0)
-                    addView(Ui.texto(context, "👁 ${vistos.length()} · " + Ui.horaCorta(m.optLong("creado")), 14f, Color.WHITE, true))
-                    addView(Ui.texto(context, quien.ifEmpty { "Nadie la ha visto aún" }, 12f, 0xFFBBBBBB.toInt()).apply { maxLines = 2 }) }, LinearLayout.LayoutParams(0, -2, 1f))
-                f.addView(Ui.texto(this, "Deshacer", 13f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 10), Ui.dp(context, 8), Ui.dp(context, 10), Ui.dp(context, 8))
-                    background = Ui.fondo(0, Ui.dp(context, 16).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x66FFFFFF) }
-                    setOnClickListener { enFondo({ Api.post("/api/instantaneas/${m.optInt("id")}/borrar") }) { Ui.aviso(this@InstantaneasActivity, "Instantánea deshecha")
-                        enFondo({ Api.get("/api/instantaneas") }) { r -> mias = r.optJSONArray("mias") ?: JSONArray(); mias() } } } })
-                col.addView(f, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@InstantaneasActivity, 10) })
+                if (i % 3 == 0) { fila = Ui.fila(this); col.addView(fila) }
+                val m = mias.getJSONObject(i)
+                val vistos = m.optJSONArray("vistos") ?: JSONArray()
+                val tile = FrameLayout(this).apply {
+                    background = Ui.fondo(0xFF252529.toInt(), d(24).toFloat()); redondo(this, 24)
+                    addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this, m.optString("foto"), 600) }, FrameLayout.LayoutParams(-1,-1))
+                    val reacciones = (0 until vistos.length()).count { k -> !vistos.getJSONObject(k).isNull("reaccion") && vistos.getJSONObject(k).optString("reaccion").isNotEmpty() }
+                    addView(Ui.texto(context, "♥ $reacciones", 12f, Color.WHITE, true).apply { setShadowLayer(4f,0f,1f,Color.BLACK); setPadding(d(6),d(6),d(6),0) }, FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END))
+                    setOnClickListener {
+                        val detalle = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                        detalle.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER; Imagenes.poner(this,m.optString("foto"),1600) }, LinearLayout.LayoutParams(-1,d(320)))
+                        detalle.addView(Ui.texto(context,"Vistas: ${vistos.length()}",15f,Color.WHITE,true))
+                        for (k in 0 until vistos.length()) {
+                            val v = vistos.getJSONObject(k)
+                            detalle.addView(Ui.texto(context,(v.optJSONObject("usuario")?.optString("nombre") ?: "") + "  " + v.optString("reaccion").takeUnless { it == "null" }.orEmpty(),14f,Color.WHITE))
+                        }
+                        android.app.AlertDialog.Builder(this@InstantaneasActivity).setView(android.widget.ScrollView(context).apply { addView(detalle) }).setPositiveButton("Cerrar",null).setNeutralButton("Deshacer") { _, _ ->
+                            enFondo({ Api.post("/api/instantaneas/${m.optInt("id")}/borrar") }) { enFondo({ Api.get("/api/instantaneas") }) { res -> mias = res.optJSONArray("mias") ?: JSONArray(); mias() } }
+                        }.show()
+                    }
+                }
+                fila.addView(tile, LinearLayout.LayoutParams(ancho,ancho).apply { setMargins(0,0,d(8),d(8)) })
             }
         }
         raiz.addView(android.widget.ScrollView(this).apply { addView(col) }, FrameLayout.LayoutParams(-1, -1))
