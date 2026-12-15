@@ -133,7 +133,7 @@ class GrupoLlamadaActivity : Activity() {
         val cam=camera ?: return
         val en=Camera2Enumerator(this)
         val name=en.deviceNames.firstOrNull { en.isFrontFacing(it) } ?: en.deviceNames.firstOrNull() ?: return
-        val formats=en.getSupportedFormats(name)
+        val formats=en.getSupportedFormats(name).orEmpty()
         val format=formats.filter { it.width<=w && it.height<=h }.maxByOrNull { it.width*it.height } ?: return
         try { cam.changeCaptureFormat(format.width,format.height,30); captureWidth=format.width; captureHeight=format.height; quality.text="Captura solicitada: "+format.width+" × "+format.height } catch(_:Exception) { quality.text="Calidad no disponible" }
     }
