@@ -574,7 +574,7 @@ const BOT_ID = (() => {
     guardarAjuste('bot_id', id);
     return id;
 })();
-const BOT_USUARIO = q('SELECT usuario FROM usuarios WHERE id = ?').get(BOT_ID).usuario;
+const usuarioBot = () => q('SELECT usuario FROM usuarios WHERE id = ?').get(BOT_ID).usuario;
 // El bot se llama "Asuna Bot" (antes salía "Bot Camaleón"); el owner lo puede cambiar en el panel 👑
 q("UPDATE usuarios SET nombre = 'Asuna Bot 🤖' WHERE id = ? AND nombre = 'Bot Camaleón 🤖'").run(BOT_ID);
 ruta('POST', '/api/owner/bot/nombre', ({ yo, cuerpo }) => {
@@ -582,6 +582,22 @@ ruta('POST', '/api/owner/bot/nombre', ({ yo, cuerpo }) => {
     const nombre = texto(cuerpo.nombre, 1, 40, 'Nombre');
     q('UPDATE usuarios SET nombre = ? WHERE id = ?').run(nombre, BOT_ID);
     return { ok: true, nombre };
+});
+ruta('POST', '/api/owner/bot/perfil', ({ yo, cuerpo }) => {
+    soloOwner(yo);
+    const actual = q('SELECT * FROM usuarios WHERE id = ?').get(BOT_ID);
+    const nombre = cuerpo.nombre == null ? actual.nombre : texto(cuerpo.nombre, 1, 40, 'Nombre');
+    const usuario = cuerpo.usuario == null ? actual.usuario : texto(cuerpo.usuario, 3, 20, 'Usuario').toLowerCase();
+    if (usuario !== actual.usuario) {
+        if (!/^[a-z0-9_.]+$/.test(usuario) || usuario === 'todos' || usuario.startsWith('eliminada_') || pareceTelefono(usuario) || usuario.endsWith('.')) falla(400, 'Usuario reservado o inválido');
+        if (q('SELECT 1 FROM usuarios WHERE usuario = ? AND id <> ?').get(usuario, BOT_ID)) falla(409, 'Ese usuario ya existe');
+    }
+    const clave = cuerpo.clave == null ? null : String(cuerpo.clave);
+    if (clave !== null && (clave.length < 8 || clave.length > 128)) falla(400, 'Contraseña: entre 8 y 128 caracteres');
+    const hash = clave === null ? actual.clave : cifrarClave(clave);
+    const foto = cuerpo.foto == null ? actual.foto : guardarFoto(cuerpo.foto);
+    q('UPDATE usuarios SET nombre=?, usuario=?, clave=?, foto=? WHERE id=?').run(nombre, usuario, hash, foto, BOT_ID);
+    return { ok: true, nombre, usuario, foto };
 });
 const codigosBot = new Map();   // código → vence (ms)
 ruta('POST', '/api/owner/bot/codigo', ({ yo }) => {
@@ -592,8 +608,8 @@ ruta('POST', '/api/owner/bot/codigo', ({ yo }) => {
 });
 ruta('GET', '/api/owner/bot', ({ yo }) => {
     soloOwner(yo);
-    return { vinculado: !!q('SELECT 1 FROM sesiones WHERE usuario_id = ?').get(BOT_ID), conectado: conexiones.has(BOT_ID), usuario: BOT_USUARIO,
-        nombre: q('SELECT nombre FROM usuarios WHERE id = ?').get(BOT_ID)?.nombre };
+    return { vinculado: !!q('SELECT 1 FROM sesiones WHERE usuario_id = ?').get(BOT_ID), conectado: conexiones.has(BOT_ID), usuario: usuarioBot(),
+        nombre: q('SELECT nombre FROM usuarios WHERE id = ?').get(BOT_ID)?.nombre, foto: q('SELECT foto FROM usuarios WHERE id = ?').get(BOT_ID)?.foto };
 });
 ruta('POST', '/api/owner/bot/desvincular', ({ yo }) => {
     soloOwner(yo);
@@ -608,7 +624,7 @@ ruta('POST', '/api/bot/vincular', ({ cuerpo, ip }) => {
     q('DELETE FROM sesiones WHERE usuario_id = ?').run(BOT_ID);   // solo un bot vinculado a la vez
     const token = aleatorio();
     q('INSERT INTO sesiones (token, usuario_id, creado) VALUES (?,?,?)').run(token, BOT_ID, ahora());
-    return { token, bot: { id: BOT_ID, usuario: BOT_USUARIO } };
+    return { token, bot: { id: BOT_ID, usuario: usuarioBot() } };
 }, true);
 function soloBot(yo) { if (yo.id !== BOT_ID) falla(403, 'Solo para el bot'); }
 // 👑 El bot avisa cuál cuenta es la del Owner (por su número de WhatsApp): esa queda con la corona y el chulito
