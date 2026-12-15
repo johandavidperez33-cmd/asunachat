@@ -230,7 +230,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         val fila = Ui.fila(this).apply { gravity = Gravity.CENTER }
         fila.addView(circulo(if (flash == androidx.camera.core.ImageCapture.FLASH_MODE_ON) R.drawable.ic_flash else R.drawable.ic_flash_no) { b ->
             flash = if (flash == androidx.camera.core.ImageCapture.FLASH_MODE_ON) androidx.camera.core.ImageCapture.FLASH_MODE_OFF else androidx.camera.core.ImageCapture.FLASH_MODE_ON
-            b.setImageResource(if (flash == androidx.camera.core.ImageCapture.FLASH_MODE_ON) R.drawable.ic_flash else R.drawable.ic_flash_no); captura?.flashMode = flash },
+            b.setImageResource(if (flash == androidx.camera.core.ImageCapture.FLASH_MODE_ON) R.drawable.ic_flash else R.drawable.ic_flash_no); captura?.flashMode = if (trasera) flash else androidx.camera.core.ImageCapture.FLASH_MODE_OFF },
             LinearLayout.LayoutParams(d(52), d(52)))
         val obturador = FrameLayout(this).apply {
             background = Ui.fondo(0, d(42).toFloat()).apply { setStroke(d(4), Color.WHITE) }
@@ -278,7 +278,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
             val prov = futuro.get()
             val vista = androidx.camera.core.Preview.Builder().setTargetAspectRatio(androidx.camera.core.AspectRatio.RATIO_16_9).build().also { it.setSurfaceProvider(v.surfaceProvider) }
             captura = androidx.camera.core.ImageCapture.Builder().setCaptureMode(androidx.camera.core.ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-                .setTargetAspectRatio(androidx.camera.core.AspectRatio.RATIO_16_9).setFlashMode(flash).setJpegQuality(95).build()
+                .setTargetAspectRatio(androidx.camera.core.AspectRatio.RATIO_16_9).setFlashMode(if (trasera) flash else androidx.camera.core.ImageCapture.FLASH_MODE_OFF).setJpegQuality(95).build()
             val sel = if (trasera) androidx.camera.core.CameraSelector.DEFAULT_BACK_CAMERA else androidx.camera.core.CameraSelector.DEFAULT_FRONT_CAMERA
             try { prov.unbindAll(); prov.bindToLifecycle(this, sel, vista, captura) } catch (e: Exception) { Ui.aviso(this, "No pude abrir la cámara") }
         }, androidx.core.content.ContextCompat.getMainExecutor(this))
@@ -292,14 +292,28 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         boton.animate().scaleX(0.85f).scaleY(0.85f).setDuration(90).withEndAction { boton.animate().scaleX(1f).scaleY(1f).setDuration(120).start() }.start()
         visor?.animate()?.alpha(0.2f)?.setDuration(60)?.withEndAction { visor?.animate()?.alpha(1f)?.setDuration(160)?.start() }?.start()
         val f = java.io.File(java.io.File(cacheDir, "adjuntos").apply { mkdirs() }, "inst_${System.currentTimeMillis()}.jpg")
-        c.takePicture(androidx.camera.core.ImageCapture.OutputFileOptions.Builder(f).build(), androidx.core.content.ContextCompat.getMainExecutor(this),
+        val frontal = !trasera
+        val iluminar = frontal && flash == androidx.camera.core.ImageCapture.FLASH_MODE_ON
+        val brillo = window.attributes.screenBrightness
+        val luz = View(this).apply { setBackgroundColor(Color.WHITE) }
+        fun apagarLuz() { raiz.removeView(luz); window.attributes = window.attributes.apply { screenBrightness = brillo } }
+        val metadata = androidx.camera.core.ImageCapture.Metadata().apply { isReversedHorizontal = frontal }
+        val tomarFoto = Runnable {
+        c.takePicture(androidx.camera.core.ImageCapture.OutputFileOptions.Builder(f).setMetadata(metadata).build(), androidx.core.content.ContextCompat.getMainExecutor(this),
             object : androidx.camera.core.ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(o: androidx.camera.core.ImageCapture.OutputFileResults) {
+                    apagarLuz()
                     apagarCamara()
                     enviarVista(androidx.core.content.FileProvider.getUriForFile(this@InstantaneasActivity, "$packageName.archivos", f))
                 }
-                override fun onError(e: androidx.camera.core.ImageCaptureException) { ocupada = false; Ui.aviso(this@InstantaneasActivity, "No pude tomar la foto") }
+                override fun onError(e: androidx.camera.core.ImageCaptureException) { apagarLuz(); ocupada = false; Ui.aviso(this@InstantaneasActivity, "No pude tomar la foto") }
             })
+        }
+        if (iluminar) {
+            window.attributes = window.attributes.apply { screenBrightness = 1f }
+            raiz.addView(luz, FrameLayout.LayoutParams(-1,-1))
+            luz.postDelayed(tomarFoto, 350)
+        } else tomarFoto.run()
     }
 
     /** El cuadrito: mis instantáneas de hoy, quién las vio y con qué reaccionó. */
