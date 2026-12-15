@@ -351,7 +351,7 @@ open class ChatActivity : Activity() {
         val header = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), 0, dp(12), 0)
-            if (navegador) addView(Ui.texto(context, "‹", 26f, Ui.TEXTO).apply { gravity = Gravity.CENTER; contentDescription = "Atrás"; setOnClickListener { if (web.canGoBack()) web.goBack() } }, LinearLayout.LayoutParams(dp(40), dp(44)))
+            if (navegador) addView(Ui.texto(context, "‹", 26f, Ui.TEXTO).apply { gravity = Gravity.CENTER; contentDescription = "Atrás"; setOnClickListener { if (web.canGoBack()) web.goBack() else dialog.dismiss() } }, LinearLayout.LayoutParams(dp(40), dp(44)))
             addView(Ui.texto(context, if (navegador) inicial.host.orEmpty() else "Menú de Asuna", 17f, Ui.TEXTO, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(Ui.texto(context, "×", 26f, Ui.TEXTO).apply {
                 gravity = Gravity.CENTER
@@ -1808,7 +1808,7 @@ class FotoActivity : Activity() {
         // ✕ arriba y, abajo, Editar · Responder · Reenviar · Guardar (como WhatsApp). Tocar la foto = esconderlos.
         val arriba = Ui.fila(this).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 36), Ui.dp(context, 14), Ui.dp(context, 20))
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xAA000000.toInt(), 0))
-            addView(Ui.texto(context, "✕", 22f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0); setOnClickListener { finish() } }) }
+            addView(Ui.texto(context, "✕", 22f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0); minimumWidth = Ui.dp(context, 48); minimumHeight = Ui.dp(context, 48); gravity = Gravity.CENTER; contentDescription = "Cerrar foto"; setOnClickListener { finish() } }) }
         raiz.addView(arriba, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         val id = intent.getIntExtra("mensaje", 0)
         val unaVez = intent.getBooleanExtra("unaVez", false)
