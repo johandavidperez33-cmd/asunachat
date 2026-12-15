@@ -8,12 +8,23 @@ import android.graphics.BitmapFactory
 object Stickers {
     private val cache = HashMap<String, Bitmap>()
 
-    fun todos(c: Context): List<String> = c.assets.list("stickers").orEmpty().filter { it.endsWith(".png") }.sorted().map { it.removeSuffix(".png") }
+    private fun guardados(c: Context) = java.io.File(c.filesDir, "stickers_guardados")
+    fun todos(c: Context): List<String> {
+        val prefs = c.getSharedPreferences("biblioteca_guardada", Context.MODE_PRIVATE)
+        val propios = guardados(c).listFiles().orEmpty().filter { it.isFile }
+            .sortedWith(compareByDescending<java.io.File> { prefs.getBoolean("stickers_guardados:" + it.name + ":favorito", false) }.thenBy { it.name })
+            .map { "local:" + it.name }
+        return propios + c.assets.list("stickers").orEmpty().filter { it.endsWith(".png") }.sorted().map { it.removeSuffix(".png") }
+    }
 
-    fun bytes(c: Context, id: String): ByteArray = c.assets.open("stickers/$id.png").use { it.readBytes() }
+    fun bytes(c: Context, id: String): ByteArray = if (id.startsWith("local:")) {
+        val nombre = id.removePrefix("local:")
+        require(nombre == java.io.File(nombre).name && nombre != ".." && nombre != ".")
+        java.io.File(guardados(c), nombre).readBytes()
+    } else c.assets.open("stickers/$id.png").use { it.readBytes() }
 
     fun imagen(c: Context, id: String): Bitmap? = cache[id] ?: try {
-        BitmapFactory.decodeStream(c.assets.open("stickers/$id.png"), null, BitmapFactory.Options().apply { inSampleSize = 2 })?.also { cache[id] = it }
+        bytes(c, id).let { BitmapFactory.decodeByteArray(it, 0, it.size, BitmapFactory.Options().apply { inSampleSize = 2 }) }?.also { cache[id] = it }
     } catch (e: Exception) { null }
 
     /** Una reacción con sticker se guarda como "sticker:07". */
