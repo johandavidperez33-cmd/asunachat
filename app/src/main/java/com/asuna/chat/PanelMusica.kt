@@ -65,6 +65,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         pagina = 0
         estado = ""
         val texto = buscar.text.toString().trim()
+        if (lista == "YouTube") { pintar(); return }
         val fuente = Catalogos.fuente(lista, texto)
         if (activa && fuente != null) {
             if (texto.length == 1) estado = "Escribe al menos dos caracteres"
@@ -108,8 +109,10 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     }
 
     private var video: PanelYouTube? = null
+    private var webMusica: android.webkit.WebView? = null
 
     fun cerrarVideo(): Boolean {
+        webMusica?.let { web -> webMusica = null; web.stopLoading(); removeView(web); web.destroy(); scroll.visibility = VISIBLE; return true }
         val panel = video ?: return false
         video = null
         panel.liberar()
@@ -176,6 +179,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH &&
                 (event?.keyCode != android.view.KeyEvent.KEYCODE_ENTER ||
                     event.action != android.view.KeyEvent.ACTION_UP)) return@setOnEditorActionListener false
+            if (lista == "YouTube") { buscarYouTube(); return@setOnEditorActionListener true }
             if (pendiente) {
                 removeCallbacks(consultar)
                 cargar(0)
@@ -186,12 +190,20 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         }
         buscar.doAfterTextChanged { actualizar() }
         addView(buscar)
-        addView(accion("▶ Buscar en YouTube") {
-            if (ServicioMusica.enLlamada) {
-                Ui.aviso(a, "Termina la llamada para escuchar música")
-            } else {
-                cerrarVideo()
-                ServicioMusica.interrumpir()
+        addView(accion("YouTube") { seleccionar("YouTube") })
+        addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(filtros) })
+        scroll.addHeaderView(resultados, null, false)
+        scroll.divider = null
+        addView(scroll, LayoutParams(-1, 0, 1f))
+        seleccionar("YouTube")
+    }
+
+    private fun buscarYouTube() {
+        if (ServicioMusica.enLlamada) return Ui.aviso(a, "Termina la llamada para escuchar música")
+        cerrarVideo()
+        ServicioMusica.interrumpir()
+        a.getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(buscar.windowToken, 0)
+        buscar.clearFocus()
                 val consulta = buscar.text.toString().trim()
                 val web = android.webkit.WebView(a)
                 web.settings.apply {
@@ -209,19 +221,10 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     }
                 }
                 web.webChromeClient = android.webkit.WebChromeClient()
-                val d = android.app.AlertDialog.Builder(a).setTitle("YouTube · Asuna Music")
-                    .setView(web).setPositiveButton("Cerrar", null).create()
-                d.setOnDismissListener { web.stopLoading(); (web.parent as? android.view.ViewGroup)?.removeView(web); web.destroy() }
-                d.show()
-                d.window?.setLayout(-1, (a.resources.displayMetrics.heightPixels * 0.85).toInt())
-                web.loadUrl(if (consulta.isBlank()) "https://m.youtube.com/" else "https://m.youtube.com/results?search_query=" + android.net.Uri.encode(consulta))
-            }
-        })
-        addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(filtros) })
-        scroll.addHeaderView(resultados, null, false)
-        scroll.divider = null
-        addView(scroll, LayoutParams(-1, 0, 1f))
-        seleccionar("")
+        webMusica = web
+        scroll.visibility = GONE
+        addView(web, LayoutParams(-1, 0, 1f))
+        web.loadUrl(if (consulta.isBlank()) "https://m.youtube.com/" else "https://m.youtube.com/results?search_query=" + android.net.Uri.encode(consulta))
     }
 
     private fun listas() = prefs.all.keys.filter { it.startsWith("lista:") }.sorted()
@@ -230,7 +233,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         lista = key
         buscar.hint = if (key == Catalogos.RADIO) "Buscar emisora" else "Canción, artista o álbum"
         filtros.removeAllViews()
-        for (k in listOf("", "fav", "local", Catalogos.AUDIUS, Catalogos.RADIO, Catalogos.LIBRE) + listas()) {
+        for (k in listOf("YouTube", "", "fav", "local", Catalogos.AUDIUS, Catalogos.RADIO, Catalogos.LIBRE) + listas()) {
             val nombre = when (k) {
                 "" -> "Explorar"
                 "local" -> "Mi música"
@@ -283,6 +286,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
 
     private fun pintar() {
         resultados.removeAllViews()
+        if (lista == "YouTube") { resultados.addView(accion("▶ Buscar canciones", true) { buscarYouTube() }); scroll.adapter = object : BaseAdapter() { override fun getCount() = 0; override fun getItem(position: Int): Any? = null; override fun getItemId(position: Int) = position.toLong(); override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = View(a) }; return }
         val ids = leer(lista)
         val fav = leer("fav")
         val q = buscar.text.toString().trim()
