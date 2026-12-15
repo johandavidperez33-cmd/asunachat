@@ -495,11 +495,11 @@ open class ChatActivity : Activity() {
         if (antes > 0) Api.get("/api/chats/$chatId/mensajes?antes=$antes").getJSONArray("mensajes")
         else conGuardado("mensajes", { Api.get("/api/chats/$chatId/mensajes").getJSONArray("mensajes") }) { org.json.JSONArray(it) } }) { ms ->
         val alto = lista.height
-        val nuevos = (0 until ms.length()).map { ms.getJSONObject(it) }
+        val nuevos = (0 until ms.length()).map { ms.getJSONObject(it) }.filter { it.optInt("id") > AccionesChat.vaciadoHasta(this, chatId) }
         if (antes == 0) { lista.removeAllViews(); vistas.clear(); mensajes.clear() }
         lista.findViewWithTag<View>("mas")?.let { lista.removeView(it) }
         nuevos.reversed().forEach { agregar(it, alInicio = true) }
-        if (nuevos.isNotEmpty()) primero = nuevos.first().optInt("id")
+        if (nuevos.isNotEmpty()) primero = nuevos.first().optInt("id") else if (antes == 0) primero = 0
         if (nuevos.size >= 50) lista.addView(Ui.texto(this, "Cargar mensajes anteriores", 13f, Ui.ROSA).apply {
             tag = "mas"; gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 12)); setOnClickListener { cargarMensajes(primero) }
         }, 0)
