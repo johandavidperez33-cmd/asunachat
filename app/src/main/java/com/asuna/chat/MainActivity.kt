@@ -1237,17 +1237,47 @@ class MainActivity : Activity() {
     private fun solicitudesMensajes() {
         enFondo({ Api.get("/api/solicitudes-mensaje").getJSONArray("solicitudes") }) { us ->
             val col = Ui.columna(this)
+            var player: android.media.MediaPlayer? = null
+            var temporal: java.io.File? = null
+            var control: android.widget.TextView? = null
+            fun parar() {
+                player?.release(); player = null
+                temporal?.delete(); temporal = null
+                control?.text = "▶ Escuchar nota de voz"; control = null
+            }
             if (us.length() == 0) col.addView(Ui.texto(this, "No tienes solicitudes pendientes", 15f, Ui.GRIS))
             for (i in 0 until us.length()) {
                 val u = us.getJSONObject(i)
                 col.addView(Ui.texto(this, u.optString("nombre") + " · @" + u.optString("usuario"), 16f, Color.WHITE, true))
                 col.addView(Ui.texto(this, u.optString("texto"), 14f, Ui.GRIS))
+                val nota = runCatching { org.json.JSONObject(u.optString("audio")) }.getOrNull()
+                if (nota != null) {
+                    val play = Ui.texto(this, "▶ Escuchar nota de voz", 15f, Color.WHITE, true)
+                    col.addView(play)
+                    play.setOnClickListener {
+                        if (control === play) { parar(); return@setOnClickListener }
+                        parar()
+                        try {
+                            val f = java.io.File.createTempFile("voz_solicitud_", ".m4a", cacheDir)
+                            temporal = f
+                            f.writeBytes(android.util.Base64.decode(nota.getString("datos"), android.util.Base64.DEFAULT))
+                            val m = android.media.MediaPlayer()
+                            player = m; control = play; play.text = "■ Detener audio"
+                            m.setDataSource(f.absolutePath)
+                            m.setOnPreparedListener { if (player === it) it.start() }
+                            m.setOnCompletionListener { if (player === it) parar() }
+                            m.setOnErrorListener { _, _, _ -> parar(); true }
+                            m.prepareAsync()
+                        } catch (_: Exception) { parar(); Ui.aviso(this, "No se pudo reproducir") }
+                    }
+                }
                 val f = Ui.fila(this)
                 for (aceptar in listOf(false, true)) {
                     val b = Ui.texto(this, if (aceptar) "Aceptar" else "Rechazar", 15f, Color.WHITE, true)
                     b.setPadding(16, 24, 16, 24)
                     b.setOnClickListener {
                         enFondo({ Api.post("/api/solicitudes-mensaje/" + u.optInt("id") + "/resolver", "aceptar" to aceptar) }) { r ->
+                            parar()
                             b.isEnabled = false
                             f.visibility = android.view.View.GONE
                             if (aceptar) startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
@@ -1258,7 +1288,7 @@ class MainActivity : Activity() {
                 }
                 col.addView(f)
             }
-            Ui.dialogo(this, "Solicitudes de mensajes", android.widget.ScrollView(this).apply { addView(col) }, "Cerrar", alPrimario = {}, alto = 480)
+            Ui.dialogo(this, "Solicitudes de mensajes", android.widget.ScrollView(this).apply { addView(col) }, "Cerrar", alPrimario = {}, alto = 480).setOnDismissListener { parar() }
         }
     }
 
