@@ -86,10 +86,22 @@ open class ChatActivity : Activity() {
     private var subtituloBase = ""
     private val oyente: (JSONObject) -> Unit = { e -> alEvento(e) }
 
+    private var bovedaBloqueada = false
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Api.iniciar(this)
         chatId = intent.getIntExtra("chat", 0)
+        if (chatId.toString() in getSharedPreferences("asunachat", MODE_PRIVATE).getStringSet("boveda:" + Api.miId, emptySet()).orEmpty()) {
+            bovedaBloqueada = true
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            val km = getSystemService(android.app.KeyguardManager::class.java)
+            val clave = if (Api.yo.optBoolean("creador")) km.createConfirmDeviceCredentialIntent("Chat privado", "Introduce la clave del dispositivo") else null
+            if (clave == null) finish() else startActivityForResult(clave, 7320)
+            return
+        }
+        iniciarChat()
+    }
+    private fun iniciarChat() {
         leerEstilo(); firma = firmaEstilo()
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -210,7 +222,7 @@ open class ChatActivity : Activity() {
     }
 
     override fun onResume() {
-        super.onResume(); Eventos.chatAbierto = chatId; Eventos.iniciar(this); marcarLeido(); Notificaciones.limpiar(this, chatId)
+        super.onResume(); if (bovedaBloqueada || !::scroll.isInitialized) return; Eventos.chatAbierto = chatId; Eventos.iniciar(this); marcarLeido(); Notificaciones.limpiar(this, chatId)
         // Si cambió la personalización, se vuelve a dibujar todo
         val f = firmaEstilo()
         if (f != firma) { firma = f; leerEstilo(); Estilo.ponerFondo(scroll); mensajes.keys.toList().forEach { rehacer(it) } }
@@ -1054,6 +1066,7 @@ open class ChatActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
+        if (req == 7320) { if (res == RESULT_OK && Api.yo.optBoolean("creador")) { bovedaBloqueada = false; iniciarChat() } else finish(); return }
         if (res != RESULT_OK) return
         if (req == 50 && data != null) { desdePrevia(data); return }
         // 🖼️ Desde la foto en grande: editar, responder o reenviar
