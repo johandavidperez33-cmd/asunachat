@@ -119,7 +119,27 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         col.addView(pila, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = d(8); bottomMargin = d(8) })
         val tarjeta = FrameLayout(this).apply {
             redondo(this, 52)
-            addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF222225.toInt()); Imagenes.poner(this, o.optString("foto"), 1600) }, FrameLayout.LayoutParams(-1, -1))
+            if (o.optString("video").isNotEmpty() && !o.isNull("video")) {
+                val reproductor = android.widget.VideoView(context)
+                addView(reproductor, FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
+                reproductor.setOnTouchListener { _, evento -> if (evento.actionMasked == android.view.MotionEvent.ACTION_UP) siguiente(null); true }
+                enFondo({
+                    val archivo = java.io.File.createTempFile("inst_rec_", ".mp4", cacheDir)
+                    try { Api.descargar(o.getString("video"),archivo) {}; archivo } catch (e: Exception) { archivo.delete(); throw e }
+                }) { archivo ->
+                    if (!reproductor.isAttachedToWindow) archivo.delete()
+                    else {
+                        reproductor.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                            override fun onViewAttachedToWindow(v: View) {}
+                            override fun onViewDetachedFromWindow(v: View) { reproductor.stopPlayback(); archivo.delete() }
+                        })
+                        reproductor.setVideoURI(android.net.Uri.fromFile(archivo))
+                        reproductor.setOnPreparedListener { reproductor.start() }
+                    }
+                }
+            } else {
+                addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF222225.toInt()); Imagenes.poner(this, o.optString("foto"), 1600) }, FrameLayout.LayoutParams(-1, -1))
+            }
             if (o.optString("texto").isNotEmpty()) addView(Ui.texto(context, o.optString("texto"), 24f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setShadowLayer(8f, 0f, 2f, Color.BLACK); setPadding(d(16),0,d(16),0) }, FrameLayout.LayoutParams(-1,-2,Gravity.CENTER))
             setOnClickListener { siguiente(null) }
         }
