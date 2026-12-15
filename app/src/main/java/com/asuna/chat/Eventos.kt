@@ -82,7 +82,46 @@ object Eventos {
     /** Modo prueba: el servidor interno entrega aquí sus eventos. */
     fun repartirLocal(e: JSONObject) { if (::app.isInitialized) repartir(e) else oyentes.toList().forEach { it(e) } }
 
+    private val descargas = java.util.concurrent.Executors.newFixedThreadPool(3)
+    private val pendientes = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun descargarAdjunto(c: Context, m: JSONObject) {
+        if (m.optBoolean("borrado") || m.optBoolean("unaVez") || m.optJSONObject("de")?.optInt("id") == Api.miId) return
+        val contexto = c.applicationContext
+        val foto = m.optString("foto").takeIf { !m.isNull("foto") && it.isNotBlank() }
+        if (foto != null) {
+            Imagenes.iniciar(contexto)
+            Imagenes.cargar(foto, 1600) { }
+        }
+        val a = m.optJSONObject("archivo") ?: return
+        val nombre = a.optString("url")
+        if (nombre.isBlank() || nombre == "." || nombre == ".." || nombre.contains('/') || nombre.contains('\\\\')) return
+        val destino = java.io.File(java.io.File(contexto.cacheDir, "adjuntos").apply { mkdirs() }, nombre)
+        if (destino.exists() || !pendientes.add(nombre)) return
+        val usuario = Api.miId
+        descargas.execute {
+            try {
+                for (intento in 0..2) {
+                    if (Api.miId != usuario || !Api.hayCuenta()) break
+                    try {
+                        if (!destino.exists()) Api.descargar("/archivos/" + nombre, destino) { }
+                        principal.post {
+                            if (Api.miId == usuario) {
+                                val evento = JSONObject().put("tipo", "adjunto_listo").put("chat", m.optInt("chat")).put("id", m.optInt("id"))
+                                oyentes.toList().forEach { it(evento) }
+                            }
+                        }
+                        break
+                    } catch (_: Exception) { if (intento < 2) Thread.sleep(500L * (intento + 1)) }
+                }
+            } finally { pendientes.remove(nombre) }
+        }
+    }
+
+    fun descargandoAdjunto(nombre: String) = pendientes.contains(nombre)
+
     private fun repartir(e: JSONObject) {
+        if (e.optString("tipo") == "mensaje") e.optJSONObject("mensaje")?.let { descargarAdjunto(app, it) }
         oyentes.toList().forEach { it(e) }
         if (e.optString("tipo").let { it.startsWith("llamada") || it == "senal" }) Llamadas.evento(app, e)
         if (e.optString("tipo") in listOf("editado", "borrado")) {
