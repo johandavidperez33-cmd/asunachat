@@ -290,7 +290,10 @@ open class ChatActivity : Activity() {
             val url = if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) raw else "https://$raw"
             rangos.add(inicio until fin)
             sb.setSpan(object : android.text.style.ClickableSpan() {
-                override fun onClick(widget: View) { abrirMenuAsuna(url, navegador = true) }
+                override fun onClick(widget: View) {
+                    if (AsunaBrowser.segura(url)) startActivity(Intent(this@ChatActivity, AsunaBrowserActivity::class.java).putExtra("url", url))
+                    else Ui.aviso(this@ChatActivity, "Asuna Browser requiere un enlace HTTPS")
+                }
                 override fun updateDrawState(ds: android.text.TextPaint) { ds.color = azul; ds.isUnderlineText = true }
             }, inicio, fin, flags)
         }
