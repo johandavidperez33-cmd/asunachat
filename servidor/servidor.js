@@ -459,6 +459,52 @@ ruta('GET', '/api/chats', ({ yo }) => {
     return { chats };
 });
 
+// Solicitudes privadas: una solicitud inicial por pareja, sin abrir un chat hasta aceptar.
+db.exec(`CREATE TABLE IF NOT EXISTS solicitudes_mensaje (
+ id INTEGER PRIMARY KEY, de INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+ para INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, texto TEXT, audio TEXT,
+ estado TEXT NOT NULL DEFAULT 'pendiente', creado INTEGER NOT NULL, UNIQUE(de,para));`);
+function contactoAutorizado(a,b) {
+    return a===b || b===IA_ID || a===IA_ID || b===idBot() || a===idBot() ||
+        !!q('SELECT 1 FROM chats WHERE clave_privado=?').get([a,b].sort((x,y)=>x-y).join('-')) ||
+        !!q('SELECT 1 FROM contactos WHERE usuario_id=? AND contacto_id=?').get(a,b);
+}
+function sinBloqueo(a,b) {
+    return !q('SELECT 1 FROM bloqueos WHERE (usuario_id=? AND bloqueado_id=?) OR (usuario_id=? AND bloqueado_id=?)').get(a,b,b,a);
+}
+ruta('GET','/api/descubrir',({yo,url})=>{
+    const t=String(url.searchParams.get('q')||'').trim().slice(0,60);
+    const offset=Math.max(0,Math.min(100000,parseInt(url.searchParams.get('offset'),10)||0));
+    return {usuarios:q("SELECT id,nombre,usuario FROM usuarios WHERE id!=? AND (nombre LIKE ? OR usuario LIKE ?) ORDER BY id LIMIT 50 OFFSET ?").all(yo.id,'%'+t+'%','%'+t+'%',offset).filter(u=>sinBloqueo(yo.id,u.id)).map(u=>({...u,contacto:contactoAutorizado(yo.id,u.id)}))};
+});
+ruta('POST','/api/solicitudes-mensaje',({yo,cuerpo})=>{
+    const para=Number(cuerpo.para);
+    if(!Number.isSafeInteger(para)||para===yo.id||!q('SELECT 1 FROM usuarios WHERE id=?').get(para)) falla(404,'Usuario no encontrado');
+    if(!sinBloqueo(yo.id,para)||contactoAutorizado(yo.id,para)) falla(403,'Solicitud no disponible');
+    if(q('SELECT 1 FROM solicitudes_mensaje WHERE (de=? AND para=?) OR (de=? AND para=? AND estado=?)').get(yo.id,para,para,yo.id,'pendiente')) falla(409,'Ya existe una solicitud');
+    if(q('SELECT COUNT(*) n FROM solicitudes_mensaje WHERE de=? AND creado>?').get(yo.id,ahora()-86400000).n>=10) falla(429,'Límite diario de solicitudes');
+    const t=String(cuerpo.texto||'').trim().slice(0,1000);
+    if(!t || cuerpo.audio || cuerpo.foto || cuerpo.archivo) falla(400,'Envía un mensaje de texto');
+    const id=Number(q('INSERT INTO solicitudes_mensaje(de,para,texto,creado) VALUES(?,?,?,?)').run(yo.id,para,t,ahora()).lastInsertRowid);
+    avisar(para,{tipo:'solicitud_mensaje',id});
+    return {id};
+});
+ruta('GET','/api/solicitudes-mensaje',({yo})=>({solicitudes:q("SELECT s.id,s.de,s.para,s.texto,s.estado,s.creado,u.nombre,u.usuario FROM solicitudes_mensaje s JOIN usuarios u ON u.id=s.de WHERE s.para=? AND s.estado='pendiente' ORDER BY s.id DESC").all(yo.id)}));
+ruta('POST','/api/solicitudes-mensaje/(\\d+)/resolver',({yo,params,cuerpo})=>{
+    const s=q("SELECT * FROM solicitudes_mensaje WHERE id=? AND para=? AND estado='pendiente'").get(Number(params[0]),yo.id);
+    if(!s) falla(404,'Solicitud no disponible');
+    if(typeof cuerpo.aceptar!=='boolean') falla(400,'Decisión inválida');
+    if(!cuerpo.aceptar){q("UPDATE solicitudes_mensaje SET estado='rechazada' WHERE id=?").run(s.id);return {ok:true};}
+    if(!sinBloqueo(s.de,s.para)) falla(403,'Existe un bloqueo');
+    const clave=[s.de,s.para].sort((a,b)=>a-b).join('-');
+    let chat=q('SELECT * FROM chats WHERE clave_privado=?').get(clave);
+    if(!chat){const id=q('INSERT INTO chats(tipo,clave_privado,creado_por,creado) VALUES(?,?,?,?)').run('privado',clave,s.de,ahora()).lastInsertRowid;for(const uid of [s.de,s.para])q('INSERT INTO miembros(chat_id,usuario_id,unido) VALUES(?,?,?)').run(id,uid,ahora());chat=q('SELECT * FROM chats WHERE id=?').get(id);}
+    for(const [a,b] of [[s.de,s.para],[s.para,s.de]])q('INSERT OR IGNORE INTO contactos(usuario_id,contacto_id,creado) VALUES(?,?,?)').run(a,b,ahora());
+    q("UPDATE solicitudes_mensaje SET estado='aceptada' WHERE id=?").run(s.id);
+    guardarMensaje(chat.id,s.de,s.texto,null);
+    return {chat:chatParaApp(chat,yo.id)};
+});
+
 ruta('POST', '/api/privado', ({ yo, cuerpo }) => {
     const otro = q('SELECT * FROM usuarios WHERE usuario = ?').get(String(cuerpo.usuario ?? '').trim().toLowerCase());
     if (cuerpo.grupo_id != null) {
