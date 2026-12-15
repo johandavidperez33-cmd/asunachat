@@ -174,7 +174,7 @@ class PanelOwnerActivity : Activity() {
     }
 
     /** 🤖 Vincular el bot de WhatsApp (como «dispositivos vinculados»): código de 6 números que vence en 10 minutos. */
-    private fun bot() = enFondo({ Api.get("/api/owner/bot") }) { st ->
+    private fun bot(): Unit { enFondo({ Api.get("/api/owner/bot") }) { st ->
         val c = Ui.columna(this)
         val nombreActual = st.optString("nombre")
         val foto = st.optString("foto").takeIf { !st.isNull("foto") && it.isNotBlank() }
@@ -218,7 +218,7 @@ class PanelOwnerActivity : Activity() {
         })
         dialogoBot = Ui.dialogo(this, "Administrar bot", ScrollView(this).apply { addView(c) }, null, "Cerrar", alto = 560)
         d = dialogoBot
-    }
+    } }
     private var dialogoBot: android.app.Dialog? = null
     private fun seleccionarFotoBot() {
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE) }, 791)
