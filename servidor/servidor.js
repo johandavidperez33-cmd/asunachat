@@ -1186,8 +1186,13 @@ ruta('POST', '/api/mensajes/(\\d+)/reaccion', ({ yo, params, cuerpo }) => {
     const m = q('SELECT * FROM mensajes WHERE id = ?').get(parseInt(params[1], 10) || 0);
     if (!m || !miembro(m.chat_id, yo.id) || m.sistema || m.borrado) falla(404, 'Ese mensaje no existe');
     const entrada = String(cuerpo.emoji ?? '').trim();
-    const personalizado = entrada.match(/^sticker:local:([A-Za-z0-9_-]{1,128}\.(?:jpg|png|webp))$/);
-    if (entrada.startsWith('sticker:local:') && (!personalizado || !fs.existsSync(path.join(FOTOS, personalizado[1])))) falla(400, 'Sticker no disponible');
+    const personalizado = entrada.match(/^sticker:local:([A-Za-z0-9_-]{1,128}\.(?:jpg|png|webp))(?:\|([A-Za-z0-9_-]{1,128}\.[A-Za-z0-9]{1,8}))?$/);
+    if (entrada.startsWith('sticker:local:') && (!personalizado || !fs.existsSync(path.join(FOTOS, personalizado[1])) || (personalizado[2] && !fs.existsSync(path.join(ARCHIVOS, personalizado[2]))))) falla(400, 'Sticker no disponible');
+    if (personalizado?.[2]) {
+        const permitido = q('SELECT archivo FROM mensajes WHERE foto = ? AND borrado = 0 AND chat_id IN (SELECT chat_id FROM miembros WHERE usuario_id = ?)').all(personalizado[1], yo.id)
+            .some(row => { try { return JSON.parse(row.archivo || '{}').url === personalizado[2]; } catch { return false; } });
+        if (!permitido) falla(403, 'Audio del sticker no disponible');
+    }
     const emoji = personalizado ? entrada : entrada.slice(0, 16);
     const ya = q('SELECT emoji FROM reacciones WHERE mensaje_id = ? AND usuario_id = ?').get(m.id, yo.id);
     if (!emoji || ya?.emoji === emoji) q('DELETE FROM reacciones WHERE mensaje_id = ? AND usuario_id = ?').run(m.id, yo.id);
