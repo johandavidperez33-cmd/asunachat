@@ -451,7 +451,7 @@ ruta('GET', '/api/buscar', ({ yo, url }) => {
     // 🔎 También busca en los mensajes de mis chats (para el buscador de la app)
     const mensajes = q(`SELECT m.* FROM mensajes m JOIN miembros mi ON mi.chat_id = m.chat_id AND mi.usuario_id = ?
         WHERE m.borrado = 0 AND m.texto LIKE ? ORDER BY m.id DESC LIMIT 30`).all(yo.id, `%${t}%`).map(mensajeParaApp);
-    return { usuarios: exacto ? [publico(exacto)] : [], mensajes };
+    return { usuarios: exacto && sinBloqueo(yo.id,exacto.id) ? [contactoAutorizado(yo.id,exacto.id) ? publico(exacto) : {id:exacto.id,nombre:exacto.nombre,usuario:exacto.usuario,foto:null,avatar_protegido:exacto.foto?'/api/avatar-protegido/'+exacto.id:null}] : [], mensajes };
 });
 
 ruta('GET', '/api/chats', ({ yo }) => {
@@ -1625,9 +1625,14 @@ const servidor = http.createServer(async (req, res) => {
         // 🖼️ Fotos: nombre aleatorio largo (imposible de adivinar)
         const foto = url.pathname.match(/^\/fotos\/([A-Za-z0-9_-]+\.(jpg|png|webp))$/);
         if (req.method === 'GET' && foto) {
+            const perfil=q('SELECT id FROM usuarios WHERE foto=?').get(foto[1]);
+            if(perfil){
+                const yo=usuarioDelToken((req.headers.authorization||'').replace(/^Bearer\s+/i,''));
+                if(!yo||!sinBloqueo(yo.id,perfil.id)||!contactoAutorizado(yo.id,perfil.id))return responder(res,403,{error:'Foto de perfil protegida'});
+            }
             const archivo = path.join(FOTOS, foto[1]);
             if (!fs.existsSync(archivo)) return responder(res, 404, { error: 'No existe' });
-            res.writeHead(200, { 'Content-Type': foto[2] === 'png' ? 'image/png' : foto[2] === 'webp' ? 'image/webp' : 'image/jpeg', 'Cache-Control': 'public, max-age=31536000' });
+            res.writeHead(200, { 'Content-Type': foto[2] === 'png' ? 'image/png' : foto[2] === 'webp' ? 'image/webp' : 'image/jpeg', 'Cache-Control': perfil ? 'private, no-store' : 'public, max-age=31536000' });
             return fs.createReadStream(archivo).pipe(res);
         }
         // 📎 Archivos (videos, audios, documentos): también con nombre aleatorio imposible de adivinar
