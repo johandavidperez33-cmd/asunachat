@@ -1063,7 +1063,19 @@ open class ChatActivity : Activity() {
             val id = emoji.removePrefix("sticker:local:")
             val audio = if (emoji.startsWith("sticker:local:") && !id.contains("|")) getSharedPreferences("biblioteca_guardada", MODE_PRIVATE).getString("stickers_guardados:$id:audio", null)?.let { JSONObject(it).optString("url") } else null
             val valor = if (!audio.isNullOrBlank()) "$emoji|$audio" else emoji
-            Api.post("/api/mensajes/${m.optInt("id")}/reaccion", "emoji" to valor)
+            try {
+                Api.post("/api/mensajes/${m.optInt("id")}/reaccion", "emoji" to valor)
+            } catch (e: Api.Error) {
+                if (!emoji.startsWith("sticker:local:") || id.contains("|") || !(e.message.orEmpty().contains("no disponible", true))) throw e
+                val img = Stickers.bytes(this, "local:$id")
+                val meta = getSharedPreferences("biblioteca_guardada", MODE_PRIVATE).getString("stickers_guardados:$id:audio", null)?.let { JSONObject(it) }
+                val fotoId = Api.subir("foto", { img.inputStream() }, img.size.toLong(), "sticker.png", "image/png")
+                val audioId = meta?.let {
+                    val f = guardarAudioSticker(it, java.io.File(java.io.File(filesDir, "stickers_audio"), id))
+                    Api.subir("archivo", { f.inputStream() }, f.length(), it.optString("nombre", "audio.mp3"), it.optString("mime", "audio/mpeg"))
+                }
+                Api.post("/api/mensajes/${m.optInt("id")}/reaccion", "emoji" to valor, "foto_subida" to fotoId, "archivo_subida" to audioId)
+            }
         }) { r ->
             val nuevas = r.optJSONArray("reacciones") ?: org.json.JSONArray()
             m.put("reacciones", nuevas); rehacer(m.optInt("id"))
