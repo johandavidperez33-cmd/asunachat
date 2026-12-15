@@ -603,7 +603,7 @@ open class ChatActivity : Activity() {
                 val marco = FrameLayout(this)
                 marco.addView(StickerAsunaView(this, foto), FrameLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150)))
                 if (a != null) {
-                    val parlante = Ui.texto(this, "🔊", 14f).apply { background = Ui.fondo(0xAA000000.toInt(), Ui.dp(context, 12).toFloat()); setPadding(Ui.dp(context, 5), Ui.dp(context, 2), Ui.dp(context, 5), Ui.dp(context, 2)) }
+                    val parlante = Ui.texto(this, "🔊", 20f).apply { tag = "controlAudio"; minWidth = Ui.dp(context, 48); minHeight = Ui.dp(context, 48); gravity = Gravity.CENTER; background = Ui.fondo(0xAA000000.toInt(), Ui.dp(context, 12).toFloat()); setPadding(Ui.dp(context, 5), Ui.dp(context, 2), Ui.dp(context, 5), Ui.dp(context, 2)) }
                     marco.addView(parlante, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END))
                     // Los hijos también reciben pulsación larga para las reacciones.
                     // Atender el toque corto donde lo consume Android.
@@ -612,8 +612,15 @@ open class ChatActivity : Activity() {
                     marco.getChildAt(0).setOnClickListener(escuchar)
                     parlante.setOnClickListener(escuchar)
                 }
-                marco.setOnClickListener { menuGuardado(foto, "Sticker", true) }
-                marco.getChildAt(0).setOnClickListener { menuGuardado(foto, "Sticker", true) }
+                if (a == null) {
+                    marco.setOnClickListener { menuGuardado(foto, "Sticker", true) }
+                    marco.getChildAt(0).setOnClickListener { menuGuardado(foto, "Sticker", true) }
+                } else {
+                    marco.addView(Ui.texto(this, "⋮", 22f).apply {
+                        gravity = Gravity.CENTER; tag = "controlAudio"; contentDescription = "Guardar sticker con audio"
+                        setOnClickListener { menuGuardado(foto, "Sticker", true, a) }
+                    }, FrameLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48), Gravity.TOP or Gravity.END))
+                }
                 caja.addView(marco)
             } else if (foto != null && m.optBoolean("unaVez")) {
                 val veces = m.optInt("veces", 1).coerceAtLeast(1)
@@ -1657,7 +1664,7 @@ open class ChatActivity : Activity() {
     }
 
     // ---------- ⬇️ Descargas con barra (como WhatsApp) ----------
-    private fun menuGuardado(origen: String, nombre: String, sticker: Boolean) {
+    private fun menuGuardado(origen: String, nombre: String, sticker: Boolean, audio: JSONObject? = null) {
         if (origen.isBlank() || origen.contains("/") || origen.contains("\\")) { Ui.aviso(this, "Archivo no disponible para guardar"); return }
         val carpeta = java.io.File(filesDir, if (sticker) "stickers_guardados" else "musica_guardada").apply { mkdirs() }
         val destino = java.io.File(carpeta, origen)
@@ -1668,6 +1675,12 @@ open class ChatActivity : Activity() {
                 if (!destino.isFile) {
                     val bytes = Api.bytes((if (sticker) "/fotos/" else "/archivos/") + origen)
                     destino.writeBytes(bytes)
+                }
+                if (sticker && audio != null) {
+                    val sonido = bajar(audio)
+                    val carpetaAudio = java.io.File(filesDir, "stickers_audio").apply { mkdirs() }
+                    sonido.copyTo(java.io.File(carpetaAudio, origen), overwrite = true)
+                    datos.edit().putString(clave + ":audio", audio.toString()).apply()
                 }
                 datos.edit().putString(clave, titulo).putBoolean(clave + ":favorito", favorito).apply()
             }) { Ui.aviso(this, "Guardado") }
@@ -1807,7 +1820,11 @@ open class ChatActivity : Activity() {
         val resp = respondeA; responder(null)
         enFondo({
             val img = android.util.Base64.encodeToString(Stickers.bytes(this, id), android.util.Base64.NO_WRAP)
-            Api.post("/api/chats/$chatId/mensajes", "foto" to img, "sticker" to true, "responde_a" to (if (resp > 0) resp else null))
+            val nombre = id.removePrefix("local:")
+            val sonido = java.io.File(java.io.File(filesDir, "stickers_audio"), nombre)
+            val meta = if (id.startsWith("local:") && sonido.isFile) getSharedPreferences("biblioteca_guardada", MODE_PRIVATE).getString("stickers_guardados:$nombre:audio", null)?.let { JSONObject(it) } else null
+            if (meta != null) Api.post("/api/chats/$chatId/mensajes", "foto" to img, "sticker" to true, "responde_a" to (if (resp > 0) resp else null), "archivo" to android.util.Base64.encodeToString(sonido.readBytes(), android.util.Base64.NO_WRAP), "tipo" to "audio", "nombre" to meta.optString("nombre", "audio.mp3"), "mime" to meta.optString("mime", "audio/mpeg"))
+            else Api.post("/api/chats/$chatId/mensajes", "foto" to img, "sticker" to true, "responde_a" to (if (resp > 0) resp else null))
         }) { r -> agregar(r.getJSONObject("mensaje")); bajar() }
     }
 
