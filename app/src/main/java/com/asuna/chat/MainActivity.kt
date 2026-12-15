@@ -1132,27 +1132,27 @@ class MainActivity : Activity() {
     private fun vacio(t: String) = Ui.texto(this, t, 15f, 0xFFBBBBBB.toInt()).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 30), Ui.dp(context, 60), Ui.dp(context, 30), 0) }
 
     private fun menuNuevo() = Ui.hojaCirculos(this, listOf(
-        Triple(R.drawable.ic_chat, "Nuevo chat") { nuevoChat() },
+        Triple(R.drawable.ic_chat, "Descubrir personas") { nuevoChat() },
+        Triple(R.drawable.ic_chat, "Solicitudes de mensajes") { solicitudesMensajes() },
         Triple(R.drawable.ic_grupo, "Nuevo grupo") { nuevoGrupo() },
         Triple(R.drawable.ic_link, "Unirme con enlace") { unirse() }))
 
     private fun nuevoChat() {
         val col = Ui.columna(this)
-        val buscar = Ui.campo(this, "@usuario o número")
+        val buscar = Ui.campo(this, "Buscar nombre o usuario")
         val res = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(buscar); col.addView(res)
         val d = Ui.dialogo(this, "💬 Nuevo chat", android.widget.ScrollView(this).apply { addView(col) }, "Invitar amigos", "Cerrar",
-            alPrimario = { invitar() }, subtitulo = "Escribe su usuario o su número completo (+57…)", alto = 380)
+            alPrimario = { invitar() }, subtitulo = "Descubre personas en Asuna Chat", alto = 380)
         val vigia = object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) {
                 val t = s.toString().trim()
                 // Vacío = la gente de AsunaChat para elegir; 1 letra = espera a la segunda
                 if (t.length == 1) { res.removeAllViews(); return }
-                enFondo({ Api.get("/api/buscar?q=" + java.net.URLEncoder.encode(t, "UTF-8")).getJSONArray("usuarios") }) { us ->
+                enFondo({ Api.get("/api/descubrir?q=" + java.net.URLEncoder.encode(t, "UTF-8")).getJSONArray("usuarios") }) { us ->
                     if (buscar.text.toString().trim() != t) return@enFondo
                     res.removeAllViews()
-                    if (t.isEmpty()) res.addView(Ui.texto(this@MainActivity, "🔒 Escribe el usuario COMPLETO de la persona (ej: @maria).\nPor privacidad no se muestran listas.", 13f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
-                    else if (us.length() == 0) res.addView(Ui.texto(this@MainActivity, "Nadie con ese usuario o número", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
+                    if (us.length() == 0) res.addView(Ui.texto(this@MainActivity, "Nadie con ese usuario o número", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
                     for (i in 0 until us.length()) {
                         val u = us.getJSONObject(i)
                         val f = Ui.fila(this@MainActivity).apply { setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 4)) }
@@ -1163,6 +1163,7 @@ class MainActivity : Activity() {
                             addView(Ui.texto(this@MainActivity, "@" + u.optString("usuario"), 13f, Ui.GRIS)) })
                         f.setOnClickListener {
                             d.dismiss()
+                            if (!u.optBoolean("contacto")) { solicitarMensaje(u); return@setOnClickListener }
                             enFondo({ Api.post("/api/privado", "usuario" to u.optString("usuario")) }) { r ->
                                 startActivity(Intent(this@MainActivity, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
                             }
@@ -1176,6 +1177,43 @@ class MainActivity : Activity() {
         }
         buscar.addTextChangedListener(vigia)
         vigia.afterTextChanged(buscar.text)
+    }
+
+    private fun solicitarMensaje(u: org.json.JSONObject) {
+        val campo = Ui.campo(this, "Escribe tu mensaje")
+        Ui.dialogo(this, "Solicitud para " + u.optString("nombre"), campo, "Enviar", "Cancelar", alPrimario = {
+            enFondo({ Api.post("/api/solicitudes-mensaje", "para" to u.optInt("id"), "texto" to campo.text.toString()) }) {
+                Ui.aviso(this, "Solicitud enviada")
+            }
+        })
+    }
+
+    private fun solicitudesMensajes() {
+        enFondo({ Api.get("/api/solicitudes-mensaje").getJSONArray("solicitudes") }) { us ->
+            val col = Ui.columna(this)
+            if (us.length() == 0) col.addView(Ui.texto(this, "No tienes solicitudes pendientes", 15f, Ui.GRIS))
+            for (i in 0 until us.length()) {
+                val u = us.getJSONObject(i)
+                col.addView(Ui.texto(this, u.optString("nombre") + " · @" + u.optString("usuario"), 16f, Color.WHITE, true))
+                col.addView(Ui.texto(this, u.optString("texto"), 14f, Ui.GRIS))
+                val f = Ui.fila(this)
+                for (aceptar in listOf(false, true)) {
+                    val b = Ui.texto(this, if (aceptar) "Aceptar" else "Rechazar", 15f, Color.WHITE, true)
+                    b.setPadding(16, 24, 16, 24)
+                    b.setOnClickListener {
+                        enFondo({ Api.post("/api/solicitudes-mensaje/" + u.optInt("id") + "/resolver", "aceptar" to aceptar) }) { r ->
+                            b.isEnabled = false
+                            f.visibility = android.view.View.GONE
+                            if (aceptar) startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
+                            else Ui.aviso(this, "Solicitud rechazada")
+                        }
+                    }
+                    f.addView(b)
+                }
+                col.addView(f)
+            }
+            Ui.dialogo(this, "Solicitudes de mensajes", android.widget.ScrollView(this).apply { addView(col) }, "Cerrar", alPrimario = {}, alto = 480)
+        }
     }
 
     /** 📨 Comparte el enlace de la app y mi usuario para que me escriban. */
