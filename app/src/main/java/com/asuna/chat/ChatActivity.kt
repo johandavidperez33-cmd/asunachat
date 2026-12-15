@@ -269,19 +269,84 @@ open class ChatActivity : Activity() {
                     u.port != -1 || u.userInfo != null || !(u.path ?: "").startsWith("/menu/")
             }
         }
-        val dialog = android.app.AlertDialog.Builder(this)
-            .setTitle("Menú de Asuna")
-            .setView(web)
-            .setPositiveButton("Cerrar", null)
-            .create()
+        val dialog = android.app.Dialog(this)
+        val dp = { n: Int -> Ui.dp(this, n) }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Ui.FONDO)
+                cornerRadii = floatArrayOf(dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat(), 0f, 0f, 0f, 0f)
+            }
+            clipToOutline = true
+        }
+        val handle = FrameLayout(this).apply {
+            contentDescription = "Arrastrar para ampliar o cerrar"
+            addView(View(context).apply {
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xFF999999.toInt()); cornerRadius = dp(3).toFloat()
+                }
+            }, FrameLayout.LayoutParams(dp(42), dp(5), Gravity.CENTER))
+        }
+        panel.addView(handle, LinearLayout.LayoutParams(-1, dp(32)))
+        val header = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(12), 0)
+            addView(Ui.texto(context, "Menú de Asuna", 17f, Ui.TEXTO, true), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Ui.texto(context, "×", 26f, Ui.TEXTO).apply {
+                gravity = Gravity.CENTER
+                contentDescription = "Cerrar menú"
+                setOnClickListener { dialog.dismiss() }
+            }, LinearLayout.LayoutParams(dp(48), dp(44)))
+        }
+        panel.addView(header)
+        panel.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+        dialog.setContentView(panel)
+        val chatRoot = findViewById<View>(android.R.id.content)
+        val maxHeight = chatRoot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val middle = (maxHeight * 0.65f).toInt()
+        var initialY = 0f
+        var initialHeight = middle
+        handle.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    initialY = event.rawY
+                    initialHeight = dialog.window?.attributes?.height ?: middle
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val height = (initialHeight + initialY - event.rawY).toInt().coerceIn(dp(120).coerceAtMost(maxHeight), maxHeight)
+                    dialog.window?.setLayout(-1, height)
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    val height = dialog.window?.attributes?.height ?: middle
+                    if (height < maxHeight * 0.30f) dialog.dismiss()
+                    else dialog.window?.setLayout(-1, if (height > maxHeight * 0.82f) maxHeight else middle)
+                    true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> true
+                else -> false
+            }
+        }
         dialog.setOnDismissListener {
+            if (android.os.Build.VERSION.SDK_INT >= 31) chatRoot.setRenderEffect(null)
             web.stopLoading()
             (web.parent as? android.view.ViewGroup)?.removeView(web)
             web.destroy()
         }
         dialog.show()
-        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.94f).toInt(),
-            (resources.displayMetrics.heightPixels * 0.82f).toInt())
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setGravity(Gravity.BOTTOM)
+            addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.35f)
+            setLayout(-1, middle)
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            chatRoot.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(8).toFloat(), dp(8).toFloat(), android.graphics.Shader.TileMode.CLAMP))
+        }
+        panel.translationY = middle.toFloat()
+        panel.animate().translationY(0f).setDuration(260).start()
         web.loadUrl(url)
     }
 
@@ -562,7 +627,12 @@ open class ChatActivity : Activity() {
             val catalogo = "https://asunabot.com/menu/"
             if (!mio && de?.optBoolean("bot") == true &&
                 (textoVisible.contains(catalogo) || Regex("(?i)(click|clic|toca|pulsa)\\s+(aqu[ií]|ak[ií])").containsMatchIn(textoVisible))) {
-                caja.addView(Ui.texto(this, "Click aquí", 16f, 0xFFB388FF.toInt(), true).apply {
+                caja.addView(Ui.texto(this, "✦  Abrir menú Asuna  ↑", 15f, Color.WHITE, true).apply {
+                    gravity = Gravity.CENTER
+                    background = android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(0xFFB51D49.toInt(), 0xFF7835AD.toInt())
+                    ).apply { cornerRadius = Ui.dp(context, 16).toFloat() }
                     setPadding(Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12))
                     setOnClickListener { abrirMenuAsuna(catalogo) }
                 })
