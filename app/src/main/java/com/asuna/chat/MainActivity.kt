@@ -836,7 +836,7 @@ class MainActivity : Activity() {
             if (c.optInt("id").toString() in chatsBoveda()) continue
             val o = c.optJSONObject("otro") ?: continue
             if (c.optString("tipo") == "grupo" || (o.isNull("nota") && inst(o) == null) || !vistos.add(o.optInt("id"))) continue
-            historias.addView(notaCirculo(o.optString("nombre"), o.optString("foto").ifEmpty { null }, o.optString("nota").takeIf { !o.isNull("nota") }, o.optString("nombre").substringBefore(' '), false, musica = o.optJSONObject("notaMusica")) {
+            historias.addView(notaCirculo(o.optString("nombre"), o.optString("foto").ifEmpty { null }, o.optString("nota").takeIf { !o.isNull("nota") }, o.optString("nombre").substringBefore(' '), false, musica = o.optJSONObject("notaMusica"), chatNota = c.optInt("id")) {
                 startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", c.optInt("id"))) })
         }
     }
@@ -845,7 +845,7 @@ class MainActivity : Activity() {
     private fun inst(u: JSONObject) = u.optString("instantanea").takeIf { !u.isNull("instantanea") && it.isNotEmpty() }
 
     private val instVistas get() = getSharedPreferences("asunachat_inst", MODE_PRIVATE)
-    private fun notaCirculo(nombre: String, foto: String?, nota: String?, etiqueta: String, mio: Boolean, instantaneaOrig: String? = null, musica: JSONObject? = null, accion: () -> Unit): View {
+    private fun notaCirculo(nombre: String, foto: String?, nota: String?, etiqueta: String, mio: Boolean, instantaneaOrig: String? = null, musica: JSONObject? = null, chatNota: Int = 0, accion: () -> Unit): View {
         // 📸 Una instantánea ajena se borra después de verla una vez (como en Instagram)
         val instantanea = instantaneaOrig?.takeIf { mio || !instVistas.contains(it) }
         val ancho = Ui.dp(this, 84)
@@ -860,7 +860,8 @@ class MainActivity : Activity() {
         // 🎵 Nota con canción: sale el nombre de la canción y, al tocar la burbuja, suena con su letra
         val textoNota = if (musica != null) "🎵 " + musica.optString("titulo") + (nota?.takeIf { it != "🎵" }?.let { "\n$it" } ?: "") else nota
         globo.addView(Ui.texto(this, textoNota ?: if (mio) "Comparte una nota" else "", 11f, if (textoNota == null) 0xFFBBBBBB.toInt() else Color.WHITE).apply {
-            if (musica != null) setOnClickListener { escuchar(musica, nombre) }
+            if (!mio && chatNota > 0) setOnClickListener { reaccionNota(chatNota, nombre, nota, musica) }
+            else if (musica != null) setOnClickListener { escuchar(musica, nombre) }
             maxLines = 2; ellipsize = TextUtils.TruncateAt.END; maxWidth = ancho - Ui.dp(context, 4); gravity = Gravity.CENTER
             background = Ui.fondo(0xFF2C2C2E.toInt(), Ui.dp(context, 14).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x22FFFFFF) }
             setPadding(Ui.dp(context, 9), Ui.dp(context, 5), Ui.dp(context, 9), Ui.dp(context, 5)); elevation = 3f
@@ -923,6 +924,28 @@ class MainActivity : Activity() {
         maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = Ui.dp(context, ancho); gravity = Gravity.CENTER; elevation = 4f
         background = Ui.fondo(Color.WHITE, Ui.dp(context, 10).toFloat()); setPadding(Ui.dp(context, 7), Ui.dp(context, 3), Ui.dp(context, 7), Ui.dp(context, 3))
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = -Ui.dp(context, 5) }
+    }
+
+    private fun reaccionNota(chatId: Int, nombre: String, nota: String?, musica: JSONObject?) {
+        val col = Ui.columna(this)
+        val referencia = musica?.optString("titulo") ?: nota.orEmpty()
+        col.addView(Ui.texto(this, referencia, 15f, Color.WHITE))
+        val fila = Ui.fila(this)
+        var dialogo: android.app.Dialog? = null
+        for (emoji in listOf("❤️", "😂", "😍", "🔥", "😢", "👍")) {
+            fila.addView(Ui.texto(this, emoji, 25f, Color.WHITE).apply {
+                gravity = Gravity.CENTER
+                setOnClickListener {
+                    dialogo?.dismiss()
+                    enFondo({ Api.post("/api/chats/$chatId/mensajes", "texto" to "$emoji Reaccionó a tu ${if (musica != null) "canción" else "nota"}: $referencia") }) {
+                        Ui.aviso(this@MainActivity, "Reacción enviada")
+                    }
+                }
+            }, LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1f))
+        }
+        col.addView(fila)
+        if (musica != null) col.addView(Ui.boton(this, "Escuchar canción", false) { dialogo?.dismiss(); escuchar(musica, nombre) })
+        dialogo = Ui.dialogo(this, "Nota de $nombre", col, null, "Cerrar")
     }
 
     /** 🎧 Escuchar la canción de una nota, con la letra al ritmo. */
