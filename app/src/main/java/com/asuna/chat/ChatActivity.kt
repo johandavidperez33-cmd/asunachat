@@ -513,6 +513,7 @@ open class ChatActivity : Activity() {
         val id = m.optInt("id")
         if (vistas.containsKey(id) || id <= AccionesChat.vaciadoHasta(this, chatId)) return
         mensajes[id] = m
+        Eventos.descargarAdjunto(this, m)
         val v = burbuja(m)
         vistas[id] = v
         if (alInicio) lista.addView(v, 0) else {
@@ -1554,6 +1555,7 @@ open class ChatActivity : Activity() {
         f.addView(Ui.icono(this, R.drawable.ic_mic, (tinta and 0x00FFFFFF) or 0x99000000.toInt(), 18), LinearLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18)))
         boton.setOnClickListener {
             if (archivoLocal(a).exists()) { sonarVoz(a, boton, barras, tiempo, tinta, seg); return@setOnClickListener }
+            if (Eventos.descargandoAdjunto(a.optString("url"))) return@setOnClickListener
             // ⏳ Círculo cargando mientras baja (como WhatsApp) y luego suena solo
             boton.visibility = View.INVISIBLE; cargando.visibility = View.VISIBLE
             enFondo({ Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a)) { } }) {
@@ -1636,7 +1638,7 @@ open class ChatActivity : Activity() {
 
     /** Baja con la barra y el % visibles; al terminar llama a listo(). */
     private fun descargarCon(clave: String, barra: ProgressBar, texto: TextView?, hacer: ((Int) -> Unit) -> Unit, total: Long = 0L, listo: () -> Unit) {
-        if (!bajando.add(clave)) return
+        if (Eventos.descargandoAdjunto(clave) || !bajando.add(clave)) return
         val cancelado = java.util.concurrent.atomic.AtomicBoolean(false)
         barra.visibility = View.VISIBLE; barra.progress = 0
         val antes = texto?.text; val visAntes = texto?.visibility ?: View.GONE
@@ -1793,6 +1795,7 @@ open class ChatActivity : Activity() {
                 subtitulo.text = subtituloBase
                 if (m.optJSONObject("de")?.optInt("id") != Api.miId) marcarLeido()
             }
+            "adjunto_listo" -> if (e.optInt("chat") == chatId) rehacer(e.optInt("id"))
             "leido", "entregado" -> if (e.optInt("chat") == chatId && e.optInt("usuario") != Api.miId) cargarInfo()
             "borrado" -> if (e.optInt("chat") == chatId) actualizarMensaje(e.optInt("id"), null)
             "editado" -> if (e.optInt("chat") == chatId) {
