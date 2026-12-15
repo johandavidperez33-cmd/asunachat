@@ -43,11 +43,12 @@ open class ChatActivity : Activity() {
                     else Ui.marcarOpcion(filas.first(), false)
                 }
             }
+            fila.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4))
             filas.add(fila)
             opciones.addView(fila)
         }
         val lista = ScrollView(this).apply { addView(opciones) }
-        Ui.dialogo(this, "Mencionar", lista, "Insertar", alPrimario = {
+        val ventana = Ui.dialogo(this, "Mencionar", lista, "Insertar", alPrimario = {
             val elegidos = usuarios.filterIndexed { i, _ -> filas[i].isSelected }
             if (elegidos.isNotEmpty()) {
                 val pos = campo.selectionStart.coerceAtLeast(0)
@@ -57,7 +58,8 @@ open class ChatActivity : Activity() {
                 campo.requestFocus()
                 campo.setSelection(desde + t.length)
             }
-        })
+        }, subtitulo = "Elige a quién avisar", alto = minOf(220, (usuarios.size * 54).coerceAtLeast(54)))
+        ventana.window?.setLayout((resources.displayMetrics.widthPixels * 0.84f).toInt(), -2)
     }
 
     private lateinit var titulo: TextView
