@@ -34,7 +34,7 @@ class PanelOwnerActivity : Activity() {
 
     /** Botón del panel: sin el tamaño mínimo de Android, texto en una línea y que se achica si no cabe. */
     private fun botonPanel(t: String, hacer: () -> Unit) = Ui.boton(this, t, false) { hacer() }.apply {
-        minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0; stateListAnimator = null
+        minWidth = 0; minimumWidth = 0; minHeight = Ui.dp(context, 52); minimumHeight = Ui.dp(context, 52); stateListAnimator = null
         textSize = 14f; maxLines = 1; setPadding(Ui.dp(context, 8), Ui.dp(context, 12), Ui.dp(context, 8), Ui.dp(context, 12))
         if (android.os.Build.VERSION.SDK_INT >= 26) setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
     }
@@ -59,8 +59,8 @@ class PanelOwnerActivity : Activity() {
                 gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 4)) }, LinearLayout.LayoutParams(-1, -2))
 
             // 🛠️ Herramientas
-            val herr = Ui.fila(this)
-            fun boton(t: String, hacer: () -> Unit) = herr.addView(botonPanel(t, hacer), LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this@PanelOwnerActivity, 3), Ui.dp(this@PanelOwnerActivity, 10), Ui.dp(this@PanelOwnerActivity, 3), 0) })
+            val herr = Ui.fila(this).apply { setPadding(Ui.dp(context, 4), 0, Ui.dp(context, 4), Ui.dp(context, 6)); clipChildren = false; clipToPadding = false }
+            fun boton(t: String, hacer: () -> Unit) = herr.addView(botonPanel(t, hacer), LinearLayout.LayoutParams(0, Ui.dp(this@PanelOwnerActivity, 54), 1f).apply { setMargins(Ui.dp(this@PanelOwnerActivity, 4), Ui.dp(this@PanelOwnerActivity, 10), Ui.dp(this@PanelOwnerActivity, 4), Ui.dp(this@PanelOwnerActivity, 4)) })
             boton("👥 Cuentas") { buscarCuentas("") }
             boton("📢 Anuncio") { anuncio() }
             boton("🤖 Bot") { bot() }
