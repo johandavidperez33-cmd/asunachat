@@ -330,6 +330,20 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         raiz.addView(barraArriba("Vista previa del vídeo", "Máximo 6 segundos").apply {
             ((this as? android.view.ViewGroup)?.getChildAt(0))?.setOnClickListener { video.stopPlayback(); f.delete(); fin() }
         }, FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
+        raiz.addView(Ui.texto(this,"Enviar vídeo",16f,Color.WHITE,true).apply {
+            gravity = Gravity.CENTER; background = Ui.fondo(0xFF6254D9.toInt(),d(24).toFloat())
+            setPadding(d(20),d(12),d(20),d(12))
+            setOnClickListener {
+                isEnabled = false
+                enFondo({
+                    val meta = android.media.MediaMetadataRetriever()
+                    val duracion = try { meta.setDataSource(f.absolutePath); meta.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L } finally { meta.release() }
+                    if (duracion !in 1L..6000L) throw Api.Error(0,"El vídeo debe durar máximo 6 segundos")
+                    val id = Api.subir("video",{ f.inputStream() },f.length(),"inst.mp4","video/mp4") {}
+                    Api.post("/api/instantaneas","video_subida" to id,"duracion" to duracion,"audiencia" to audiencia)
+                }) { video.stopPlayback(); f.delete(); Ui.aviso(this@InstantaneasActivity,"Instantánea enviada"); cargar() }
+            }
+        },FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = d(76) })
         raiz.addView(Ui.texto(this,"Volver a grabar",16f,Color.WHITE,true).apply {
             gravity = Gravity.CENTER; setPadding(d(16),d(16),d(16),d(24))
             setOnClickListener { video.stopPlayback(); f.delete(); fin() }
