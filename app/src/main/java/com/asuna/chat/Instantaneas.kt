@@ -469,7 +469,21 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         col.addView(cab,LinearLayout.LayoutParams(-1,d(54)))
         cab.addView(Ui.texto(this,"×",32f,Color.WHITE).apply { gravity=Gravity.CENTER; setOnClickListener { mias() } },FrameLayout.LayoutParams(d(48),-1,Gravity.START))
         cab.addView(Ui.texto(this,java.text.SimpleDateFormat("dd MMM",java.util.Locale.getDefault()).format(java.util.Date(fecha)) + "\n" + java.text.SimpleDateFormat("HH:mm",java.util.Locale.getDefault()).format(java.util.Date(fecha)),14f,Color.WHITE,true).apply { gravity=Gravity.CENTER },FrameLayout.LayoutParams(-2,-1,Gravity.CENTER))
-        cab.addView(Ui.texto(this,"↓",28f,Color.WHITE,true).apply { gravity=Gravity.CENTER; contentDescription="Descargar instantánea"; setOnClickListener { descargarMia(m) } },FrameLayout.LayoutParams(d(48),-1,Gravity.END))
+        cab.addView(object : View(this) {
+            private val pincel = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE; strokeWidth = d(2).toFloat(); style = android.graphics.Paint.Style.STROKE
+                strokeCap = android.graphics.Paint.Cap.ROUND; strokeJoin = android.graphics.Paint.Join.ROUND
+            }
+            override fun onDraw(c: android.graphics.Canvas) {
+                super.onDraw(c)
+                val x = width / 2f; val y = height / 2f; val u = d(1).toFloat()
+                c.drawLine(x,y-10*u,x,y+3*u,pincel)
+                c.drawLine(x-5*u,y-2*u,x,y+3*u,pincel)
+                c.drawLine(x+5*u,y-2*u,x,y+3*u,pincel)
+                val p = android.graphics.Path().apply { moveTo(x-10*u,y+4*u); lineTo(x-10*u,y+10*u); lineTo(x+10*u,y+10*u); lineTo(x+10*u,y+4*u) }
+                c.drawPath(p,pincel)
+            }
+        }.apply { contentDescription="Descargar instantánea"; setOnClickListener { descargarMia(m) } },FrameLayout.LayoutParams(d(48),d(48),Gravity.END or Gravity.CENTER_VERTICAL))
         val marco = FrameLayout(this).apply { background = Ui.fondo(0xFF222225.toInt(),d(48).toFloat()); redondo(this,48) }
         val lado = minOf(resources.displayMetrics.widthPixels-d(40), (resources.displayMetrics.heightPixels*0.43f).toInt())
         col.addView(marco,LinearLayout.LayoutParams(lado,lado).apply { gravity=Gravity.CENTER_HORIZONTAL; setMargins(0,d(12),0,d(12)) })
