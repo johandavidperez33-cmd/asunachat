@@ -719,7 +719,7 @@ open class ChatActivity : Activity() {
                 setOnLongClickListener { menuMensaje(m); true }
                 if (esMedia) { maxWidth = Ui.dp(context, 244); setPadding(Ui.dp(context, 6), Ui.dp(context, 5), Ui.dp(context, 6), 0) } })
             if (esMenuAsuna) {
-                caja.addView(BotonMenuFuego(this).apply {
+                caja.addView(BotonMenuNeon(this).apply {
                     setOnClickListener { abrirMenuAsuna(catalogo) }
                 })
             }
@@ -2062,14 +2062,10 @@ class FilaDeslizable(c: android.content.Context, private val alResponder: () -> 
     }
 }
 
-private class BotonMenuFuego(ctx: android.content.Context) : android.widget.TextView(ctx) {
-    private val d = resources.displayMetrics.density
-    private val brush = android.graphics.Paint(3)
-    private val panel = android.graphics.Path()
-    private val corners = android.graphics.Path()
-    private val boundsF = android.graphics.RectF()
-    private var fondo: android.graphics.Shader? = null
-    private val visibleArea = android.graphics.Rect()
+private class BotonMenuNeon(ctx: android.content.Context) : android.widget.TextView(ctx) {
+    private val dp = resources.displayMetrics.density
+    private val tinta = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val marco = android.graphics.RectF()
 
     init {
         text = "Abrir menú"
@@ -2077,140 +2073,32 @@ private class BotonMenuFuego(ctx: android.content.Context) : android.widget.Text
         setTextColor(Color.WHITE)
         textSize = 16f
         typeface = android.graphics.Typeface.DEFAULT_BOLD
-        minimumHeight = (64*d).toInt()
-        minimumWidth = (196*d).toInt()
-        setPadding((32*d).toInt(), (8*d).toInt(), (32*d).toInt(), (19*d).toInt())
-        setShadowLayer(3*d, 0f, d, Color.BLACK)
+        minimumHeight = (58 * dp).toInt()
+        minimumWidth = (196 * dp).toInt()
+        val horizontal = (20 * dp).toInt()
+        val vertical = (12 * dp).toInt()
+        setPadding(horizontal, vertical, horizontal, vertical)
         isFocusable = true
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w,h,oldw,oldh)
-        val x = w.toFloat()
-        val y = h.toFloat()
-        boundsF.set(5*d, 6*d, x-5*d, y-6*d)
-        fondo = android.graphics.LinearGradient(0f, 6*d, 0f, y-6*d,
-            intArrayOf(0xffbd0917.toInt(), 0xff59000a.toInt(), 0xff260006.toInt(), 0xff690400.toInt()),
-            floatArrayOf(0f,0.15f,0.62f,1f), android.graphics.Shader.TileMode.CLAMP)
-        panel.rewind()
-        panel.moveTo(15*d,6*d)
-        panel.lineTo(x-15*d,6*d)
-        panel.lineTo(x-5*d,16*d)
-        panel.lineTo(x-5*d,y-16*d)
-        panel.lineTo(x-15*d,y-6*d)
-        panel.lineTo(15*d,y-6*d)
-        panel.lineTo(5*d,y-16*d)
-        panel.lineTo(5*d,16*d)
-        panel.close()
-        corners.rewind()
-        for (sx in listOf(1,-1)) for (sy in listOf(1,-1)) {
-            val ax = if (sx == 1) 0f else x
-            val ay = if (sy == 1) 0f else y
-            corners.moveTo(ax+sx*31*d,ay+sy*4*d)
-            corners.lineTo(ax+sx*14*d,ay+sy*4*d)
-            corners.lineTo(ax+sx*3*d,ay+sy*15*d)
-            corners.lineTo(ax+sx*3*d,ay+sy*21*d)
+    override fun getAccessibilityClassName(): CharSequence = android.widget.Button::class.java.name
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        val margen = 7 * dp
+        val radio = 8 * dp
+        marco.set(margen, margen, width - margen, height - margen)
+        tinta.style = android.graphics.Paint.Style.FILL
+        tinta.color = if (isPressed) 0xFF650016.toInt() else 0xFF200006.toInt()
+        canvas.drawRoundRect(marco, radio, radio, tinta)
+        tinta.style = android.graphics.Paint.Style.STROKE
+        for (i in 6 downTo 1) {
+            tinta.strokeWidth = (2 * i + 1) * dp
+            tinta.color = Color.argb(38 / i, 255, 0, 30)
+            canvas.drawRoundRect(marco, radio, radio, tinta)
         }
-    }
-
-    private fun trazo(c: android.graphics.Canvas, p: android.graphics.Path, ancho: Float, color: Int) {
-        brush.style = android.graphics.Paint.Style.STROKE
-        brush.strokeWidth = ancho*d
-        brush.color = color
-        c.drawPath(p,brush)
-    }
-
-    // El reloj se mantiene independiente de onDraw, incluso al volver al chat.
-    private val pulso = object : Runnable {
-        override fun run() {
-            if (!isAttachedToWindow || windowVisibility != View.VISIBLE || !isShown) return
-            val visible = getLocalVisibleRect(visibleArea)
-            if (visible) invalidate()
-            postOnAnimationDelayed(this, if (visible) 24L else 400L)
-        }
-    }
-
-    override fun onVisibilityAggregated(isVisible: Boolean) {
-        super.onVisibilityAggregated(isVisible)
-        removeCallbacks(pulso)
-        if (isVisible) postOnAnimation(pulso)
-    }
-
-    override fun onDetachedFromWindow() {
-        removeCallbacks(pulso)
-        super.onDetachedFromWindow()
-    }
-
-    override fun onDraw(c: android.graphics.Canvas) {
-        val frame = android.os.SystemClock.uptimeMillis()/33L
-        brush.style = android.graphics.Paint.Style.FILL
-        brush.color = Color.WHITE
-        brush.shader = fondo
-        c.drawPath(panel,brush)
-        brush.shader = null
-        c.save()
-        c.clipPath(panel)
-        c.drawBitmap(fuego(frame), null, boundsF, brush)
-        if (isPressed) c.drawColor(0x55ff3020)
-        c.restore()
-        trazo(c,panel,1f,0xffff1424.toInt())
-        trazo(c,panel,0.4f,0xffffb1a6.toInt())
-        trazo(c,corners,7f,0x42ff0011)
-        trazo(c,corners,4f,0xafff0011.toInt())
-        trazo(c,corners,2.6f,Color.RED)
-        trazo(c,corners,if (isFocused) 2f else 1.2f,Color.WHITE)
-        super.onDraw(c)
-    }
-
-    // Una textura compartida por todos los botones visibles, calculada solo al dibujar.
-    private companion object {
-        const val W = 256
-        const val H = 58
-        val mapa = android.graphics.Bitmap.createBitmap(W,H,android.graphics.Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(W*H)
-        var ultimo = -1L
-        val azar = java.util.Random(11)
-        val tabla = FloatArray(65536) { azar.nextFloat() }
-        fun ruido(x: Float, y: Float): Float {
-            val a = x.toInt()
-            val b = y.toInt()
-            val u = x-a
-            val v = y-b
-            val i = ((b and 255) shl 8) + (a and 255)
-            val j = (i+256) and 65535
-            val l = tabla[i]*(1-u)+tabla[(i+1) and 65535]*u
-            val m = tabla[j]*(1-u)+tabla[(j+1) and 65535]*u
-            return l+(m-l)*v
-        }
-        val paleta = IntArray(256) { i ->
-            Color.argb((i*3).coerceAtMost(255),255,(i*1.45f-65).toInt().coerceIn(0,255),
-                (i*3-570).coerceIn(0,255))
-        }
-        fun fuego(frame: Long): android.graphics.Bitmap {
-            if (frame == ultimo) return mapa
-            ultimo = frame
-            val t = (frame % 5120L)/20f
-            for (x in 0 until W) {
-                val borde = (1f-minOf(x,W-1-x)/57f).coerceAtLeast(0f)
-                val escala = 16f+28f*borde*borde
-                val base = 0.63f+0.72f*ruido(x/13f,t)
-                for (y in 0 until H) {
-                    val k = (H-1-y)*W+x
-                    val z = y/escala
-                    if (z > 1.55f) { pixels[k] = 0; continue }
-                    val v = y/13f + 512f - 2f*t
-                    val u = 16f+x/10f
-                    val giro = ruido(u,v)-0.5f
-                    val f = u+giro*(1.1f+z*2f)
-                    val r = ruido(f*2,v*1.5f)+0.38f*ruido(f*5,v*4)+0.14f*ruido(f*11,v*8)
-                    val hilo = kotlin.math.abs(r-0.74f)
-                    val brillo = (1f-5f*hilo).coerceAtLeast(0f)
-                    val calor = (base-z*1.16f)*0.74f+brillo*0.55f-hilo*0.8f
-                    pixels[k] = paleta[(calor*204).toInt().coerceIn(0,255)]
-                }
-            }
-            mapa.setPixels(pixels,0,W,0,0,W,H)
-            return mapa
-        }
+        tinta.strokeWidth = if (isFocused) 2.5f * dp else 1.7f * dp
+        tinta.color = if (isFocused || isPressed) 0xFFFF7580.toInt() else 0xFFFF0025.toInt()
+        canvas.drawRoundRect(marco, radio, radio, tinta)
+        super.onDraw(canvas)
     }
 }
