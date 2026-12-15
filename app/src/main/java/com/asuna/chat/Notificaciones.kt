@@ -120,7 +120,7 @@ object Notificaciones {
     }
 
     private fun textoDe(m: JSONObject): String =
-        (if (Menciones.paraMi(m)) "Te mencionaron · " else "") + m.optString("texto").ifEmpty {
+        (if (Menciones.paraMi(m)) (if (m.optJSONArray("menciones")?.optString(0) == "todos") "Mencionó a todos · " else "Te mencionó · ") else "") + m.optString("texto").ifEmpty {
         when {
             m.optBoolean("sticker") -> "💟 Sticker"
             !m.isNull("foto") && m.optString("foto").isNotEmpty() -> "📷 Foto"
@@ -136,7 +136,7 @@ object Notificaciones {
     fun mensaje(c: Context, m: JSONObject, de: JSONObject) {
         val chat = m.optInt("chat")
         val callados = c.getSharedPreferences("asunachat", Context.MODE_PRIVATE).getStringSet("silenciadosChats", emptySet()) ?: emptySet()
-        if (chat.toString() in callados) return
+        if (chat.toString() in callados && !Menciones.paraMi(m)) return
         val lista = historial.getOrPut(chat) { mutableListOf() }
         val imagen = m.optString("foto").takeIf { !m.isNull("foto") && it.isNotEmpty() && !m.optBoolean("unaVez") && !m.optBoolean("sticker") }
         val fotoDe = de.optString("foto").takeIf { !de.isNull("foto") && it.isNotEmpty() }
