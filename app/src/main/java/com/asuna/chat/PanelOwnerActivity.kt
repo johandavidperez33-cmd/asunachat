@@ -181,9 +181,7 @@ class PanelOwnerActivity : Activity() {
         c.addView(Ui.texto(this, "Con el bot vinculado, la gente le escribe al bot (o lo agregas a un grupo) y usa todos los comandos igual que en WhatsApp: #menu, #s, stickers con sonido, juegos y dinero (con su mismo número).", 13f, Ui.GRIS))
         var d: android.app.Dialog? = null
         c.addView(botonPanel("🔗 Vincular con código") { d?.dismiss(); pedirCodigoBot() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 14) })
-        c.addView(botonPanel("✏️ Cambiar nombre (${st.optString("nombre", "Asuna Bot")})") { d?.dismiss()
-            Ui.pedirTexto(this, "✏️ Nombre del bot", "Ej: Asuna Bot 🤖", st.optString("nombre"), boton = "Guardar") { t ->
-                enFondo({ Api.post("/api/owner/bot/nombre", "nombre" to t) }) { Ui.aviso(this, "✅ Ahora se llama $t") } } },
+        c.addView(botonPanel("Editar perfil del bot") { d?.dismiss(); editarBot(st) },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 10) })
         if (st.optBoolean("vinculado")) c.addView(botonPanel("⛔ Desvincular") { d?.dismiss()
             Ui.confirmar(this, "⛔ Desvincular el bot", "El bot dejará de responder en AsunaChat (en WhatsApp sigue igual).", "Desvincular") {
@@ -191,6 +189,37 @@ class PanelOwnerActivity : Activity() {
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 8) })
         d = Ui.dialogo(this, "🤖 Bot Camaleón", c, null, "Cerrar")
     }
+    private fun editarBot(st: JSONObject) {
+        val c = Ui.columna(this)
+        c.addView(Ui.avatar(this, 76, st.optString("nombre"), st.optString("foto").takeIf { !st.isNull("foto") && it.isNotBlank() }))
+        c.addView(botonPanel("Cambiar foto de perfil") {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE) }, 791)
+        })
+        val nombre = Ui.campo(this, "Nombre").apply { setText(st.optString("nombre")) }
+        val usuario = Ui.campo(this, "Usuario").apply { setText(st.optString("usuario")) }
+        val clave = Ui.campo(this, "Nueva contraseña (opcional)").apply { inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        c.addView(nombre); c.addView(usuario); c.addView(clave)
+        c.addView(Ui.texto(this, "Deja la contraseña vacía para conservar la actual. Mínimo 8 caracteres.", 13f, Ui.GRIS))
+        Ui.dialogo(this, "Editar perfil del bot", c, "Guardar", "Cancelar", alPrimario = {
+            val n = nombre.text.toString().trim()
+            val u = usuario.text.toString().trim().removePrefix("@")
+            val k = clave.text.toString()
+            enFondo({ Api.post("/api/owner/bot/perfil", "nombre" to n, "usuario" to u, "clave" to k.takeIf { it.isNotEmpty() }) }) {
+                Ui.aviso(this, "Perfil actualizado")
+            }
+        })
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 791 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        enFondo({
+            val foto = Ui.fotoEnBase64(this, uri, 1440) ?: throw Api.Error(0, "No pude leer esa foto")
+            Api.post("/api/owner/bot/perfil", "foto" to foto)
+        }) { Ui.aviso(this, "Foto del bot actualizada") }
+    }
+
     private fun pedirCodigoBot() = enFondo({ Api.post("/api/owner/bot/codigo") }) { r ->
         val comando = "#asunachat vincular ${Api.servidor} ${r.optString("codigo")}"
         val c = Ui.columna(this)
