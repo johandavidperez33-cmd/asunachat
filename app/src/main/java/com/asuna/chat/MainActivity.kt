@@ -33,6 +33,8 @@ class MainActivity : Activity() {
     private val seleccion = mutableSetOf<Int>()
     private var verArchivados = false
     private val prefs by lazy { getSharedPreferences("asunachat", MODE_PRIVATE) }
+    private lateinit var contadorSolicitudes: TextView
+    private var consultaSolicitudes = 0
     private var pestana = 0
     private lateinit var musica: PanelMusica
     private lateinit var secciones: ScrollView
@@ -45,6 +47,7 @@ class MainActivity : Activity() {
             "mensaje", "leido", "entregado", "fuera", "editado", "borrado", "presencia", "hola", "aprobado" -> cargarChats()
             "solicitud_mensaje" -> runOnUiThread {
                 Ui.aviso(this, "Tienes una nueva solicitud de mensaje")
+                actualizarSolicitudes()
             }
             "instantanea" -> cargarInstantaneas()
             "estado" -> cargarHistorias()
@@ -137,6 +140,24 @@ class MainActivity : Activity() {
         col.addView(barraSel, 0)
         val mini = MiniMusica(this) { elegirPestana(4) }
         col.addView(mini)
+        val accesoSolicitudes = Ui.fila(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = vidrio(Ui.dp(context, 18).toFloat(), 0x258654DF)
+            setPadding(Ui.dp(context, 14), 0, Ui.dp(context, 14), 0)
+            contentDescription = "Abrir solicitudes recibidas"
+            setOnClickListener { solicitudesMensajes() }
+        }
+        accesoSolicitudes.addView(Ui.icono(this, R.drawable.ic_chat, Color.WHITE, 24))
+        accesoSolicitudes.addView(Ui.texto(this, "Solicitudes recibidas", 15f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 12), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+        contadorSolicitudes = Ui.texto(this, "", 13f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            background = Ui.fondo(0xFF8654DF.toInt(), Ui.dp(context, 14).toFloat())
+            setPadding(Ui.dp(context, 10), Ui.dp(context, 5), Ui.dp(context, 10), Ui.dp(context, 5))
+            visibility = View.GONE
+        }
+        accesoSolicitudes.addView(contadorSolicitudes)
+        accesoSolicitudes.addView(Ui.texto(this, "  ›", 24f, Color.WHITE))
+        col.addView(accesoSolicitudes, LinearLayout.LayoutParams(-1, Ui.dp(this, 52)).apply { setMargins(Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 4)) })
         // 📸 Historias arriba, en fila
         historias = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(Ui.dp(context, 10), Ui.dp(context, 4), Ui.dp(context, 10), Ui.dp(context, 8)) }
         val contenido = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -239,7 +260,7 @@ class MainActivity : Activity() {
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
             pintarLista(); pintarHistorias(ultimasHistorias)
         } catch (_: Exception) {}
-        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar(); revisarTelefono(); actualizarYo() } }
+        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar(); actualizarSolicitudes(); revisarTelefono(); actualizarYo() } }
 
     // 📱 Las cuentas viejas (sin número) deben poner su teléfono, como en WhatsApp
     private var pidiendoTelefono = false
@@ -1134,6 +1155,17 @@ class MainActivity : Activity() {
 
     private fun vacio(t: String) = Ui.texto(this, t, 15f, 0xFFBBBBBB.toInt()).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 30), Ui.dp(context, 60), Ui.dp(context, 30), 0) }
 
+    private fun actualizarSolicitudes() {
+        if (!::contadorSolicitudes.isInitialized) return
+        val consulta = ++consultaSolicitudes
+        enFondo({ Api.get("/api/solicitudes-mensaje").getJSONArray("solicitudes").length() }) { pendientes ->
+            if (consulta == consultaSolicitudes && !isFinishing && !isDestroyed) {
+                contadorSolicitudes.text = if (pendientes > 99) "99+" else pendientes.toString()
+                contadorSolicitudes.visibility = if (pendientes > 0) View.VISIBLE else View.GONE
+            }
+        }
+    }
+
     private fun menuNuevo() {
         enFondo({ Api.get("/api/solicitudes-mensaje").getJSONArray("solicitudes").length() }) { pendientes ->
             Ui.hojaCirculos(this, listOf(
@@ -1388,6 +1420,7 @@ class MainActivity : Activity() {
                             parar()
                             b.isEnabled = false
                             tarjeta.visibility = android.view.View.GONE
+                            actualizarSolicitudes()
                             if (aceptar) startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
                             else Ui.aviso(this, "Solicitud rechazada")
                         }
