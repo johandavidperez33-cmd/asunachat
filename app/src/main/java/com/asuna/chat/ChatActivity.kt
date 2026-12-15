@@ -666,10 +666,15 @@ open class ChatActivity : Activity() {
                     capa.setOnClickListener {
                         val dest = Imagenes.destino(foto) ?: return@setOnClickListener
                         descargarCon("f:$foto", barra, pctF, { p -> Api.descargar("/fotos/$foto", dest, p) }) {
-                            removeView(capa); img.minimumHeight = Ui.dp(context, 150); Imagenes.poner(img, foto, 900) }
+                            removeView(capa); img.minimumHeight = Ui.dp(context, 150); Imagenes.poner(img, foto, 900)
+                            startActivityForResult(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto).putExtra("mensaje", m.optInt("id")), 60) }
                     }
                 }
-                setOnClickListener { if (mio || Imagenes.descargada(foto)) startActivityForResult(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto).putExtra("mensaje", m.optInt("id")), 60) }
+                val abrirFoto = {
+                    startActivityForResult(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto).putExtra("mensaje", m.optInt("id")), 60)
+                }
+                setOnClickListener { abrirFoto() }
+                img.setOnClickListener { abrirFoto() }
             }, LinearLayout.LayoutParams(Ui.dp(this, 250), -2))
             if (!m.optBoolean("sticker")) m.optJSONObject("archivo")?.let { a ->
                 when {
@@ -1778,7 +1783,7 @@ class FotoActivity : Activity() {
             boton(R.drawable.ic_responder, "Responder") { setResult(RESULT_OK, Intent().putExtra("accion", "responder").putExtra("mensaje", id)); finish() }
             boton(R.drawable.ic_reenviar, "Reenviar") { setResult(RESULT_OK, Intent().putExtra("accion", "reenviar").putExtra("mensaje", id)); finish() }
         }
-        if (!unaVez) boton(R.drawable.ic_descargar, "Guardar") { guardar(foto) }
+        if (!unaVez) boton(R.drawable.ic_descargar, "Descargar") { guardar(foto) }
         if (abajo.childCount > 0) raiz.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         var visibles = true
         iv.setOnClickListener { visibles = !visibles; val a = if (visibles) 1f else 0f
