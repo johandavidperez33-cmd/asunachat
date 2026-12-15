@@ -631,7 +631,12 @@ open class ChatActivity : Activity() {
                 val a = m.getJSONObject("archivo")
                 caja.addView(FrameLayout(this).apply {
                     tag = "medio"; background = Ui.fondo(0xFF000000.toInt(), Ui.dp(context, 7).toFloat()); clipToOutline = true
-                    addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this, foto, 720) }, FrameLayout.LayoutParams(-1, -1))
+                    val previa = ImageView(context).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this, foto, 720)
+                        if (!archivoLocal(a).exists() && android.os.Build.VERSION.SDK_INT >= 31)
+                            setRenderEffect(android.graphics.RenderEffect.createBlurEffect(12f, 12f, android.graphics.Shader.TileMode.CLAMP))
+                    }
+                    addView(previa, FrameLayout.LayoutParams(-1, -1))
                     val icBoton = Ui.icono(context, if (archivoLocal(a).exists()) R.drawable.ic_play else R.drawable.ic_descargar, Color.WHITE, 30)
                     addView(FrameLayout(context).apply {
                         background = Ui.fondo(0x99000000.toInt(), Ui.dp(context, 28).toFloat())
@@ -644,7 +649,7 @@ open class ChatActivity : Activity() {
                     addView(barra, FrameLayout.LayoutParams(-1, Ui.dp(context, 4), Gravity.BOTTOM).apply { setMargins(Ui.dp(context, 8), 0, Ui.dp(context, 8), Ui.dp(context, 6)) })
                     setOnClickListener {
                         if (archivoLocal(a).exists()) startActivityForResult(Intent(this@ChatActivity, VideoActivity::class.java).putExtra("url", a.optString("url")).putExtra("mensaje", m.optInt("id")), 60)
-                        else descargarCon(a.optString("url"), barra, etiqueta, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }) { icBoton.setImageResource(R.drawable.ic_play) }
+                        else descargarCon(a.optString("url"), barra, etiqueta, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }) { icBoton.setImageResource(R.drawable.ic_play); if (android.os.Build.VERSION.SDK_INT >= 31) previa.setRenderEffect(null) }
                     }
                 }, LinearLayout.LayoutParams(Ui.dp(this, 250), Ui.dp(this, 300)))
             } else if (foto != null) caja.addView(FrameLayout(this).apply {
