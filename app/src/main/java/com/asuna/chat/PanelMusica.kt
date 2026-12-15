@@ -32,7 +32,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private val consultar = Runnable { cargar(0) }
 
     fun abrir() {
-        if (activa) return
+        if (activa) { pintar(); return }
         activa = true
         ejecutor.execute {
             val pistas = a.assets.open("incompetech.tsv").bufferedReader().useLines { Catalogos.libres(it) }
@@ -335,13 +335,21 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         if (lista in listOf("YouTube", "TikTok")) { resultados.addView(accion(if (lista == "TikTok") "▶ Abrir TikTok" else "▶ Buscar canciones", true) { buscarYouTube() }); if (lista == "YouTube") {
             resultados.addView(accion("Escuchar en Audius") { seleccionar(Catalogos.AUDIUS) })
         }; scroll.adapter = object : BaseAdapter() { override fun getCount() = 0; override fun getItem(position: Int): Any? = null; override fun getItemId(position: Int) = position.toLong(); override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = View(a) }; return }
-        val ids = leer(lista)
-        val fav = leer("fav")
+        val guardadas = a.getSharedPreferences("biblioteca_guardada", 0)
+        val carpetaBot = java.io.File(a.filesDir, "musica_guardada")
+        val pistasBot = carpetaBot.listFiles().orEmpty().filter { it.isFile }.map { f ->
+            Pista(android.net.Uri.fromFile(f).toString(), guardadas.getString("musica_guardada:" + f.name, f.name) ?: f.name, "Asuna Bot", "Guardadas")
+        }
+        biblioteca.removeAll { it.url.startsWith("file:") && it.artista == "Asuna Bot" }
+        biblioteca.addAll(pistasBot)
+        val favBot = pistasBot.filter { guardadas.getBoolean("musica_guardada:" + android.net.Uri.parse(it.url).lastPathSegment + ":favorito", false) }.map { it.url }.toSet()
+        val fav = leer("fav") + favBot
+        val ids = if (lista == "fav") fav else leer(lista)
         val q = buscar.text.toString().trim()
         val idVideo = if (lista.isEmpty()) BusquedaYouTube.videoId(q) else null
         val cola = when (lista) {
             "" -> Catalogos.explorar(q, red, biblioteca, libres)
-            "local" -> biblioteca.filter { it.url.startsWith("content:") && it.coincide(q) }
+            "local" -> biblioteca.filter { (it.url.startsWith("content:") || it.url.startsWith("file:")) && it.coincide(q) }
             Catalogos.LIBRE -> libres.filter { it.coincide(q) }
             in Catalogos.remotos -> red.toList()
             else -> biblioteca.filter { it.url in ids && it.coincide(q) }
