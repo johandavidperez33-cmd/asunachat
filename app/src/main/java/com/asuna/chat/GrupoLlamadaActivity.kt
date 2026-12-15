@@ -58,7 +58,7 @@ class GrupoLlamadaActivity : Activity() {
         root.addView(status)
         people=TextView(this).apply { text="◉"; textSize=72f; gravity=Gravity.CENTER; setTextColor(Ui.TEXTO); setPadding(0,32,0,24) }
         root.addView(people)
-        quality=TextView(this).apply { text="Calidad automática"; gravity=Gravity.CENTER; setTextColor(Ui.GRIS); setPadding(0,8,0,16) }
+        quality=TextView(this).apply { text="Calidad de vídeo  ·  HD  ›"; background=Ui.fondo(Ui.PANEL2,Ui.dp(context,16).toFloat()); gravity=Gravity.CENTER; setTextColor(Ui.GRIS); setPadding(0,8,0,16) }
         root.addView(quality)
         grid = GridLayout(this).apply { columnCount = 2 }
         val scroll = ScrollView(this).apply { addView(grid) }
@@ -85,7 +85,7 @@ class GrupoLlamadaActivity : Activity() {
         val hang=LinearLayout(this).apply { gravity=Gravity.CENTER; setPadding(0,8,0,16) }
         hang.addView(Ui.icono(this,R.drawable.ic_llamada,-1,30).apply { background=Ui.fondo(Ui.ROJO,Ui.dp(this@GrupoLlamadaActivity,32).toFloat()); setPadding(18,18,18,18); contentDescription="Colgar"; setOnClickListener { finish() } },LinearLayout.LayoutParams(Ui.dp(this,64),Ui.dp(this,64)))
         root.addView(hang); setContentView(root)
-        quality.setOnClickListener { if(video && camera!=null) android.app.AlertDialog.Builder(this).setTitle("Calidad de captura").setItems(arrayOf("Automática · HD","Full HD · 1080p","4K · si es compatible")) { _,i -> val sizes=arrayOf(1280 to 720,1920 to 1080,3840 to 2160); val size=sizes[i]; cambiarCalidad(size.first,size.second) }.show() }
+        quality.setOnClickListener { if(video && camera!=null) CalidadLlamada.elegir(this,captureHeight) { h -> cambiarCalidad(if(h==2160) 3840 else if(h==1080) 1920 else 1280,h) } }
         Eventos.escuchar(listener)
         val permissions = listOf(Manifest.permission.RECORD_AUDIO,Manifest.permission.CAMERA).filter { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }
         if(permissions.isEmpty()) join() else requestPermissions(permissions.toTypedArray(),91)
