@@ -310,14 +310,30 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
                     is androidx.camera.video.VideoRecordEvent.Status -> { if (evento.recordingStats.recordedDurationNanos >= 5_800_000_000L) grabacion?.stop() }
                     is androidx.camera.video.VideoRecordEvent.Finalize -> {
                         grabacion = null; ocupada = false; boton.alpha = 1f
-                        f.delete()
-                        Ui.aviso(this, "Grabación de prueba: envío de vídeo aún no disponible")
+                        if (evento.hasError() || !f.exists() || f.length() == 0L) { f.delete(); Ui.aviso(this, "No pude grabar el vídeo") }
+                        else { apagarCamara(); previsualizarVideo(f) }
                     }
                 }
             }
             val actual = grabacion
             boton.postDelayed({ if (grabacion === actual) actual?.stop() }, 5800)
         } catch (_: Exception) { ocupada = false; f.delete(); Ui.aviso(this, "No pude grabar el vídeo") }
+    }
+
+    private fun previsualizarVideo(f: java.io.File) {
+        raiz.removeAllViews()
+        raiz.setBackgroundColor(Color.BLACK)
+        val video = android.widget.VideoView(this)
+        raiz.addView(video, FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
+        video.setVideoURI(android.net.Uri.fromFile(f))
+        video.setOnPreparedListener { p -> p.isLooping = true; video.start() }
+        raiz.addView(barraArriba("Vista previa del vídeo", "Máximo 6 segundos").apply {
+            ((this as? android.view.ViewGroup)?.getChildAt(0))?.setOnClickListener { video.stopPlayback(); f.delete(); fin() }
+        }, FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
+        raiz.addView(Ui.texto(this,"Volver a grabar",16f,Color.WHITE,true).apply {
+            gravity = Gravity.CENTER; setPadding(d(16),d(16),d(16),d(24))
+            setOnClickListener { video.stopPlayback(); f.delete(); fin() }
+        },FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
     }
 
     private fun disparar(boton: View) {
