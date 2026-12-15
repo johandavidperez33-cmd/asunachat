@@ -42,6 +42,79 @@ class CamaraActivity : ComponentActivity() {
     private lateinit var btnFormato: TextView
     private lateinit var zoomTexto: TextView
     private var ocupada = false
+    private lateinit var recientes: LinearLayout
+    private var inicioX = 0f
+    private var inicioY = 0f
+    private var galeriaAbierta = false
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) { inicioX = e.rawX; inicioY = e.rawY }
+        if (e.actionMasked == MotionEvent.ACTION_UP && ::recientes.isInitialized) {
+            val pos = IntArray(2); recientes.getLocationOnScreen(pos)
+            if (inicioY >= pos[1] - Ui.dp(this, 24) && inicioY <= pos[1] + recientes.height &&
+                inicioY - e.rawY > Ui.dp(this, 45) && kotlin.math.abs(e.rawX - inicioX) < inicioY - e.rawY) {
+                val cancelar = MotionEvent.obtain(e); cancelar.action = MotionEvent.ACTION_CANCEL
+                super.dispatchTouchEvent(cancelar); cancelar.recycle()
+                abrirGaleria(); return true
+            }
+        }
+        return super.dispatchTouchEvent(e)
+    }
+
+    private fun abrirGaleria() {
+        if (ocupada || galeriaAbierta) return
+        galeriaAbierta = true
+        try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), 72) }
+        catch (_: Exception) { galeriaAbierta = false; Ui.aviso(this, "No pude abrir la galería") }
+    }
+
+    override fun onActivityResult(r: Int, c: Int, data: Intent?) {
+        super.onActivityResult(r, c, data)
+        if (r == 72) {
+            galeriaAbierta = false
+            if (c == RESULT_OK) data?.data?.let { elegirFoto(it) }
+        }
+    }
+
+    private fun elegirFoto(uri: android.net.Uri) {
+        if (ocupada) return
+        setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish()
+    }
+
+    private fun permisoFotos() = if (android.os.Build.VERSION.SDK_INT >= 33) "android.permission.READ_MEDIA_IMAGES" else Manifest.permission.READ_EXTERNAL_STORAGE
+
+    private fun cargarRecientes() {
+        recientes.removeAllViews()
+        recientes.addView(boton("▧") {
+            if (ContextCompat.checkSelfPermission(this, permisoFotos()) != PackageManager.PERMISSION_GRANTED) {
+                val permisos = if (android.os.Build.VERSION.SDK_INT >= 34) arrayOf(permisoFotos(), "android.permission.READ_MEDIA_VISUAL_USER_SELECTED") else arrayOf(permisoFotos())
+                requestPermissions(permisos, 73)
+            } else abrirGaleria()
+        })
+        Thread {
+            val fotos = mutableListOf<Pair<android.net.Uri, android.graphics.Bitmap>>()
+            try {
+                val base = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                contentResolver.query(base, arrayOf("_id"), null, null, "date_added DESC")?.use { c ->
+                    while (fotos.size < 24 && c.moveToNext()) {
+                        val uri = android.content.ContentUris.withAppendedId(base, c.getLong(0))
+                        val bm = try {
+                            if (android.os.Build.VERSION.SDK_INT >= 29) contentResolver.loadThumbnail(uri, android.util.Size(144, 144), null)
+                            else android.provider.MediaStore.Images.Thumbnails.getThumbnail(contentResolver, c.getLong(0), android.provider.MediaStore.Images.Thumbnails.MINI_KIND, null)
+                        } catch (_: Exception) { null }
+                        if (bm != null) fotos.add(uri to bm)
+                    }
+                }
+            } catch (_: Exception) {}
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                for ((uri, bm) in fotos) recientes.addView(android.widget.ImageView(this).apply {
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setImageBitmap(bm)
+                    setOnClickListener { elegirFoto(uri) }
+                }, LinearLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 64)).apply { rightMargin = Ui.dp(this@CamaraActivity, 4) })
+            }
+        }.start()
+    }
 
     /** Cuadrícula de 3x3 para encuadrar. */
     inner class Rejilla(c: android.content.Context) : View(c) {
@@ -96,6 +169,13 @@ class CamaraActivity : ComponentActivity() {
         zoomTexto = Ui.texto(this, "", 12f, Color.WHITE)
         abajo.addView(zoomTexto)
         abajo.addView(zooms)
+        abajo.addView(Ui.texto(this, "━", 20f, Color.WHITE).apply { gravity = Gravity.CENTER; setOnClickListener { abrirGaleria() } })
+        recientes = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        abajo.addView(android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(recientes)
+        }, LinearLayout.LayoutParams(-1, Ui.dp(this, 68)))
+        cargarRecientes()
         val fila = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL }
         fila.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         fila.addView(View(this), LinearLayout.LayoutParams(Ui.dp(this, 52), 1))
@@ -136,6 +216,8 @@ class CamaraActivity : ComponentActivity() {
     @Deprecated("Deprecated in Java")
     override fun onRequestPermissionsResult(r: Int, p: Array<String>, g: IntArray) {
         super.onRequestPermissionsResult(r, p, g)
+        if (r == 73) { cargarRecientes(); if (g.none { it == PackageManager.PERMISSION_GRANTED }) abrirGaleria(); return }
+        if (r != 1) return
         if (g.firstOrNull() == PackageManager.PERMISSION_GRANTED) iniciar() else { Ui.aviso(this, "Permite la cámara para tomar fotos"); finish() }
     }
 
