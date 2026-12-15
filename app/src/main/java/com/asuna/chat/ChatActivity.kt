@@ -603,14 +603,20 @@ open class ChatActivity : Activity() {
                 val marco = FrameLayout(this)
                 marco.addView(StickerAsunaView(this, foto), FrameLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150)))
                 if (a != null) {
-                    val parlante = Ui.texto(this, "🔊", 16f).apply { tag = "controlAudio"; minWidth = Ui.dp(context, 36); minHeight = Ui.dp(context, 36); gravity = Gravity.CENTER; background = Ui.fondo(0xAA000000.toInt(), Ui.dp(context, 12).toFloat()); setPadding(Ui.dp(context, 5), Ui.dp(context, 2), Ui.dp(context, 5), Ui.dp(context, 2)) }
+                    val parlante = Ui.texto(this, if (stickersSilenciados()) "🔇" else "🔊", 16f).apply { tag = "controlAudio"; minWidth = Ui.dp(context, 36); minHeight = Ui.dp(context, 36); gravity = Gravity.CENTER; background = Ui.fondo(0xAA000000.toInt(), Ui.dp(context, 12).toFloat()); setPadding(Ui.dp(context, 5), Ui.dp(context, 2), Ui.dp(context, 5), Ui.dp(context, 2)) }
                     marco.addView(parlante, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END))
                     // Los hijos también reciben pulsación larga para las reacciones.
                     // Atender el toque corto donde lo consume Android.
                     val escuchar = View.OnClickListener { sonarSticker(a) }
                     marco.setOnClickListener(escuchar)
                     marco.getChildAt(0).setOnClickListener(escuchar)
-                    parlante.setOnClickListener(escuchar)
+                    parlante.setOnClickListener {
+                        val silenciar = !stickersSilenciados()
+                        prefs.edit().putBoolean("stickers_silenciados", silenciar).apply()
+                        if (silenciar && audioStickerActivo) { ++turnoAudio; reproductor?.release(); reproductor = null; audioStickerActivo = false }
+                        parlante.text = if (silenciar) "🔇" else "🔊"
+                        if (!silenciar) sonarSticker(a)
+                    }
                 }
                 if (a == null) {
                     marco.setOnClickListener { menuGuardado(foto, "Sticker", true) }
@@ -797,9 +803,13 @@ open class ChatActivity : Activity() {
             if (conSticker.isNotEmpty()) envoltura.addView(Ui.fila(this).apply {
                 layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = -Ui.dp(context, 14); if (mio) rightMargin = Ui.dp(context, 4) else leftMargin = Ui.dp(context, 4) }
                 for (id in conSticker) {
-                    val vista = if (id.startsWith("local:")) StickerAsunaView(context, id.removePrefix("local:"))
+                    val vista = if (id.startsWith("local:")) StickerAsunaView(context, id.removePrefix("local:").substringBefore("|"))
                         else ImageView(context).apply { setImageBitmap(Stickers.imagen(context, id)) }
-                    addView(vista, LinearLayout.LayoutParams(Ui.dp(context, 44), Ui.dp(context, 44)))
+                    addView(vista, LinearLayout.LayoutParams(Ui.dp(context, 52), Ui.dp(context, 52)))
+                    vista.setOnClickListener {
+                        val audio = id.substringAfter("|", "")
+                        if (audio.isNotEmpty()) sonarSticker(JSONObject().put("url", audio)) else reaccionar(m, "sticker:" + id)
+                    }
                 }
                 setOnClickListener { reaccionar(m, "sticker:" + conSticker[0]) }
             })
@@ -1049,7 +1059,12 @@ open class ChatActivity : Activity() {
     }
 
     private fun reaccionar(m: JSONObject, emoji: String) =
-        enFondo({ Api.post("/api/mensajes/${m.optInt("id")}/reaccion", "emoji" to emoji) }) { r ->
+        enFondo({
+            val id = emoji.removePrefix("sticker:local:")
+            val audio = if (emoji.startsWith("sticker:local:") && !id.contains("|")) getSharedPreferences("biblioteca_guardada", MODE_PRIVATE).getString("stickers_guardados:$id:audio", null)?.let { JSONObject(it).optString("url") } else null
+            val valor = if (!audio.isNullOrBlank()) "$emoji|$audio" else emoji
+            Api.post("/api/mensajes/${m.optInt("id")}/reaccion", "emoji" to valor)
+        }) { r ->
             m.put("reacciones", r.optJSONArray("reacciones") ?: org.json.JSONArray()); rehacer(m.optInt("id"))
         }
 
@@ -1829,7 +1844,11 @@ open class ChatActivity : Activity() {
     }
 
     private var turnoAudio = 0
+    private var audioStickerActivo = false
+    private fun stickersSilenciados() = prefs.getBoolean("stickers_silenciados", false)
     private fun sonarSticker(a: JSONObject) {
+        if (stickersSilenciados()) return
+        audioStickerActivo = true
         val turno = ++turnoAudio
         reproductor?.release(); reproductor = null
         vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
