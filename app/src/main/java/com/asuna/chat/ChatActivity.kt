@@ -661,27 +661,26 @@ open class ChatActivity : Activity() {
                     capa.addView(FrameLayout(context).apply { background = Ui.fondo(0x99000000.toInt(), Ui.dp(context, 28).toFloat())
                         addView(Ui.icono(context, R.drawable.ic_descargar, Color.WHITE, 28), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)) },
                         LinearLayout.LayoutParams(Ui.dp(context, 56), Ui.dp(context, 56)))
-                    val pctF = Ui.texto(context, "Foto", 12f, Color.WHITE).apply { setPadding(0, Ui.dp(context, 6), 0, 0) }
-                    capa.addView(pctF)
+                    val pctF = Ui.texto(context, "", 12f, Color.WHITE).apply { gravity = Gravity.END; visibility = View.GONE; setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0) }
                     addView(capa, FrameLayout.LayoutParams(-1, Ui.dp(context, 200)))
                     val barra = barraFina(true)
                     addView(barra, FrameLayout.LayoutParams(-1, Ui.dp(context, 4), Gravity.BOTTOM).apply { setMargins(Ui.dp(context, 8), 0, Ui.dp(context, 8), Ui.dp(context, 6)) })
+                    addView(pctF, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(context, 14) })
                     capa.setOnClickListener {
                         val dest = Imagenes.destino(foto) ?: return@setOnClickListener
                         descargarCon("f:$foto", barra, pctF, { p -> Api.descargar("/fotos/$foto", dest, p) }) {
-                            removeView(capa); img.minimumHeight = Ui.dp(context, 150); Imagenes.poner(img, foto, 900)
-                            startActivityForResult(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto).putExtra("mensaje", m.optInt("id")), 60) }
+                            removeView(capa); img.minimumHeight = Ui.dp(context, 150); Imagenes.poner(img, foto, 900) }
                     }
                 }
                 val abrirFoto = {
                     startActivityForResult(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto).putExtra("mensaje", m.optInt("id")), 60)
                 }
-                setOnClickListener { abrirFoto() }
-                img.setOnClickListener { abrirFoto() }
+                setOnClickListener { if (mio || Imagenes.descargada(foto)) abrirFoto() }
+                img.setOnClickListener { if (mio || Imagenes.descargada(foto)) abrirFoto() }
             }, LinearLayout.LayoutParams(Ui.dp(this, 250), -2))
             if (!m.optBoolean("sticker")) m.optJSONObject("archivo")?.let { a ->
                 when {
-                    a.optString("tipo") == "video" && foto != null -> {}
+                    a.optString("tipo") in listOf("video", "foto", "imagen") && foto != null -> {}
                     a.optString("tipo") == "voz" -> caja.addView(notaVoz(a, tinta, de))
                     else -> caja.addView(vistaArchivo(a, tinta))
                 }
@@ -1582,19 +1581,20 @@ open class ChatActivity : Activity() {
     private val bajando = mutableSetOf<String>()
 
     private fun barraFina(claro: Boolean) = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-        max = 100; progressTintList = android.content.res.ColorStateList.valueOf(if (claro) Color.WHITE else 0xFF3A3A3C.toInt())
+        max = 100; progressTintList = android.content.res.ColorStateList.valueOf(if (claro) 0xFFA78BFA.toInt() else 0xFF7651C5.toInt())
         progressBackgroundTintList = android.content.res.ColorStateList.valueOf(if (claro) 0x55FFFFFF else 0x33000000); visibility = View.GONE }
 
     /** Baja con la barra y el % visibles; al terminar llama a listo(). */
     private fun descargarCon(clave: String, barra: ProgressBar, texto: TextView?, hacer: ((Int) -> Unit) -> Unit, listo: () -> Unit) {
         if (!bajando.add(clave)) return
-        barra.visibility = View.VISIBLE; barra.progress = 0; val antes = texto?.text
+        barra.visibility = View.VISIBLE; barra.progress = 0; val antes = texto?.text; val visAntes = texto?.visibility ?: View.GONE
+        texto?.apply { visibility = View.VISIBLE; text = "0%" }
         Thread {
             try {
                 hacer { p -> runOnUiThread { barra.progress = p; texto?.text = "$p%" } }
-                runOnUiThread { bajando.remove(clave); barra.visibility = View.GONE; texto?.text = antes; if (!isFinishing) listo() }
+                runOnUiThread { bajando.remove(clave); barra.visibility = View.GONE; texto?.apply { text = antes; visibility = visAntes }; if (!isFinishing) listo() }
             } catch (e: Exception) {
-                runOnUiThread { bajando.remove(clave); barra.visibility = View.GONE; texto?.text = antes
+                runOnUiThread { bajando.remove(clave); barra.visibility = View.GONE; texto?.apply { text = antes; visibility = visAntes }
                     Ui.aviso(this, (e as? Api.Error)?.message ?: "No se pudo descargar") }
             }
         }.start()
