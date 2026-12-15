@@ -260,7 +260,19 @@ class MainActivity : Activity() {
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
             pintarLista(); pintarHistorias(ultimasHistorias)
         } catch (_: Exception) {}
-        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar(); actualizarSolicitudes(); revisarTelefono(); actualizarYo() } }
+        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar(); actualizarSolicitudes(); revisarTelefono(); actualizarYo(); abrirSolicitudesNotificacion() } }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        abrirSolicitudesNotificacion()
+    }
+
+    private fun abrirSolicitudesNotificacion() {
+        if (!Api.hayCuenta() || !::contadorSolicitudes.isInitialized || !intent.getBooleanExtra("abrirSolicitudes", false)) return
+        intent.removeExtra("abrirSolicitudes")
+        solicitudesMensajes()
+    }
 
     // 📱 Las cuentas viejas (sin número) deben poner su teléfono, como en WhatsApp
     private var pidiendoTelefono = false
