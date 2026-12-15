@@ -1248,12 +1248,17 @@ class MainActivity : Activity() {
             if (us.length() == 0) col.addView(Ui.texto(this, "No tienes solicitudes pendientes", 15f, Ui.GRIS))
             for (i in 0 until us.length()) {
                 val u = us.getJSONObject(i)
-                col.addView(Ui.texto(this, u.optString("nombre") + " · @" + u.optString("usuario"), 16f, Color.WHITE, true))
-                col.addView(Ui.texto(this, u.optString("texto"), 14f, Ui.GRIS))
+                val tarjeta = Ui.columna(this).apply {
+                    background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 18).toFloat())
+                    setPadding(Ui.dp(context, 14), Ui.dp(context, 12), Ui.dp(context, 14), Ui.dp(context, 12))
+                }
+                col.addView(tarjeta, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@MainActivity, 10) })
+                tarjeta.addView(Ui.texto(this, u.optString("nombre") + " · @" + u.optString("usuario"), 16f, Color.WHITE, true))
+                tarjeta.addView(Ui.texto(this, u.optString("texto"), 14f, Ui.GRIS))
                 val nota = runCatching { org.json.JSONObject(u.optString("audio")) }.getOrNull()
                 if (nota != null) {
                     val play = Ui.texto(this, "▶ Escuchar nota de voz", 15f, Color.WHITE, true)
-                    col.addView(play)
+                    tarjeta.addView(play)
                     play.setOnClickListener {
                         if (control === play) { parar(); return@setOnClickListener }
                         parar()
@@ -1274,19 +1279,22 @@ class MainActivity : Activity() {
                 val f = Ui.fila(this)
                 for (aceptar in listOf(false, true)) {
                     val b = Ui.texto(this, if (aceptar) "Aceptar" else "Rechazar", 15f, Color.WHITE, true)
+                    b.gravity = Gravity.CENTER
+                    b.setTextColor(if (aceptar) Color.BLACK else Color.WHITE)
+                    b.background = Ui.fondo(if (aceptar) Color.WHITE else Ui.PANEL, Ui.dp(this, 14).toFloat())
                     b.setPadding(16, 24, 16, 24)
                     b.setOnClickListener {
                         enFondo({ Api.post("/api/solicitudes-mensaje/" + u.optInt("id") + "/resolver", "aceptar" to aceptar) }) { r ->
                             parar()
                             b.isEnabled = false
-                            f.visibility = android.view.View.GONE
+                            tarjeta.visibility = android.view.View.GONE
                             if (aceptar) startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
                             else Ui.aviso(this, "Solicitud rechazada")
                         }
                     }
-                    f.addView(b)
+                    f.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(4, 8, 4, 0) })
                 }
-                col.addView(f)
+                tarjeta.addView(f)
             }
             Ui.dialogo(this, "Solicitudes de mensajes", android.widget.ScrollView(this).apply { addView(col) }, "Cerrar", alPrimario = {}, alto = 480).setOnDismissListener { parar() }
         }
