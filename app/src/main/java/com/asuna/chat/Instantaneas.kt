@@ -431,13 +431,13 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         raiz.tag = "galeria"
         apagarCamara()
         raiz.removeAllViews(); raiz.background = resources.getDrawable(R.drawable.fondo_inicio, theme)
-        raiz.addView(Ui.fila(this).apply {
+        val encabezado = Ui.fila(this).apply {
             setPadding(d(12), d(36), d(12), d(10))
-            addView(Ui.icono(context, R.drawable.ic_atras, Color.WHITE, 24).apply { setPadding(d(8), d(8), d(8), d(8)); setOnClickListener { fin() } }, LinearLayout.LayoutParams(d(42), d(42)))
+            addView(Ui.icono(context, R.drawable.ic_atras, Color.WHITE, 24).apply { setPadding(d(12), d(12), d(12), d(12)); contentDescription = "Atrás"; setOnClickListener { onBackPressed() } }, LinearLayout.LayoutParams(d(48), d(48)))
             addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(d(8), 0, 0, 0)
                 addView(Ui.texto(context, "Tus instantáneas", 17f, Color.WHITE, true)); addView(Ui.texto(context, "Se borran al verlas · duran 24 h", 12f, 0xFFBBBBBB.toInt())) }, LinearLayout.LayoutParams(0, -2, 1f))
-        }, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 18), Ui.dp(context, 100), Ui.dp(context, 18), Ui.dp(context, 40)) }
+        }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 18), Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 40)) }
         if (mias.length() == 0) col.addView(Ui.texto(this, "Todavía no has enviado instantáneas hoy.\nTómate una y aquí verás quién la vio. 📸", 15f, 0xFFCCCCCC.toInt()).apply {
             gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 120), 0, 0) })
         else {
@@ -460,7 +460,9 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
                 fila.addView(tile, LinearLayout.LayoutParams(ancho,ancho).apply { setMargins(0,0,d(8),d(8)) })
             }
         }
-        raiz.addView(android.widget.ScrollView(this).apply { addView(col) }, FrameLayout.LayoutParams(-1, -1))
+        raiz.addView(android.widget.ScrollView(this).apply { addView(col) }, FrameLayout.LayoutParams(-1, -1).apply { topMargin = d(96) })
+        raiz.addView(encabezado, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        encabezado.bringToFront()
     }
 
     private fun verMia(indice: Int) {
