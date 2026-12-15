@@ -1676,6 +1676,40 @@ class VideoActivity : Activity() {
             v.setMediaController(android.widget.MediaController(this).apply { setAnchorView(v) })
             v.setVideoPath(f.absolutePath); v.setOnPreparedListener { v.start() }
             v.setOnErrorListener { _, _, _ -> Ui.aviso(this, "No pude reproducir este video"); true }
+            if (!intent.getBooleanExtra("unaVez", false)) {
+                raiz.addView(Ui.texto(this, "↓  Guardar en galería", 15f, Color.WHITE, true).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(Ui.dp(context, 18), Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 12))
+                    background = Ui.fondo(0x55333333, Ui.dp(context, 24).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x44FFFFFF) }
+                    setOnClickListener {
+                        if (android.os.Build.VERSION.SDK_INT < 29) {
+                            Ui.aviso(this@VideoActivity, "Esta función requiere Android 10 o superior")
+                        } else {
+                            isEnabled = false
+                            Thread {
+                                val ok = try {
+                                    val values = android.content.ContentValues().apply {
+                                        put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, "AsunaChat_${System.currentTimeMillis()}.mp4")
+                                        put(android.provider.MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                                        put(android.provider.MediaStore.Video.Media.RELATIVE_PATH, "Movies/AsunaChat")
+                                        put(android.provider.MediaStore.Video.Media.IS_PENDING, 1)
+                                    }
+                                    val dest = contentResolver.insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: error("No se pudo crear el archivo")
+                                    try {
+                                        contentResolver.openOutputStream(dest)!!.use { out -> f.inputStream().use { it.copyTo(out) } }
+                                        contentResolver.update(dest, android.content.ContentValues().apply { put(android.provider.MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+                                    } catch (e: Exception) { contentResolver.delete(dest, null, null); throw e }
+                                    true
+                                } catch (_: Exception) { false }
+                                runOnUiThread { isEnabled = true; Ui.aviso(this@VideoActivity, if (ok) "Video guardado en galería" else "No se pudo guardar") }
+                            }.start()
+                        }
+                    }
+                }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                    topMargin = Ui.dp(this@VideoActivity, 42); rightMargin = Ui.dp(this@VideoActivity, 12)
+                })
+            }
+
         }
     }
 }
