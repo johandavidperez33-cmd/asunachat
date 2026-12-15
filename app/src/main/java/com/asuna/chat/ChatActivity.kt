@@ -649,7 +649,7 @@ open class ChatActivity : Activity() {
                     addView(barra, FrameLayout.LayoutParams(-1, Ui.dp(context, 4), Gravity.BOTTOM).apply { setMargins(Ui.dp(context, 8), 0, Ui.dp(context, 8), Ui.dp(context, 6)) })
                     setOnClickListener {
                         if (archivoLocal(a).exists()) startActivityForResult(Intent(this@ChatActivity, VideoActivity::class.java).putExtra("url", a.optString("url")).putExtra("mensaje", m.optInt("id")), 60)
-                        else descargarCon(a.optString("url"), barra, etiqueta, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }) { icBoton.setImageResource(R.drawable.ic_play); if (android.os.Build.VERSION.SDK_INT >= 31) previa.setRenderEffect(null) }
+                        else descargarCon(a.optString("url"), barra, etiqueta, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }, total = a.optLong("tam")) { icBoton.setImageResource(R.drawable.ic_play); if (android.os.Build.VERSION.SDK_INT >= 31) previa.setRenderEffect(null) }
                     }
                 }, LinearLayout.LayoutParams(Ui.dp(this, 250), Ui.dp(this, 300)))
             } else if (foto != null) caja.addView(FrameLayout(this).apply {
@@ -1576,7 +1576,7 @@ open class ChatActivity : Activity() {
         pintar()
         f.setOnClickListener {
             if (archivoLocal(a).exists()) { if (tipo == "audio") reproducir(a, ic) else abrirArchivo(a) }
-            else descargarCon(a.optString("url"), barra, info, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }) { pintar() }
+            else descargarCon(a.optString("url"), barra, info, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }, total = a.optLong("tam")) { pintar() }
         }
         return f
     }
@@ -1590,7 +1590,7 @@ open class ChatActivity : Activity() {
         progressBackgroundTintList = android.content.res.ColorStateList.valueOf(if (claro) 0x55FFFFFF else 0x33000000); visibility = View.GONE }
 
     /** Baja con la barra y el % visibles; al terminar llama a listo(). */
-    private fun descargarCon(clave: String, barra: ProgressBar, texto: TextView?, hacer: ((Int) -> Unit) -> Unit, listo: () -> Unit) {
+    private fun descargarCon(clave: String, barra: ProgressBar, texto: TextView?, hacer: ((Int) -> Unit) -> Unit, total: Long = 0L, listo: () -> Unit) {
         if (!bajando.add(clave)) return
         val cancelado = java.util.concurrent.atomic.AtomicBoolean(false)
         barra.visibility = View.VISIBLE; barra.progress = 0
@@ -1608,7 +1608,7 @@ open class ChatActivity : Activity() {
             try {
                 hacer { p ->
                     if (cancelado.get() && p < 100) throw java.io.InterruptedIOException("Cancelado")
-                    runOnUiThread { if (!cancelado.get()) { barra.progress = p; texto?.text = "$p%  ×" } }
+                    runOnUiThread { if (!cancelado.get()) { barra.progress = p; texto?.text = if (total > 0) "${tamano(total * p / 100)} / ${tamano(total)} · $p%  ×" else "$p%  ×" } }
                 }
                 runOnUiThread { restaurar(); if (!isFinishing) listo() }
             } catch (e: Exception) {
