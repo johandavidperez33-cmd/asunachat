@@ -140,7 +140,7 @@ object Eventos {
         if (e.optString("tipo") == "solicitud") Notificaciones.aviso(app, e.optInt("chat"), "🙋 Solicitud para entrar",
             "${e.optJSONObject("de")?.optString("nombre") ?: "Alguien"} quiere entrar a \"${e.optString("nombre")}\". Ábrelo en Info del grupo para aprobarlo.", e.optInt("chat"))
         // 🚩 Al owner le avisa cada reporte nuevo; 📢 a todos les llegan los anuncios del owner
-        if (e.optString("tipo") == "solicitud_mensaje") Notificaciones.aviso(app, 600000 + e.optInt("id"), "Nueva solicitud de mensaje", "Alguien quiere conversar contigo en AsunaChat", 0)
+        if (e.optString("tipo") == "solicitud_mensaje") Notificaciones.aviso(app, 600000 + e.optInt("id"), "Nueva solicitud de mensaje", "Alguien quiere conversar contigo en AsunaChat", 0, abrirSolicitudes = true)
         if (e.optString("tipo") == "reporte") Notificaciones.aviso(app, 400000 + (System.currentTimeMillis() % 1000).toInt(), "🚩 Nuevo reporte",
             "${e.optJSONObject("de")?.optString("nombre") ?: "Alguien"} reportó un ${if (e.optString("que") == "grupo") "grupo" else if (e.optString("que") == "mensaje") "mensaje" else "usuario"}. Ábrelo en el panel 👑", 0)
         if (e.optString("tipo") == "anuncio") Notificaciones.aviso(app, 500000 + (System.currentTimeMillis() % 1000).toInt(), "📢 AsunaChat", e.optString("texto"), 0)
