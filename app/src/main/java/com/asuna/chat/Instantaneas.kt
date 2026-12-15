@@ -189,6 +189,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
 
     // ───────── 📸 Cámara estilo Instagram ─────────
     private var videoCapture: androidx.camera.video.VideoCapture<androidx.camera.video.Recorder>? = null
+    private var grabacion: androidx.camera.video.Recording? = null
     private var trasera = true
     private var flash = androidx.camera.core.ImageCapture.FLASH_MODE_OFF
     private var captura: androidx.camera.core.ImageCapture? = null
@@ -236,7 +237,9 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         val obturador = FrameLayout(this).apply {
             background = Ui.fondo(0, d(42).toFloat()).apply { setStroke(d(4), Color.WHITE) }
             addView(View(context).apply { background = Ui.fondo(Color.WHITE, d(33).toFloat()) }, FrameLayout.LayoutParams(d(66), d(66), Gravity.CENTER))
-            setOnClickListener { disparar(this) } }
+            setOnClickListener { disparar(this) }
+            setOnLongClickListener { grabarVideo(this); true }
+            setOnTouchListener { _, evento -> if (evento.actionMasked == android.view.MotionEvent.ACTION_UP || evento.actionMasked == android.view.MotionEvent.ACTION_CANCEL) grabacion?.stop(); false } }
         fila.addView(obturador, LinearLayout.LayoutParams(d(84), d(84)).apply { leftMargin = d(42); rightMargin = d(42) })
         fila.addView(circulo(R.drawable.ic_girar) { b -> trasera = !trasera; b.animate().rotationBy(180f).setDuration(250).start(); iniciarCamara() }, LinearLayout.LayoutParams(d(52), d(52)))
         abajo.addView(fila)
@@ -291,6 +294,31 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
     }
 
     private fun apagarCamara() { try { androidx.camera.lifecycle.ProcessCameraProvider.getInstance(this).get().unbindAll() } catch (_: Exception) {} ; captura = null; videoCapture = null; visor = null }
+
+    private fun grabarVideo(boton: View) {
+        val video = videoCapture ?: run { Ui.aviso(this, "Vídeo no disponible en esta cámara"); return }
+        if (ocupada) return
+        ocupada = true
+        val f = java.io.File(cacheDir, "inst_${System.currentTimeMillis()}.mp4")
+        val opciones = androidx.camera.video.FileOutputOptions.Builder(f).build()
+        try {
+            val pendiente = video.output.prepareRecording(this, opciones)
+            if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) pendiente.withAudioEnabled()
+            grabacion = pendiente.start(androidx.core.content.ContextCompat.getMainExecutor(this)) { evento ->
+                when (evento) {
+                    is androidx.camera.video.VideoRecordEvent.Start -> { boton.alpha = 0.5f }
+                    is androidx.camera.video.VideoRecordEvent.Status -> { if (evento.recordingStats.recordedDurationNanos >= 5_800_000_000L) grabacion?.stop() }
+                    is androidx.camera.video.VideoRecordEvent.Finalize -> {
+                        grabacion = null; ocupada = false; boton.alpha = 1f
+                        f.delete()
+                        Ui.aviso(this, "Grabación de prueba: envío de vídeo aún no disponible")
+                    }
+                }
+            }
+            val actual = grabacion
+            boton.postDelayed({ if (grabacion === actual) actual?.stop() }, 5800)
+        } catch (_: Exception) { ocupada = false; f.delete(); Ui.aviso(this, "No pude grabar el vídeo") }
+    }
 
     private fun disparar(boton: View) {
         val c = captura ?: return
