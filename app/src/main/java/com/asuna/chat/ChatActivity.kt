@@ -570,7 +570,7 @@ open class ChatActivity : Activity() {
                     val barra = barraFina(true)
                     addView(barra, FrameLayout.LayoutParams(-1, Ui.dp(context, 4), Gravity.BOTTOM).apply { setMargins(Ui.dp(context, 8), 0, Ui.dp(context, 8), Ui.dp(context, 6)) })
                     setOnClickListener {
-                        if (archivoLocal(a).exists()) startActivity(Intent(this@ChatActivity, VideoActivity::class.java).putExtra("url", a.optString("url")))
+                        if (archivoLocal(a).exists()) startActivityForResult(Intent(this@ChatActivity, VideoActivity::class.java).putExtra("url", a.optString("url")).putExtra("mensaje", m.optInt("id")), 60)
                         else descargarCon(a.optString("url"), barra, etiqueta, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }) { icBoton.setImageResource(R.drawable.ic_play) }
                     }
                 }, LinearLayout.LayoutParams(Ui.dp(this, 250), Ui.dp(this, 300)))
@@ -675,6 +675,15 @@ open class ChatActivity : Activity() {
             addView(cuerpo)
         }) else envoltura.addView(cuerpo)
         caja.setOnLongClickListener { menuMensaje(m); true }
+        if (m.optJSONObject("archivo") != null || !m.isNull("foto")) {
+            fun habilitarReacciones(v: View) {
+                v.setOnLongClickListener { menuMensaje(m); true }
+                if (v is android.view.ViewGroup) {
+                    for (i in 0 until v.childCount) habilitarReacciones(v.getChildAt(i))
+                }
+            }
+            habilitarReacciones(caja)
+        }
         // Reacciones debajo de la burbuja (tocar = quitar / poner la mía)
         val reac = m.optJSONArray("reacciones")
         if (reac != null && reac.length() > 0 && !m.optBoolean("borrado")) {
@@ -835,7 +844,7 @@ open class ChatActivity : Activity() {
         accion(R.drawable.ic_copiar, "Copiar") {
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("mensaje", m.optString("texto"))); Ui.aviso(this, "Copiado")
         }
-        accion(R.drawable.ic_reenviar, "Reenviar") { reenviar(m) }
+        if (!m.optBoolean("unaVez")) accion(R.drawable.ic_reenviar, "Reenviar") { reenviar(m) }
         if (!mio && !m.optBoolean("sistema")) accion(R.drawable.ic_reportar, "Reportar") { AccionesChat.reportar(this, "mensaje", m.optInt("id"), "este mensaje") }
         if (m.optString("texto").isNotEmpty()) accion(R.drawable.ic_traducir, if (Traductor.hechas.containsKey(m.optInt("id"))) "Original" else "Traducir") { traducir(m) }
         val ya = m.optInt("id").toString() in destacados()
@@ -901,6 +910,7 @@ open class ChatActivity : Activity() {
     }
 
     private fun reenviar(m: JSONObject) {
+        if (m.optBoolean("unaVez")) return
         enFondo({ Api.get("/api/chats").getJSONArray("chats") }) { chats ->
             val lista = (0 until chats.length()).map { chats.getJSONObject(it) }
             if (lista.isEmpty()) { Ui.aviso(this, "No tienes chats"); return@enFondo }
@@ -1146,6 +1156,7 @@ open class ChatActivity : Activity() {
             when (data.getStringExtra("accion")) {
                 "responder" -> responder(m)
                 "reenviar" -> m?.let { reenviar(it) }
+                "reaccionar" -> m?.let { menuMensaje(it) }
                 "editar" -> data.data?.let { u -> startActivityForResult(Intent(this, PreviaActivity::class.java).setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     .putExtra("video", false).putExtra("veces", 0).putExtra("texto", ""), 50) }
             }
@@ -1747,6 +1758,26 @@ class VideoActivity : Activity() {
             v.setVideoPath(f.absolutePath); v.setOnPreparedListener { v.start() }
             v.setOnErrorListener { _, _, _ -> Ui.aviso(this, "No pude reproducir este video"); true }
             if (!intent.getBooleanExtra("unaVez", false)) {
+                val id = intent.getIntExtra("mensaje", 0)
+                if (id != 0) {
+                    val acciones = Ui.fila(this).apply {
+                        gravity = Gravity.CENTER
+                        background = Ui.fondo(0xAA222222.toInt(), Ui.dp(context, 22).toFloat())
+                        for ((nombre, accion) in listOf("↩ Responder" to "responder", "➦ Reenviar" to "reenviar", "♡ Reaccionar" to "reaccionar")) {
+                            addView(Ui.texto(context, nombre, 13f, Color.WHITE, true).apply {
+                                gravity = Gravity.CENTER
+                                setPadding(Ui.dp(context, 10), Ui.dp(context, 14), Ui.dp(context, 10), Ui.dp(context, 14))
+                                setOnClickListener {
+                                    setResult(RESULT_OK, Intent().putExtra("accion", accion).putExtra("mensaje", id))
+                                    finish()
+                                }
+                            })
+                        }
+                    }
+                    raiz.addView(acciones, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                        bottomMargin = Ui.dp(this@VideoActivity, 24)
+                    })
+                }
                 raiz.addView(Ui.texto(this, "↓  Guardar en galería", 15f, Color.WHITE, true).apply {
                     gravity = Gravity.CENTER
                     setPadding(Ui.dp(context, 18), Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 12))
