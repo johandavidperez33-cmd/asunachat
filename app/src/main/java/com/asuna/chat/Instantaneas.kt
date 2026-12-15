@@ -468,7 +468,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         val cab = FrameLayout(this)
         col.addView(cab,LinearLayout.LayoutParams(-1,d(54)))
         cab.addView(Ui.texto(this,"×",32f,Color.WHITE).apply { gravity=Gravity.CENTER; setOnClickListener { mias() } },FrameLayout.LayoutParams(d(48),-1,Gravity.START))
-        cab.addView(Ui.texto(this,java.text.SimpleDateFormat("dd MMM\\nHH:mm",java.util.Locale.getDefault()).format(java.util.Date(fecha)),14f,Color.WHITE,true).apply { gravity=Gravity.CENTER },FrameLayout.LayoutParams(-2,-1,Gravity.CENTER))
+        cab.addView(Ui.texto(this,java.text.SimpleDateFormat("dd MMM",java.util.Locale.getDefault()).format(java.util.Date(fecha)) + "\n" + java.text.SimpleDateFormat("HH:mm",java.util.Locale.getDefault()).format(java.util.Date(fecha)),14f,Color.WHITE,true).apply { gravity=Gravity.CENTER },FrameLayout.LayoutParams(-2,-1,Gravity.CENTER))
         cab.addView(Ui.texto(this,"↓",28f,Color.WHITE,true).apply { gravity=Gravity.CENTER; contentDescription="Descargar instantánea"; setOnClickListener { descargarMia(m) } },FrameLayout.LayoutParams(d(48),-1,Gravity.END))
         val marco = FrameLayout(this).apply { background = Ui.fondo(0xFF222225.toInt(),d(48).toFloat()); redondo(this,48) }
         val lado = minOf(resources.displayMetrics.widthPixels-d(40), (resources.displayMetrics.heightPixels*0.43f).toInt())
@@ -493,11 +493,11 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         }
         val personas = Ui.fila(this)
         for(k in 0 until vistos.length()) {
-            val visto = vistos.getJSONObject(k)
+            val visto = vistos.optJSONObject(k) ?: continue
             val u = visto.optJSONObject("usuario")
             val item = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER }
             val avatar = FrameLayout(this)
-            avatar.addView(ImageView(this).apply { scaleType=ImageView.ScaleType.CENTER_CROP; background=Ui.fondo(0xFF333333.toInt(),d(22).toFloat()); redondo(this,22); Imagenes.poner(this,u?.optString("foto").orEmpty(),120) },FrameLayout.LayoutParams(d(42),d(42)))
+            avatar.addView(ImageView(this).apply { scaleType=ImageView.ScaleType.CENTER_CROP; background=Ui.fondo(0xFF333333.toInt(),d(22).toFloat()); redondo(this,22); u?.optString("foto")?.takeIf { it.isNotBlank() && it != "null" }?.let { Imagenes.poner(this,it,120) } },FrameLayout.LayoutParams(d(42),d(42)))
             avatar.addView(Ui.texto(this,visto.optString("reaccion").takeUnless { it=="null" }.orEmpty(),14f,Color.WHITE),FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.END))
             item.addView(avatar,LinearLayout.LayoutParams(d(48),d(48)))
             item.addView(Ui.texto(this,u?.optString("nombre").orEmpty(),10f,Color.WHITE).apply { maxLines=1; gravity=Gravity.CENTER },LinearLayout.LayoutParams(d(74),-2))
