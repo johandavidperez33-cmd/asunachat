@@ -951,23 +951,17 @@ class MainActivity : Activity() {
     private fun reaccionNota(chatId: Int, nombre: String, nota: String?, musica: JSONObject?) {
         val col = Ui.columna(this)
         val referencia = musica?.optString("titulo") ?: nota.orEmpty()
-        col.addView(Ui.texto(this, referencia, 15f, Color.WHITE))
-        val fila = Ui.fila(this)
+        col.addView(Ui.texto(this, referencia, 17f, Color.WHITE, true))
         var dialogo: android.app.Dialog? = null
-        for (emoji in listOf("❤️", "😂", "😍", "🔥", "😢", "👍")) {
-            fila.addView(Ui.texto(this, emoji, 25f, Color.WHITE).apply {
-                gravity = Gravity.CENTER
-                setOnClickListener {
-                    dialogo?.dismiss()
-                    enFondo({ Api.post("/api/chats/$chatId/mensajes", "texto" to "$emoji Reaccionó a tu ${if (musica != null) "canción" else "nota"}: $referencia") }) {
-                        Ui.aviso(this@MainActivity, "Reacción enviada")
-                    }
-                }
-            }, LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1f))
-        }
-        col.addView(fila)
         if (musica != null) col.addView(Ui.boton(this, "Escuchar canción", false) { dialogo?.dismiss(); escuchar(musica, nombre) })
-        dialogo = Ui.dialogo(this, "Nota de $nombre", col, null, "Cerrar")
+        val respuesta = Ui.campo(this, "Responder a la nota…")
+        col.addView(respuesta)
+        dialogo = Ui.dialogo(this, "Nota de $nombre", col, "Responder", "Cerrar", alPrimario = {
+            val t = respuesta.text.toString().trim()
+            if (t.isNotEmpty()) enFondo({ Api.post("/api/chats/$chatId/mensajes", "texto" to "↪ $referencia\n$t") }) {
+                Ui.aviso(this, "Respuesta enviada")
+            }
+        })
     }
 
     /** 🎧 Escuchar la canción de una nota, con la letra al ritmo. */
