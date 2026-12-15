@@ -864,7 +864,7 @@ class MainActivity : Activity() {
             val id = c.optInt("id")
             val marcas = (if (id.toString() in fijados) "📌 " else "") + (if (id.toString() in callados) "🔕 " else "")
             val t = tarjeta(c.optString("nombre"), c.optString("foto").ifEmpty { null },
-                Ui.conInsignia(this, c.optString("nombre"), c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }, 15.5f), vista,
+                android.text.SpannableStringBuilder(Ui.conInsignia(this, c.optString("nombre"), c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }, 15.5f)).apply { c.optJSONObject("racha")?.takeIf { it.optBoolean("activa") }?.let { append(" 🔥 ${it.optInt("dias")}") } }, vista,
                 marcas + (u?.let { Ui.horaCorta(it.optLong("creado")) } ?: ""), if (u == null && AccionesChat.vaciadoHasta(this, c.optInt("id")) > 0) 0 else c.optInt("sinLeer"),
                 c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }?.optBoolean("enLinea")) {
                 if (seleccion.isNotEmpty()) alternarSeleccion(id)
