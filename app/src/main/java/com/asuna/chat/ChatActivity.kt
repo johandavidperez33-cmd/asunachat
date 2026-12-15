@@ -874,14 +874,15 @@ open class ChatActivity : Activity() {
         fun carrusel() = android.widget.HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             isHorizontalFadingEdgeEnabled = true
-            setFadingEdgeLength(Ui.dp(context, 28))
+            setFadingEdgeLength(Ui.dp(context, 36))
+            overScrollMode = View.OVER_SCROLL_NEVER
         }
         val stickersReac = carrusel().apply {
             clipToOutline = true
             visibility = View.GONE; elevation = 12f
             background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 26).toFloat()); addView(filaSt)
         }
-        pila.addView(stickersReac, LinearLayout.LayoutParams(Ui.dp(this, 300), -2).apply { bottomMargin = Ui.dp(this@ChatActivity, 8) })
+        pila.addView(stickersReac, LinearLayout.LayoutParams(Ui.dp(this, 300).coerceAtMost((resources.displayMetrics.widthPixels - Ui.dp(this, 32)).coerceAtLeast(1)), -2).apply { bottomMargin = Ui.dp(this@ChatActivity, 8) })
 
         // El mensaje, nítido
         val copia = burbuja(m)
@@ -892,7 +893,7 @@ open class ChatActivity : Activity() {
         pila.addView(mas)
 
         // Acciones: círculos blancos con nombre
-        val acciones = Ui.fila(this).apply { visibility = View.GONE; setPadding(0, Ui.dp(context, 10), 0, 0) }
+        val acciones = Ui.fila(this).apply { visibility = View.GONE; setPadding(Ui.dp(context, 16), Ui.dp(context, 10), Ui.dp(context, 16), Ui.dp(context, 8)) }
         fun accion(icono: Int, nombre: String, hacer: () -> Unit) = acciones.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(Ui.dp(context, 4), 0, Ui.dp(context, 4), 0)
             addView(FrameLayout(context).apply {
@@ -936,7 +937,7 @@ open class ChatActivity : Activity() {
             addView(acciones)
         }, LinearLayout.LayoutParams(-2, -2))
 
-        capa.addView(pila, FrameLayout.LayoutParams(-2, -2, lado or Gravity.TOP))
+        capa.addView(pila, FrameLayout.LayoutParams(-2, -2, lado or Gravity.TOP).apply { leftMargin = Ui.dp(this@ChatActivity, 8); rightMargin = Ui.dp(this@ChatActivity, 8) })
         raiz.addView(capa, FrameLayout.LayoutParams(-1, -1))
         // Empieza en el mismo lugar donde estaba el mensaje
         val p = IntArray(2); orig.getLocationInWindow(p); val r = IntArray(2); raiz.getLocationInWindow(r)
@@ -950,7 +951,7 @@ open class ChatActivity : Activity() {
         acomodar()
         mas.setOnClickListener {
             mas.visibility = View.GONE; emojis.visibility = View.VISIBLE; stickersReac.visibility = View.VISIBLE; acciones.visibility = View.VISIBLE
-            for (v in listOf(emojis, stickersReac, acciones)) { v.alpha = 0f; v.scaleX = 0.85f; v.scaleY = 0.85f; v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start() }
+            for (v in listOf(emojis, stickersReac)) { v.alpha = 0f; v.scaleX = 0.85f; v.scaleY = 0.85f; v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start() }
             acomodar()
         }
         capa.animate().alpha(1f).setDuration(160).start()
