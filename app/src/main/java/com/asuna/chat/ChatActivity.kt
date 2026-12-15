@@ -697,16 +697,18 @@ open class ChatActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(context, 4); topMargin = Ui.dp(context, 1) }
             })
             val textoVisible = cita?.second ?: m.optString("texto")
+            // Menú del bot: solo el catálogo HTTPS conocido, nunca HTML arbitrario del chat.
+            val catalogo = "https://asunabot.com/menu/"
+            val esMenuAsuna = !mio && de?.optBoolean("bot") == true &&
+                (textoVisible.contains(catalogo) || Regex("(?i)(click|clic|toca|pulsa)\\s+(aqu[ií]|ak[ií])").containsMatchIn(textoVisible))
+            val portadaMenu = esMenuAsuna && foto != null && textoVisible.trim() == catalogo
             if (cita?.third == true) caja.addView(Ui.texto(this, textoVisible, 34f, tinta).apply { setPadding(Ui.dp(context, 2), 0, 0, 0) })
-            else if (textoVisible.isNotEmpty()) caja.addView(Ui.texto(this, textoVisible, tamLetra, tinta).apply { typeface = letra; tag = "texto"; setLineSpacing(0f, 1.05f)
+            else if (!portadaMenu && textoVisible.isNotEmpty()) caja.addView(Ui.texto(this, textoVisible, tamLetra, tinta).apply { typeface = letra; tag = "texto"; setLineSpacing(0f, 1.05f)
                 text = textoInteractivo(textoVisible)
                 movementMethod = android.text.method.LinkMovementMethod.getInstance()
                 setOnLongClickListener { menuMensaje(m); true }
                 if (esMedia) { maxWidth = Ui.dp(context, 244); setPadding(Ui.dp(context, 6), Ui.dp(context, 5), Ui.dp(context, 6), 0) } })
-            // Menú del bot: solo el catálogo HTTPS conocido, nunca HTML arbitrario del chat.
-            val catalogo = "https://asunabot.com/menu/"
-            if (!mio && de?.optBoolean("bot") == true &&
-                (textoVisible.contains(catalogo) || Regex("(?i)(click|clic|toca|pulsa)\\s+(aqu[ií]|ak[ií])").containsMatchIn(textoVisible))) {
+            if (esMenuAsuna) {
                 caja.addView(Ui.texto(this, "✦  Abrir menú Asuna  ↑", 15f, Color.WHITE, true).apply {
                     gravity = Gravity.CENTER
                     background = android.graphics.drawable.GradientDrawable(
