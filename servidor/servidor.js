@@ -477,7 +477,7 @@ function sinBloqueo(a,b) {
 ruta('GET','/api/descubrir',({yo,url})=>{
     const t=String(url.searchParams.get('q')||'').trim().slice(0,60);
     const offset=Math.max(0,Math.min(100000,parseInt(url.searchParams.get('offset'),10)||0));
-    return {usuarios:q("SELECT id,nombre,usuario FROM usuarios WHERE id!=? AND (nombre LIKE ? OR usuario LIKE ?) ORDER BY id LIMIT 50 OFFSET ?").all(yo.id,'%'+t+'%','%'+t+'%',offset).filter(u=>sinBloqueo(yo.id,u.id)).map(u=>({...u,contacto:contactoAutorizado(yo.id,u.id)}))};
+    return {usuarios:q("SELECT id,nombre,usuario,foto FROM usuarios WHERE id!=? AND (nombre LIKE ? OR usuario LIKE ?) ORDER BY id LIMIT 50 OFFSET ?").all(yo.id,'%'+t+'%','%'+t+'%',offset).filter(u=>sinBloqueo(yo.id,u.id)).map(u=>{const contacto=contactoAutorizado(yo.id,u.id);return {id:u.id,nombre:u.nombre,usuario:u.usuario,contacto,foto:contacto?u.foto:null,avatar_protegido:!contacto&&u.foto?'/api/avatar-protegido/'+u.id:null};})};
 });
 ruta('POST','/api/solicitudes-mensaje',({yo,cuerpo})=>{
     const para=Number(cuerpo.para);
@@ -1611,6 +1611,17 @@ const servidor = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     const ip = req.socket.remoteAddress || '';
     try {
+        const avatar = url.pathname.match(/^\/api\/avatar-protegido\/(\d+)$/);
+        if(req.method==='GET' && avatar){
+            const yo=usuarioDelToken((req.headers.authorization||'').replace(/^Bearer\s+/i,''));
+            if(!yo)return responder(res,401,{error:'Sesión requerida'});
+            const u=q('SELECT id,foto FROM usuarios WHERE id=?').get(Number(avatar[1]));
+            if(!u||!sinBloqueo(yo.id,u.id)||!u.foto||!(/^[A-Za-z0-9_-]+\.(jpg|png|webp)$/).test(u.foto))return responder(res,404,{error:'No disponible'});
+            const archivo=path.join(FOTOS,u.foto);
+            if(!fs.existsSync(archivo))return responder(res,404,{error:'No disponible'});
+            res.writeHead(200,{'Content-Type':u.foto.endsWith('.png')?'image/png':u.foto.endsWith('.webp')?'image/webp':'image/jpeg','Cache-Control':'private, no-store'});
+            return fs.createReadStream(archivo).pipe(res);
+        }
         // 🖼️ Fotos: nombre aleatorio largo (imposible de adivinar)
         const foto = url.pathname.match(/^\/fotos\/([A-Za-z0-9_-]+\.(jpg|png|webp))$/);
         if (req.method === 'GET' && foto) {
