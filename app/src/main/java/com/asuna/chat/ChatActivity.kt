@@ -1773,6 +1773,37 @@ class FotoActivity : Activity() {
         val raiz = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
         Imagenes.poner(iv, foto, 1600)
+        var ultimoX = 0f; var ultimoY = 0f
+        var gesto = false
+        val zoom = android.view.ScaleGestureDetector(this, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+                gesto = true
+                val z = (iv.scaleX * d.scaleFactor).coerceIn(1f, 5f)
+                iv.scaleX = z; iv.scaleY = z
+                if (z == 1f) { iv.translationX = 0f; iv.translationY = 0f }
+                return true
+            }
+        })
+        iv.setOnTouchListener { v, e ->
+            zoom.onTouchEvent(e)
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { ultimoX = e.rawX; ultimoY = e.rawY; gesto = false }
+                android.view.MotionEvent.ACTION_POINTER_DOWN -> gesto = true
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (!zoom.isInProgress && e.pointerCount == 1 && iv.scaleX > 1f) {
+                        val dx = e.rawX - ultimoX; val dy = e.rawY - ultimoY
+                        if (kotlin.math.abs(dx) + kotlin.math.abs(dy) > 2f) gesto = true
+                        val mx = iv.width * (iv.scaleX - 1f) / 2f
+                        val my = iv.height * (iv.scaleY - 1f) / 2f
+                        iv.translationX = (iv.translationX + dx).coerceIn(-mx, mx)
+                        iv.translationY = (iv.translationY + dy).coerceIn(-my, my)
+                    }
+                    ultimoX = e.rawX; ultimoY = e.rawY
+                }
+                android.view.MotionEvent.ACTION_UP -> if (!gesto) v.performClick()
+            }
+            true
+        }
         raiz.addView(iv, FrameLayout.LayoutParams(-1, -1))
         // ✕ arriba y, abajo, Editar · Responder · Reenviar · Guardar (como WhatsApp). Tocar la foto = esconderlos.
         val arriba = Ui.fila(this).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 36), Ui.dp(context, 14), Ui.dp(context, 20))
