@@ -603,7 +603,7 @@ open class ChatActivity : Activity() {
                 val marco = FrameLayout(this)
                 marco.addView(StickerAsunaView(this, foto), FrameLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150)))
                 if (a != null) {
-                    val parlante = Ui.texto(this, "🔊", 20f).apply { tag = "controlAudio"; minWidth = Ui.dp(context, 48); minHeight = Ui.dp(context, 48); gravity = Gravity.CENTER; background = Ui.fondo(0xAA000000.toInt(), Ui.dp(context, 12).toFloat()); setPadding(Ui.dp(context, 5), Ui.dp(context, 2), Ui.dp(context, 5), Ui.dp(context, 2)) }
+                    val parlante = Ui.texto(this, "🔊", 16f).apply { tag = "controlAudio"; minWidth = Ui.dp(context, 36); minHeight = Ui.dp(context, 36); gravity = Gravity.CENTER; background = Ui.fondo(0xAA000000.toInt(), Ui.dp(context, 12).toFloat()); setPadding(Ui.dp(context, 5), Ui.dp(context, 2), Ui.dp(context, 5), Ui.dp(context, 2)) }
                     marco.addView(parlante, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END))
                     // Los hijos también reciben pulsación larga para las reacciones.
                     // Atender el toque corto donde lo consume Android.
