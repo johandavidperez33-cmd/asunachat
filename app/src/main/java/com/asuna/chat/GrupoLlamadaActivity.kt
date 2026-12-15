@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.view.View
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.*
@@ -52,13 +53,25 @@ class GrupoLlamadaActivity : Activity() {
         grid = GridLayout(this).apply { columnCount = 2 }
         val scroll = ScrollView(this).apply { addView(grid) }
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        val controls = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        fun button(label: String, action: (Button)->Unit) { controls.addView(Button(this).apply { text=label; setOnClickListener { action(this) } },LinearLayout.LayoutParams(0,-2,1f)) }
-        button("Mic") { b -> audioTrack?.let { it.setEnabled(!it.enabled()); b.text=if(it.enabled()) "Mic" else "Mudo" } }
-        button("Audio") { audio.isSpeakerphoneOn = !audio.isSpeakerphoneOn }
-        button("Cámara") { b -> videoTrack?.let { it.setEnabled(!it.enabled()); b.text=if(it.enabled()) "Cámara" else "Apagada" } }
-        button("Girar") { camera?.switchCamera(null) }
-        button("Salir") { finish() }
+        val controls = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0,16,0,24) }
+        fun button(label: String, icon: Int, tint: Int = 0xFF30303D.toInt(), action: (View)->Unit) {
+            val col = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER }
+            val circle = android.widget.FrameLayout(this).apply {
+                background=Ui.fondo(tint,Ui.dp(context,28).toFloat())
+                addView(Ui.icono(context,icon,-1,24),android.widget.FrameLayout.LayoutParams(Ui.dp(context,24),Ui.dp(context,24),Gravity.CENTER))
+                setOnClickListener { action(this) }
+            }
+            col.addView(circle,LinearLayout.LayoutParams(Ui.dp(this,52),Ui.dp(this,52)))
+            col.addView(TextView(this).apply { text=label; textSize=11f; setTextColor(-1); gravity=Gravity.CENTER; setPadding(0,8,0,0) })
+            controls.addView(col,LinearLayout.LayoutParams(0,-2,1f))
+        }
+        button("Micrófono",R.drawable.ic_mic) { v -> audioTrack?.let { it.setEnabled(!it.enabled()); v.alpha=if(it.enabled()) 1f else 0.45f } }
+        button("Altavoz",R.drawable.ic_sonido) { v -> audio.isSpeakerphoneOn=!audio.isSpeakerphoneOn; v.alpha=if(audio.isSpeakerphoneOn) 1f else 0.55f }
+        if(video) {
+            button("Cámara",R.drawable.ic_video) { v -> videoTrack?.let { it.setEnabled(!it.enabled()); v.alpha=if(it.enabled()) 1f else 0.45f } }
+            button("Girar",R.drawable.ic_girar) { camera?.switchCamera(null) }
+        }
+        button("Colgar",R.drawable.ic_llamada,0xFFE53950.toInt()) { finish() }
         root.addView(controls); setContentView(root)
         Eventos.escuchar(listener)
         val permissions = listOf(Manifest.permission.RECORD_AUDIO,Manifest.permission.CAMERA).filter { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }
@@ -69,7 +82,7 @@ class GrupoLlamadaActivity : Activity() {
         if(r==91) { if(g.isNotEmpty() && g.all { it==PackageManager.PERMISSION_GRANTED }) join() else finish() }
     }
     private fun join() {
-        Api.enFondoSimple({ Api.post("/api/grupollamada/unir","chat" to chat,"video" to video) },error={ m -> h.post { status.text=m } }) { r -> h.post {
+        Api.enFondoSimple({ Api.post("/api/grupollamada/unir","chat" to chat,"video" to video) },error={ m -> h.post { status.text=if(m.contains("No existe",true)) "Llamadas grupales aún no disponibles en el servidor" else m } }) { r -> h.post {
             if(closed) { Api.enFondoSimple { Api.post("/api/grupollamada/salir","chat" to chat,"id" to r.optString("id")) }; return@post }
             sala=r.optString("id"); video=r.optBoolean("video")
             try { prepare(r); pending.filter { it.optString("sala")==sala }.forEach { e -> e.optJSONObject("datos")?.let { rtc?.signal(e.optInt("de"),it) } }; pending.clear(); sync(r); poll() }
