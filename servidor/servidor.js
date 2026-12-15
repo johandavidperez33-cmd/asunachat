@@ -1464,8 +1464,13 @@ function recibirSubida(req, res, url, yo) {
             let final = temporal;
             if (tipo === 'foto') {
                 const jpg = primeros[0] === 0xff && primeros[1] === 0xd8, png = primeros[0] === 0x89 && primeros[1] === 0x50;
-                if (!jpg && !png) { fs.rm(destino, { force: true }, () => {}); return responder(res, 400, { error: 'Solo fotos JPG o PNG' }); }
-                final = temporal.replace(/\.tmp$/, jpg ? '.jpg' : '.png');
+                const cabecera = Buffer.alloc(12);
+                const fd = fs.openSync(destino, 'r');
+                let leidos;
+                try { leidos = fs.readSync(fd, cabecera, 0, 12, 0); } finally { fs.closeSync(fd); }
+                const webp = leidos === 12 && cabecera.toString('ascii', 0, 4) === 'RIFF' && cabecera.toString('ascii', 8, 12) === 'WEBP';
+                if (!jpg && !png && !webp) { fs.rm(destino, { force: true }, () => {}); return responder(res, 400, { error: 'Solo fotos JPG, PNG o WEBP' }); }
+                final = temporal.replace(/\.tmp$/, jpg ? '.jpg' : png ? '.png' : '.webp');
                 fs.renameSync(destino, path.join(dir, final));
             }
             const id = aleatorio(24);
