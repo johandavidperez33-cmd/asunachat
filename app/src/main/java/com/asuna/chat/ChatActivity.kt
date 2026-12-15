@@ -1865,11 +1865,15 @@ open class ChatActivity : Activity() {
             val nombre = id.removePrefix("local:")
             val sonido = java.io.File(java.io.File(filesDir, "stickers_audio"), nombre)
             val meta = if (id.startsWith("local:")) getSharedPreferences("biblioteca_guardada", MODE_PRIVATE).getString("stickers_guardados:$nombre:audio", null)?.let { JSONObject(it) } else null
-            val fotoId = Api.subir("foto", { img.inputStream() }, img.size.toLong(), "sticker.png", "image/png")
+            val tareaFoto = java.util.concurrent.FutureTask<String> {
+                Api.subir("foto", { img.inputStream() }, img.size.toLong(), "sticker.png", "image/png")
+            }
+            Thread(tareaFoto, "sticker-foto").start()
             val audioId = meta?.let {
                 val f = guardarAudioSticker(it, sonido)
                 Api.subir("archivo", { f.inputStream() }, f.length(), it.optString("nombre", "audio.mp3"), it.optString("mime", "audio/mpeg"))
             }
+            val fotoId = tareaFoto.get()
             Api.post("/api/chats/$chatId/mensajes", "foto_subida" to fotoId, "archivo_subida" to audioId, "sticker" to true, "tipo" to "audio", "responde_a" to (if (resp > 0) resp else null))
         }) { r -> agregar(r.getJSONObject("mensaje")); bajar() }
     }
