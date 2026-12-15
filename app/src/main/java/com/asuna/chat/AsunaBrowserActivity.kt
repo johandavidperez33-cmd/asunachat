@@ -17,9 +17,12 @@ import android.widget.ProgressBar
 
 class AsunaBrowserActivity : Activity() {
     private var navegador: WebView? = null
+    @Volatile private var escudo = true
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        val prefs = getSharedPreferences("asuna_browser", MODE_PRIVATE)
+        escudo = prefs.getBoolean("escudo", true)
         val panel = Ui.columna(this, 0).apply { setBackgroundColor(Ui.FONDO) }
         val fila = Ui.fila(this)
         val campo = Ui.campo(this, "Buscar o escribir URL").apply {
@@ -61,6 +64,12 @@ class AsunaBrowserActivity : Activity() {
                 fun opcion(nombre: String, tarea: () -> Unit) {
                     menu.add(nombre).setOnMenuItemClickListener { tarea(); true }
                 }
+                opcion(if (escudo) "Escudo activo · Desactivar" else "Escudo desactivado · Activar") {
+                    escudo = !escudo
+                    prefs.edit().putBoolean("escudo", escudo).apply()
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(web, !escudo)
+                    web.reload()
+                }
                 if (web.canGoForward()) opcion("Adelante") { web.goForward() }
                 if (url != null) {
                     opcion("Recargar") { web.reload() }
@@ -97,6 +106,7 @@ class AsunaBrowserActivity : Activity() {
             javaScriptCanOpenWindowsAutomatically = false
             safeBrowsingEnabled = true
         }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, !escudo)
         web.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, n: Int) {
                 progreso.progress = n
@@ -104,6 +114,12 @@ class AsunaBrowserActivity : Activity() {
             }
         }
         web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
+                if (escudo && !req.isForMainFrame && AsunaBrowser.bloqueada(req.url.host.orEmpty()))
+                    return WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                return null
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean =
                 !AsunaBrowser.segura(req.url.toString())
 
@@ -127,6 +143,8 @@ class AsunaBrowserActivity : Activity() {
             inicio.visibility = View.GONE
             web.visibility = View.VISIBLE
             campo.setText(web.url)
+        } else {
+            intent.getStringExtra("url")?.takeIf(AsunaBrowser::segura)?.let { web.loadUrl(it) }
         }
     }
 
