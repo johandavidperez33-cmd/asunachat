@@ -89,7 +89,9 @@ class EstadoActivity : Activity() {
         if (grupo == null) { finish(); return }
         fondo = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         foto = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-        fondo.addView(foto, FrameLayout.LayoutParams(-1, -1))
+        foto.background = Ui.fondo(Color.BLACK, Ui.dp(this, 48).toFloat())
+        foto.clipToOutline = true
+        fondo.addView(foto, FrameLayout.LayoutParams(-1, -1).apply { if (!mio) { topMargin = Ui.dp(this@EstadoActivity, 64); bottomMargin = Ui.dp(this@EstadoActivity, 280); leftMargin = Ui.dp(this@EstadoActivity, 12); rightMargin = Ui.dp(this@EstadoActivity, 12) } })
         texto = Ui.texto(this, "", 28f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 28), 0, Ui.dp(context, 28), 0) }
         fondo.addView(texto, FrameLayout.LayoutParams(-1, -1))
         cargando = ProgressBar(this).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE); visibility = View.GONE }
@@ -113,7 +115,8 @@ class EstadoActivity : Activity() {
         quien.addView(nombres, LinearLayout.LayoutParams(0, -2, 1f))
         if (mio) quien.addView(Ui.texto(this, "🗑️", 20f).apply { setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), 0); setOnClickListener { borrar() } })
         quien.addView(Ui.texto(this, "✕", 22f, Color.WHITE).apply { setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 8), 0); setOnClickListener { finish() } })
-        arriba.addView(quien)
+        if (mio) arriba.addView(quien) else { fondo.addView(quien, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@EstadoActivity, 218); leftMargin = Ui.dp(this@EstadoActivity, 16); rightMargin = Ui.dp(this@EstadoActivity, 16) }); arriba.addView(Ui.texto(this, "✕", 24f, Color.WHITE).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 8), 0, 0); setOnClickListener { finish() } }) }
+        if (!mio) quien.addView(Ui.texto(this, "⋯", 24f, Color.WHITE).apply { setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0); setOnClickListener { val menu = android.widget.PopupMenu(this@EstadoActivity, this); for (i in 0 until abajo.childCount) { val item = abajo.getChildAt(i) as LinearLayout; menu.menu.add((item.getChildAt(1) as android.widget.TextView).text).setOnMenuItemClickListener { item.performClick(); true } }; menu.show() } })
         fondo.addView(arriba, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
         // Barra de abajo: descargar, reenviar y silenciar (silenciar solo en historias de otros)
@@ -138,6 +141,7 @@ class EstadoActivity : Activity() {
         accion(R.drawable.ic_reenviar, "Reenviar") { reenviar() }
         if (!mio) accion(R.drawable.ic_silenciar, if (Silenciados.esta(this, u.optInt("id"))) "Mostrar" else "Silenciar") { silenciar(u) }
         fondo.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        if (!mio) abajo.visibility = View.GONE
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         if (mio) {
             // 👁 Quién vio mi estado
@@ -149,17 +153,27 @@ class EstadoActivity : Activity() {
             extra = ojo!!
             fondo.addView(extra, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = Ui.dp(this@EstadoActivity, 86) })
         } else {
-            // ❤️ Reacciones rápidas + 💬 responder
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), 0) }
-            val emojis = LinearLayout(this).apply { gravity = Gravity.CENTER }
-            for (em in listOf("❤️", "😂", "😮", "😢", "🙏", "👏", "🔥")) emojis.addView(Ui.texto(this, em, 26f).apply {
-                gravity = Gravity.CENTER; setPadding(Ui.dp(context, 7), Ui.dp(context, 4), Ui.dp(context, 7), Ui.dp(context, 4))
-                setOnClickListener { v -> reaccionar(em); v.animate().scaleX(1.6f).scaleY(1.6f).setDuration(140).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(140).start() }.start() }
-            })
+            val emojis = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+            for (grupoEm in listOf(listOf("😂", "❤️", "+"), listOf("😍", "🦌"))) {
+                val filaEm = LinearLayout(this).apply { gravity = Gravity.CENTER }
+                for (em in grupoEm) filaEm.addView(Ui.texto(this, em, 25f, Color.WHITE).apply {
+                    gravity = Gravity.CENTER
+                    background = Ui.fondo(0xFF29292F.toInt(), Ui.dp(context, 28).toFloat())
+                    setOnClickListener { v ->
+                        if (em == "+") {
+                            pausa = true
+                            val opciones = arrayOf("❤️","😂","😍","😮","😢","🙏","👏","🔥","🥰","👍","💯","✨")
+                            android.app.AlertDialog.Builder(this@EstadoActivity).setItems(opciones) { _, i -> reaccionar(opciones[i]) }.setOnDismissListener { pausa = false }.show()
+                        } else { reaccionar(em); v.animate().scaleX(1.18f).scaleY(1.18f).setDuration(120).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(120).start() }.start() }
+                    }
+                }, LinearLayout.LayoutParams(Ui.dp(this, 54), Ui.dp(this, 54)).apply { setMargins(Ui.dp(this@EstadoActivity, 6), Ui.dp(this@EstadoActivity, 4), Ui.dp(this@EstadoActivity, 6), Ui.dp(this@EstadoActivity, 4)) })
+                emojis.addView(filaEm)
+            }
             col.addView(emojis)
             val fila = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 6), 0, 0) }
             val campo = android.widget.EditText(this).apply {
-                hint = "Responder…"; setHintTextColor(0xAAFFFFFF.toInt()); setTextColor(Color.WHITE); textSize = 15f; maxLines = 3
+                hint = "Responde a ${u.optString("nombre")}…"; setHintTextColor(0xAAFFFFFF.toInt()); setTextColor(Color.WHITE); textSize = 15f; maxLines = 3
                 background = Ui.fondo(0x44000000, Ui.dp(context, 24).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x88FFFFFF.toInt()) }
                 setPadding(Ui.dp(context, 18), Ui.dp(context, 10), Ui.dp(context, 18), Ui.dp(context, 10))
                 setOnFocusChangeListener { _, f -> pausa = f }
@@ -174,7 +188,7 @@ class EstadoActivity : Activity() {
             }, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply { leftMargin = Ui.dp(this@EstadoActivity, 8) })
             col.addView(fila)
             extra = col
-            fondo.addView(extra, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@EstadoActivity, 78) })
+            fondo.addView(extra, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@EstadoActivity, 16) })
         }
 
         // Tocar a la izquierda = anterior, a la derecha = siguiente, mantener = pausa
