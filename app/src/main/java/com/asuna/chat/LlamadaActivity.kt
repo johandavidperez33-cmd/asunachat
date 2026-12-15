@@ -245,24 +245,39 @@ class LlamadaActivity : Activity() {
         }
     }
     private fun elegirFiltro() {
-        if (tiraFiltros.visibility == View.VISIBLE) { tiraFiltros.animate().alpha(0f).translationY(30f).setDuration(160).withEndAction { tiraFiltros.visibility = View.GONE }.start(); return }
-        val fila = LinearLayout(this)
-        FiltroVideo.NOMBRES.forEachIndexed { i, nombre ->
-            val elegido = filtro.modo == i
-            fila.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(Ui.dp(context, 6), 0, Ui.dp(context, 6), 0)
-                addView(Ui.texto(context, FiltroVideo.EMOJIS[i], 24f, Color.WHITE).apply {
-                    gravity = Gravity.CENTER
-                    background = Ui.fondo(0x66000000, Ui.dp(context, 28).toFloat()).apply { setStroke(Ui.dp(context, if (elegido) 3 else 1), if (elegido) Color.WHITE else 0x55FFFFFF) }
-                }, LinearLayout.LayoutParams(Ui.dp(this@LlamadaActivity, 56), Ui.dp(this@LlamadaActivity, 56)))
-                addView(Ui.texto(context, nombre, 11f, Color.WHITE, elegido).apply { gravity = Gravity.CENTER; maxLines = 1; setPadding(0, Ui.dp(context, 4), 0, 0) },
-                    LinearLayout.LayoutParams(Ui.dp(this@LlamadaActivity, 72), -2))
-                setOnClickListener { filtro.modo = i; tiraFiltros.visibility = View.GONE; elegirFiltro() }
-            })
+        val d=android.app.Dialog(this)
+        val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; background=Ui.fondo(Ui.PANEL,Ui.dp(context,24).toFloat()); setPadding(Ui.dp(context,16),Ui.dp(context,16),Ui.dp(context,16),Ui.dp(context,20)) }
+        root.addView(Ui.texto(this,"Filtros de vídeo",22f,Ui.TEXTO,true))
+        root.addView(Ui.texto(this,"Los cambios se aplican en directo a tu cámara.",13f,Ui.GRIS))
+        val tabs=LinearLayout(this)
+        val grid=android.widget.GridLayout(this).apply { columnCount=3 }
+        val scroll=android.widget.ScrollView(this).apply { addView(grid) }
+        fun mostrar(ids:List<Int>) {
+            grid.removeAllViews()
+            ids.forEach { i ->
+                val selected=filtro.modo==i
+                val tile=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER; background=Ui.fondo(if(selected) Ui.ROSA else Ui.PANEL2,Ui.dp(context,14).toFloat()); setPadding(4,8,4,8) }
+                tile.addView(Ui.texto(this,FiltroVideo.EMOJIS[i],24f,if(selected) Ui.NEGRO else Ui.TEXTO))
+                tile.addView(Ui.texto(this,FiltroVideo.NOMBRES[i],12f,if(selected) Ui.NEGRO else Ui.TEXTO,true).apply { gravity=Gravity.CENTER })
+                grid.addView(tile,android.widget.GridLayout.LayoutParams().apply { width=(resources.displayMetrics.widthPixels-Ui.dp(this@LlamadaActivity,64))/3; height=Ui.dp(this@LlamadaActivity,76); setMargins(3,3,3,3) })
+                tile.setOnClickListener { filtro.modo=i; mostrar(ids) }
+            }
         }
-        tiraFiltros.removeAllViews(); tiraFiltros.addView(fila)
-        tiraFiltros.alpha = 0f; tiraFiltros.translationY = 30f; tiraFiltros.visibility = View.VISIBLE
-        tiraFiltros.animate().alpha(1f).translationY(0f).setDuration(200).start()
+        listOf("Color" to listOf(0,1,2,3,13,14,16,17,18),"Efectos" to listOf(0,4,5,6,7,8,9,10,15),"Luz" to listOf(0,11,12)).forEach { (label,ids) ->
+            tabs.addView(Ui.texto(this,label,15f,Ui.TEXTO,true).apply { gravity=Gravity.CENTER; setOnClickListener { mostrar(ids) } },LinearLayout.LayoutParams(0,Ui.dp(this,44),1f))
+        }
+        root.addView(tabs); root.addView(scroll,LinearLayout.LayoutParams(-1,Ui.dp(this,245)))
+        mostrar(listOf(0,1,2,3,13,14,16,17,18))
+        val nivel=Ui.texto(this,"Intensidad · "+(filtro.intensidad*100).toInt()+"%",14f,Ui.TEXTO,true)
+        root.addView(nivel)
+        root.addView(android.widget.SeekBar(this).apply { max=100; progress=(filtro.intensidad*100).toInt(); setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s:android.widget.SeekBar?,p:Int,user:Boolean) { filtro.intensidad=p/100f; nivel.text="Intensidad · "+p+"%" }
+            override fun onStartTrackingTouch(s:android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(s:android.widget.SeekBar?) {}
+        }) })
+        root.addView(Ui.boton(this,"Listo") { d.dismiss() })
+        d.setContentView(root); d.window?.setBackgroundDrawableResource(android.R.color.transparent); d.show()
+        d.window?.setLayout(-1,-2); d.window?.setGravity(Gravity.BOTTOM); d.window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
     }
 
     // ---------- 🔔 Timbre ----------
