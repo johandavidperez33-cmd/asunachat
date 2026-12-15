@@ -486,14 +486,25 @@ ruta('POST','/api/solicitudes-mensaje',({yo,cuerpo})=>{
     if(q('SELECT 1 FROM solicitudes_mensaje WHERE (de=? AND para=?) OR (de=? AND para=? AND estado=?)').get(yo.id,para,para,yo.id,'pendiente')) falla(409,'Ya existe una solicitud');
     if(q('SELECT COUNT(*) n FROM solicitudes_mensaje WHERE de=? AND creado>?').get(yo.id,ahora()-86400000).n>=10) falla(429,'Límite diario de solicitudes');
     const t=String(cuerpo.texto||'').trim().slice(0,1000);
-    if(!t || cuerpo.audio || cuerpo.foto || cuerpo.archivo) falla(400,'Envía un mensaje de texto');
-    const id=Number(q('INSERT INTO solicitudes_mensaje(de,para,texto,creado) VALUES(?,?,?,?)').run(yo.id,para,t,ahora()).lastInsertRowid);
+    if(cuerpo.foto || cuerpo.archivo || cuerpo.foto_subida || cuerpo.archivo_subida || cuerpo.sticker) falla(400,'Solo texto o voz');
+    let audio=null;
+    if(cuerpo.audio){
+        const raw=String(cuerpo.audio);
+        if(raw.length>2800000) falla(400,'Audio demasiado largo');
+        const bytes=Buffer.from(raw,'base64');
+        const mp4=bytes.length>12 && bytes.toString('ascii',4,8)==='ftyp';
+        const ogg=bytes.length>4 && bytes.toString('ascii',0,4)==='OggS';
+        if(!mp4&&!ogg) falla(400,'Formato de voz no válido');
+        audio=JSON.stringify({datos:bytes.toString('base64'),ext:mp4?'m4a':'ogg',mime:mp4?'audio/mp4':'audio/ogg'});
+    }
+    if(!t&&!audio) falla(400,'Envía texto o voz');
+    const id=Number(q('INSERT INTO solicitudes_mensaje(de,para,texto,audio,creado) VALUES(?,?,?,?,?)').run(yo.id,para,t,audio,ahora()).lastInsertRowid);
     avisar(para,{tipo:'solicitud_mensaje',id});
     return {id};
 });
-ruta('GET','/api/solicitudes-mensaje',({yo})=>({solicitudes:q("SELECT s.id,s.de,s.para,s.texto,s.estado,s.creado,u.nombre,u.usuario FROM solicitudes_mensaje s JOIN usuarios u ON u.id=s.de WHERE s.para=? AND s.estado='pendiente' ORDER BY s.id DESC").all(yo.id)}));
+ruta('GET','/api/solicitudes-mensaje',({yo})=>({solicitudes:q("SELECT s.id,s.de,s.para,s.texto,s.audio,s.estado,s.creado,u.nombre,u.usuario FROM solicitudes_mensaje s JOIN usuarios u ON u.id=s.de WHERE s.para=? AND s.estado='pendiente' ORDER BY s.id DESC").all(yo.id)}));
 ruta('POST','/api/solicitudes-mensaje/(\\d+)/resolver',({yo,params,cuerpo})=>{
-    const s=q("SELECT * FROM solicitudes_mensaje WHERE id=? AND para=? AND estado='pendiente'").get(Number(params[0]),yo.id);
+    const s=q("SELECT * FROM solicitudes_mensaje WHERE id=? AND para=? AND estado='pendiente'").get(Number(params[1]),yo.id);
     if(!s) falla(404,'Solicitud no disponible');
     if(typeof cuerpo.aceptar!=='boolean') falla(400,'Decisión inválida');
     if(!cuerpo.aceptar){q("UPDATE solicitudes_mensaje SET estado='rechazada' WHERE id=?").run(s.id);return {ok:true};}
@@ -503,7 +514,9 @@ ruta('POST','/api/solicitudes-mensaje/(\\d+)/resolver',({yo,params,cuerpo})=>{
     if(!chat){const id=q('INSERT INTO chats(tipo,clave_privado,creado_por,creado) VALUES(?,?,?,?)').run('privado',clave,s.de,ahora()).lastInsertRowid;for(const uid of [s.de,s.para])q('INSERT INTO miembros(chat_id,usuario_id,unido) VALUES(?,?,?)').run(id,uid,ahora());chat=q('SELECT * FROM chats WHERE id=?').get(id);}
     for(const [a,b] of [[s.de,s.para],[s.para,s.de]])q('INSERT OR IGNORE INTO contactos(usuario_id,contacto_id,creado) VALUES(?,?,?)').run(a,b,ahora());
     q("UPDATE solicitudes_mensaje SET estado='aceptada' WHERE id=?").run(s.id);
-    guardarMensaje(chat.id,s.de,s.texto,null);
+    let arch=null;
+    if(s.audio){const a=JSON.parse(s.audio);const bytes=Buffer.from(a.datos,'base64');const url=aleatorio(18)+'.'+a.ext;fs.writeFileSync(path.join(ARCHIVOS,url),bytes);arch={url,nombre:'Nota de voz.'+a.ext,mime:a.mime,tipo:'voz',tam:bytes.length};}
+    guardarMensaje(chat.id,s.de,s.texto,null,0,null,arch);
     return {chat:chatParaApp(chat,yo.id)};
 });
 
