@@ -553,15 +553,15 @@ class MainActivity : Activity() {
         medio.addView(Ui.texto(this, "", 15.5f, Color.WHITE, true).apply { text = titulo; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         medio.addView(Ui.texto(this, "", 13.5f, 0xFFC8C8C8.toInt()).apply { text = sub; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         f.addView(medio, LinearLayout.LayoutParams(0, -2, 1f))
-        val der = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
-        der.addView(Ui.texto(this, hora, 12f, 0xFFDDDDDD.toInt()))
-        if (enLinea == true) der.addView(Ui.texto(this, "en línea", 11.5f, 0xFF2ECC71.toInt()))
+        val der = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END; minimumWidth = Ui.dp(context, 76) }
+        der.addView(Ui.texto(this, hora, 12f, 0xFFDDDDDD.toInt()).apply { setSingleLine(true); gravity = Gravity.END }, LinearLayout.LayoutParams(-1, -2))
+        if (enLinea == true) der.addView(Ui.texto(this, "en línea", 11.5f, 0xFF2ECC71.toInt()).apply { setSingleLine(true); gravity = Gravity.END }, LinearLayout.LayoutParams(-1, -2))
         if (sinLeer > 0) der.addView(Ui.texto(this, "$sinLeer", 12f, Ui.NEGRO, true).apply {
             gravity = Gravity.CENTER; minWidth = Ui.dp(context, 22); background = Ui.fondo(Color.WHITE, Ui.dp(context, 11).toFloat())
             setPadding(Ui.dp(context, 6), Ui.dp(context, 1), Ui.dp(context, 6), Ui.dp(context, 1))
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(context, 4) }
         })
-        f.addView(der)
+        f.addView(der, LinearLayout.LayoutParams(-2, -2))
         return f
     }
 
