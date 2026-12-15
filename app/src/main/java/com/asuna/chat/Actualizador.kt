@@ -31,6 +31,7 @@ object Actualizador {
         repeat(5) { // GitHub redirige a otro servidor para las descargas
             val con = URL(direccion).openConnection() as HttpURLConnection
             con.instanceFollowRedirects = false
+            con.useCaches = false
             con.connectTimeout = 15000
             con.readTimeout = timeoutLectura
             val codigo = con.responseCode
@@ -52,11 +53,11 @@ object Actualizador {
             try { listOfNotNull(act.cacheDir, act.externalCacheDir, act.getExternalFilesDir(null), act.filesDir).forEach { d ->
                 d.walkTopDown().filter { it.isFile && it.name.endsWith(".apk") }.forEach { it.delete() } } } catch (_: Exception) {}
             try {
-                val texto = descargar(BASE + "version.json").inputStream.bufferedReader().use { it.readText() }
+                val texto = descargar(BASE + "version.json?t=${System.currentTimeMillis()}").inputStream.bufferedReader().use { it.readText() }
                 val remota = JSONObject(texto)
                 val version = remota.optInt("version", 0)
                 if (version > BuildConfig.VERSION_CODE) {
-                    act.runOnUiThread { preguntar(act, remota.optString("nombre", version.toString())) }
+                    act.runOnUiThread { preguntar(act, remota.optString("nombre", version.toString()), version) }
                 } else if (avisarSiNoHay) {
                     act.runOnUiThread { Toast.makeText(act, "Ya tienes la última versión (${BuildConfig.VERSION_NAME})", Toast.LENGTH_SHORT).show() }
                 }
@@ -68,17 +69,17 @@ object Actualizador {
         }.start()
     }
 
-    private fun preguntar(act: Activity, nombre: String) {
+    private fun preguntar(act: Activity, nombre: String, version: Int) {
         if (act.isFinishing) return
         AlertDialog.Builder(act)
             .setTitle("Actualización de AsunaChat")
             .setMessage("Hay una versión nueva ($nombre). Tienes la ${BuildConfig.VERSION_NAME}.\n¿Actualizar ahora? No se borra nada.")
-            .setPositiveButton("Actualizar") { _, _ -> instalar(act) }
+            .setPositiveButton("Actualizar") { _, _ -> instalar(act, version) }
             .setNegativeButton("Después", null)
             .show()
     }
 
-    private fun instalar(act: Activity) {
+    private fun instalar(act: Activity, version: Int) {
         if (Build.VERSION.SDK_INT >= 26 && !act.packageManager.canRequestPackageInstalls()) {
             Toast.makeText(act, "Activa \"Permitir de esta fuente\" para AsunaChat y vuelve a intentar", Toast.LENGTH_LONG).show()
             act.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${act.packageName}")))
@@ -121,7 +122,7 @@ object Actualizador {
         }
         Thread {
             try {
-                val con = descargar(BASE + "asunachat.apk", 120000)
+                val con = descargar(BASE + "asunachat.apk?v=$version", 120000)
                 val total = con.contentLengthLong
                 val pi = act.packageManager.packageInstaller
                 val params = android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL)
