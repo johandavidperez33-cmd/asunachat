@@ -186,6 +186,29 @@ class EstadoActivity : Activity() {
             }
             true
         }
+        val detectorZoom = android.view.ScaleGestureDetector(this, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+                if (foto.visibility != View.VISIBLE) return false
+                pausa = true
+                val z = (foto.scaleX * d.scaleFactor).coerceIn(1f, 5f)
+                foto.scaleX = z; foto.scaleY = z
+                return true
+            }
+        })
+        fondo.setOnTouchListener { v, e ->
+            detectorZoom.onTouchEvent(e)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { pausa = true; fondo.tag = false }
+                MotionEvent.ACTION_POINTER_DOWN -> { pausa = true; fondo.tag = true }
+                MotionEvent.ACTION_UP -> {
+                    pausa = false
+                    if (fondo.tag == true) { foto.animate().scaleX(1f).scaleY(1f).setDuration(180).start() }
+                    else if (e.eventTime - e.downTime < 250) { if (e.x < v.width / 3f) anterior() else siguiente() }
+                }
+                MotionEvent.ACTION_CANCEL -> { pausa = false; foto.scaleX = 1f; foto.scaleY = 1f }
+            }
+            true
+        }
         setContentView(fondo)
         indice = (0 until estados.length()).firstOrNull { !estados.getJSONObject(it).optBoolean("visto") && !mio } ?: 0
         if (inicio in 0 until estados.length()) indice = inicio; inicio = -1
