@@ -38,6 +38,7 @@
             android:resizeableActivity="true" android:documentLaunchMode="always" android:label="AsunaChat" />
         <activity android:name=".InfoChatActivity" />
         <activity android:name=".PerfilActivity" />
+        <activity android:name=".GrupoLlamadaActivity" android:exported="false" android:theme="@style/TemaNegro" />
         <activity android:name=".LlamadaActivity" android:theme="@style/TemaNegro" android:screenOrientation="portrait"
             android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTop"
             android:supportsPictureInPicture="true" android:resizeableActivity="true"
