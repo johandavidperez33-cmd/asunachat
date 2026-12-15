@@ -31,6 +31,11 @@ class GrupoLlamadaActivity : Activity() {
     private var rtc: GrupoRTC? = null
     private lateinit var status: TextView
     private lateinit var grid: GridLayout
+    private lateinit var people: TextView
+    private lateinit var quality: TextView
+    private var captureWidth = 1280
+    private var captureHeight = 720
+    private var started = 0L
     private val tiles = mutableMapOf<Int, SurfaceViewRenderer>()
     private val tracks = mutableMapOf<Int, VideoTrack>()
     private val pending = mutableListOf<JSONObject>()
@@ -47,14 +52,19 @@ class GrupoLlamadaActivity : Activity() {
         chat = intent.getIntExtra("chat",0)
         video = intent.getBooleanExtra("video",false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF101016.toInt()); setPadding(16,24,16,24) }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(Ui.PANEL2,Ui.FONDO,Ui.PANEL)); setPadding(Ui.dp(context,20),Ui.dp(context,28),Ui.dp(context,20),Ui.dp(context,16)) }
         status = TextView(this).apply { text = "Conectando al grupo…"; textSize = 20f; setTextColor(-1); gravity = Gravity.CENTER }
+        root.addView(TextView(this).apply { text=if(video) "Videollamada grupal" else "Llamada grupal"; textSize=24f; setTextColor(Ui.TEXTO); gravity=Gravity.CENTER; setTypeface(null,android.graphics.Typeface.BOLD) })
         root.addView(status)
+        people=TextView(this).apply { text="◉"; textSize=72f; gravity=Gravity.CENTER; setTextColor(Ui.TEXTO); setPadding(0,32,0,24) }
+        root.addView(people)
+        quality=TextView(this).apply { text="Calidad automática"; gravity=Gravity.CENTER; setTextColor(Ui.GRIS); setPadding(0,8,0,16) }
+        root.addView(quality)
         grid = GridLayout(this).apply { columnCount = 2 }
         val scroll = ScrollView(this).apply { addView(grid) }
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val controls = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0,16,0,24) }
-        fun button(label: String, icon: Int, tint: Int = 0xFF30303D.toInt(), action: (View)->Unit) {
+        fun button(label: String, icon: Int, tint: Int = Ui.PANEL2, action: (View)->Unit) {
             val col = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER }
             val circle = android.widget.FrameLayout(this).apply {
                 background=Ui.fondo(tint,Ui.dp(context,28).toFloat())
@@ -71,8 +81,11 @@ class GrupoLlamadaActivity : Activity() {
             button("Cámara",R.drawable.ic_video) { v -> videoTrack?.let { it.setEnabled(!it.enabled()); v.alpha=if(it.enabled()) 1f else 0.45f } }
             button("Girar",R.drawable.ic_girar) { camera?.switchCamera(null) }
         }
-        button("Colgar",R.drawable.ic_llamada,0xFFE53950.toInt()) { finish() }
-        root.addView(controls); setContentView(root)
+        root.addView(controls)
+        val hang=LinearLayout(this).apply { gravity=Gravity.CENTER; setPadding(0,8,0,16) }
+        hang.addView(Ui.icono(this,R.drawable.ic_llamada,-1,30).apply { background=Ui.fondo(Ui.ROJO,Ui.dp(this@GrupoLlamadaActivity,32).toFloat()); setPadding(18,18,18,18); contentDescription="Colgar"; setOnClickListener { finish() } },LinearLayout.LayoutParams(Ui.dp(this,64),Ui.dp(this,64)))
+        root.addView(hang); setContentView(root)
+        quality.setOnClickListener { if(video && camera!=null) android.app.AlertDialog.Builder(this).setTitle("Calidad de captura").setItems(arrayOf("Automática · HD","Full HD · 1080p","4K · si es compatible")) { _,i -> val sizes=arrayOf(1280 to 720,1920 to 1080,3840 to 2160); val size=sizes[i]; cambiarCalidad(size.first,size.second) }.show() }
         Eventos.escuchar(listener)
         val permissions = listOf(Manifest.permission.RECORD_AUDIO,Manifest.permission.CAMERA).filter { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }
         if(permissions.isEmpty()) join() else requestPermissions(permissions.toTypedArray(),91)
@@ -104,7 +117,7 @@ class GrupoLlamadaActivity : Activity() {
             if(name!=null) {
                 camera=en.createCapturer(name,null); helper=SurfaceTextureHelper.create("grupoCam",ctx)
                 videoSource=f.createVideoSource(false); camera?.initialize(helper,applicationContext,videoSource!!.capturerObserver)
-                camera?.startCapture(640,480,20); videoTrack=f.createVideoTrack("grupoVideo",videoSource)
+                camera?.startCapture(captureWidth,captureHeight,30); videoTrack=f.createVideoTrack("grupoVideo",videoSource)
                 videoTrack?.let { tile(Api.miId,it) }
             }
         }
@@ -116,18 +129,30 @@ class GrupoLlamadaActivity : Activity() {
         val cfg=PeerConnection.RTCConfiguration(servers).apply { sdpSemantics=PeerConnection.SdpSemantics.UNIFIED_PLAN }
         rtc=GrupoRTC(f,cfg,audioTrack!!,videoTrack,{ id,d -> val room=sala; Api.enFondoSimple { Api.post("/api/grupollamada/senal","chat" to chat,"id" to room,"para" to id,"datos" to d) } },{ id,t -> tile(id,t) },{ action -> h.post { if(!closed) action() } })
     }
+    private fun cambiarCalidad(w:Int,h:Int) {
+        val cam=camera ?: return
+        val en=Camera2Enumerator(this)
+        val name=en.deviceNames.firstOrNull { en.isFrontFacing(it) } ?: en.deviceNames.firstOrNull() ?: return
+        val formats=en.getSupportedFormats(name)
+        val format=formats.filter { it.width<=w && it.height<=h }.maxByOrNull { it.width*it.height } ?: return
+        try { cam.changeCaptureFormat(format.width,format.height,30); captureWidth=format.width; captureHeight=format.height; quality.text="Captura solicitada: "+format.width+" × "+format.height } catch(_:Exception) { quality.text="Calidad no disponible" }
+    }
     private fun tile(id:Int,t:VideoTrack) {
         removeTile(id)
         val v=SurfaceViewRenderer(this).apply { init(egl!!.eglBaseContext,null); setMirror(id==Api.miId); setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT) }
         val w=(resources.displayMetrics.widthPixels-40)/2
-        grid.addView(v,GridLayout.LayoutParams().apply { width=w; height=w })
+        grid.addView(v,GridLayout.LayoutParams().apply { width=w-Ui.dp(this@GrupoLlamadaActivity,20); height=w; setMargins(4,4,4,4) })
+        people.visibility=View.GONE
         tiles[id]=v; tracks[id]=t; t.addSink(v)
     }
     private fun removeTile(id:Int) { tiles.remove(id)?.let { v -> tracks.remove(id)?.removeSink(v); grid.removeView(v); v.release() } }
     private fun sync(r:JSONObject) {
         val a=r.optJSONArray("participantes") ?: return
         val ids=(0 until a.length()).map { a.optInt(it) }.toSet()
-        status.text=(if(video) "Videollamada" else "Llamada grupal")+" · "+ids.size+" participantes"
+        if(started==0L) started=android.os.SystemClock.elapsedRealtime()
+        val seconds=(android.os.SystemClock.elapsedRealtime()-started)/1000
+        status.text=ids.size.toString()+" participantes · "+String.format(java.util.Locale.US,"%02d:%02d",seconds/60,seconds%60)
+        if(!video) people.text="●  ".repeat(minOf(ids.size,4)).trim()
         tiles.keys.filter { it !in ids }.forEach { removeTile(it) }
         rtc?.sync(Api.miId,ids)
     }
