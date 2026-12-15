@@ -629,14 +629,6 @@ class MainActivity : Activity() {
 
 
     // ---------- ✅ Seleccionar chats (mantener presionado) ----------
-    companion object {
-        private var permisoBoveda: Pair<Int, Int>? = null
-        internal fun consumirPermisoBoveda(chat: Int): Boolean {
-            val valido = permisoBoveda == (Api.miId to chat)
-            permisoBoveda = null
-            return valido && Api.yo.optBoolean("creador")
-        }
-    }
     private var toquesBoveda = 0
     private var inicioBoveda = 0L
     private fun claveBoveda() = "boveda:" + Api.miId
@@ -1002,6 +994,13 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        private var permisoBoveda: Pair<Int, Int>? = null
+        internal fun consumirPermisoBoveda(chat: Int): Boolean {
+            val valido = permisoBoveda == (Api.miId to chat)
+            permisoBoveda = null
+            return valido && Api.yo.optBoolean("creador")
+        }
+
         fun resumen(m: JSONObject): String = when {
             m.optBoolean("borrado") -> "🚫 Mensaje eliminado"
             m.optBoolean("sistema") -> m.optString("texto")
