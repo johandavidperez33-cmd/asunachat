@@ -933,26 +933,42 @@ open class ChatActivity : Activity() {
             prefs.edit().putStringSet("destacados", n).apply(); rehacer(m.optInt("id"))
             Ui.aviso(this, if (ya) "Ya no está destacado" else "★ Destacado")
         }
-        // Acciones completas en filas adaptables: ningún círculo queda cortado.
-        val accionesPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            visibility = View.GONE
-            setPadding(Ui.dp(context, 8), Ui.dp(context, 10), Ui.dp(context, 8), Ui.dp(context, 8))
-        }
-        val porFila = ((resources.displayMetrics.widthPixels - Ui.dp(this, 64)) / Ui.dp(this, 66)).coerceIn(2, 5)
-        while (acciones.childCount > 0) {
-            val fila = Ui.fila(this).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, Ui.dp(context, 8)) }
-            repeat(porFila) {
-                if (acciones.childCount > 0) {
-                    val v = acciones.getChildAt(0)
-                    acciones.removeViewAt(0)
-                    fila.addView(v, LinearLayout.LayoutParams(Ui.dp(this, 66), -2))
-                }
+        // Máscara de transparencia sobre toda la fila, sin pintar encima del fondo.
+        val accionesPanel = object : android.widget.HorizontalScrollView(this) {
+            private val mascara = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN)
             }
-            accionesPanel.addView(fila, LinearLayout.LayoutParams(-1, -2))
+            override fun dispatchDraw(canvas: android.graphics.Canvas) {
+                val x = scrollX.toFloat()
+                val y = scrollY.toFloat()
+                val w = width.toFloat()
+                val h = height.toFloat()
+                if (w <= 0f || h <= 0f) { super.dispatchDraw(canvas); return }
+                val izquierda = canScrollHorizontally(-1)
+                val derecha = canScrollHorizontally(1)
+                if (!izquierda && !derecha) { super.dispatchDraw(canvas); return }
+                val borde = Ui.dp(context, 48).toFloat().coerceAtMost(w / 3f)
+                val capa = canvas.saveLayer(x, y, x + w, y + h, null)
+                super.dispatchDraw(canvas)
+                mascara.shader = android.graphics.LinearGradient(x, y, x + w, y,
+                    intArrayOf(if (izquierda) Color.TRANSPARENT else Color.WHITE, Color.WHITE, Color.WHITE, if (derecha) Color.TRANSPARENT else Color.WHITE),
+                    floatArrayOf(0f, borde / w, 1f - borde / w, 1f), android.graphics.Shader.TileMode.CLAMP)
+                canvas.drawRect(x, y, x + w, y + h, mascara)
+                canvas.restoreToCount(capa)
+            }
+            override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+                super.onScrollChanged(l, t, oldl, oldt)
+                invalidate()
+            }
+        }.apply {
+            visibility = View.GONE
+            isHorizontalScrollBarEnabled = false
+            isHorizontalFadingEdgeEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            acciones.visibility = View.VISIBLE
+            addView(acciones, android.widget.FrameLayout.LayoutParams(-2, -2))
         }
-        pila.addView(accionesPanel, LinearLayout.LayoutParams(-1, -2))
+        pila.addView(accionesPanel, LinearLayout.LayoutParams((resources.displayMetrics.widthPixels - Ui.dp(this, 32)).coerceAtLeast(1), -2))
 
         capa.addView(pila, FrameLayout.LayoutParams(-2, -2, lado or Gravity.TOP).apply { leftMargin = Ui.dp(this@ChatActivity, 8); rightMargin = Ui.dp(this@ChatActivity, 8) })
         raiz.addView(capa, FrameLayout.LayoutParams(-1, -1))
