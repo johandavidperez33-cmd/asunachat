@@ -261,10 +261,35 @@ function mensajeParaApp(m) {
         responde: resp, sistema: !!m.sistema, sticker: !!m.sticker && !m.borrado, unaVez: !!m.una_vez && !m.borrado, veces: m.borrado ? 0 : (m.una_vez || 0), creado: m.creado, reacciones: reaccionesDe(m.id) };
 }
 const reaccionesDe = (id) => q('SELECT usuario_id AS usuario, emoji FROM reacciones WHERE mensaje_id = ? ORDER BY rowid').all(id);
+// Rachas grupales: día civil de Colombia (UTC-5), sin contar mensajes anteriores a la activación.
+db.exec(`CREATE TABLE IF NOT EXISTS racha_config (chat_id INTEGER PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE, activa INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS racha_dias (chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, dia INTEGER NOT NULL, mensajes INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat_id,dia));
+CREATE TABLE IF NOT EXISTS racha_personas (chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, dia INTEGER NOT NULL, usuario INTEGER NOT NULL, ultimo INTEGER NOT NULL, huella TEXT NOT NULL, PRIMARY KEY(chat_id,dia,usuario));`);
+const diaRacha = () => Math.floor((ahora() - 5*3600000)/86400000);
+function rachaGrupo(id) {
+    const activa = q('SELECT activa FROM racha_config WHERE chat_id=?').get(id)?.activa !== 0;
+    const dia = diaRacha();
+    const dias = q('SELECT d.dia FROM racha_dias d WHERE d.chat_id=? AND d.mensajes>=20 AND (SELECT COUNT(*) FROM racha_personas p WHERE p.chat_id=d.chat_id AND p.dia=d.dia)>=3 ORDER BY d.dia').all(id);
+    let record=0, tramo=0, anterior=-2;
+    for(const d of dias){ tramo=d.dia===anterior+1?tramo+1:1; record=Math.max(record,tramo); anterior=d.dia; }
+    const mensajes=q('SELECT mensajes FROM racha_dias WHERE chat_id=? AND dia=?').get(id,dia)?.mensajes||0;
+    const participantes=q('SELECT COUNT(*) n FROM racha_personas WHERE chat_id=? AND dia=?').get(id,dia).n;
+    return { activa, dias: activa && anterior>=dia-1?tramo:0, record, mensajes, participantes, meta:20, metaParticipantes:3, cumplida:mensajes>=20&&participantes>=3 };
+}
+function contarRacha(id,uid,txt,foto,arch) {
+    if(!uid || uid===idBot() || q('SELECT tipo FROM chats WHERE id=?').get(id)?.tipo!=='grupo' || q('SELECT activa FROM racha_config WHERE chat_id=?').get(id)?.activa===0) return;
+    const dia=diaRacha(), t=ahora(), huella=String(txt||foto||arch?.url||'').trim().toLowerCase();
+    if(!huella) return;
+    const prev=q('SELECT ultimo,huella FROM racha_personas WHERE chat_id=? AND dia=? AND usuario=?').get(id,dia,uid);
+    if(prev && (t-prev.ultimo<3000 || prev.huella===huella)) return;
+    q('INSERT INTO racha_personas VALUES(?,?,?,?,?) ON CONFLICT(chat_id,dia,usuario) DO UPDATE SET ultimo=excluded.ultimo,huella=excluded.huella').run(id,dia,uid,t,huella);
+    q('INSERT INTO racha_dias VALUES(?,?,1) ON CONFLICT(chat_id,dia) DO UPDATE SET mensajes=mensajes+1').run(id,dia);
+}
 function guardarMensaje(chatId, usuarioId, texto, foto, sistema = 0, respondeA = null, arch = null, sticker = 0, unaVez = 0) {
     const r = q('INSERT INTO mensajes (chat_id, usuario_id, texto, foto, sistema, responde_a, archivo, archivo_nombre, archivo_mime, archivo_tipo, archivo_tam, sticker, una_vez, creado, menciones) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
         .run(chatId, usuarioId, texto, foto, sistema, respondeA, arch?.url ?? null, arch?.nombre ?? null, arch?.mime ?? null, arch?.tipo ?? null, arch?.tam ?? null, sticker, unaVez, ahora(), sistema ? null : menciones(chatId, usuarioId, texto));
     const m = mensajeParaApp(q('SELECT * FROM mensajes WHERE id = ?').get(r.lastInsertRowid));
+    if (!sistema) contarRacha(chatId, usuarioId, texto, foto, arch);
     m._grupo = q('SELECT tipo FROM chats WHERE id = ?').get(chatId)?.tipo === 'grupo';
     avisarChat(chatId, { tipo: 'mensaje', mensaje: m });
     // ✓✓ A quien tiene la app conectada el mensaje le llegó en este instante: queda "entregado"
@@ -312,6 +337,7 @@ function chatParaApp(chat, uid) {
     const solicitudes = grupo && yo?.rol === 'admin' ? q('SELECT COUNT(*) n FROM solicitudes WHERE chat_id = ?').get(chat.id).n : 0;
     return { id: chat.id, tipo: chat.tipo, nombre, foto: chat.tipo === 'privado' ? otro?.foto || null : chat.foto || null,
         otro, miembros: n, rol: yo ? (esAdmin(chat.id, uid) ? 'admin' : yo.rol) : null, ultimo, sinLeer, leidoPorTodos, entregadoPorTodos,
+        racha: grupo ? rachaGrupo(chat.id) : null,
         descripcion: grupo ? chat.descripcion || '' : '', ajustes, solicitudes };
 }
 
@@ -491,6 +517,13 @@ ruta('GET', '/api/chats/(\\d+)', ({ yo, params }) => {
     const gente = q('SELECT u.id, u.usuario, u.nombre, m.rol FROM miembros m JOIN usuarios u ON u.id = m.usuario_id WHERE m.chat_id = ? ORDER BY m.rol, u.nombre')
         .all(chat.id).map(u => ({ ...publico(u), rol: esCreador(u.id) ? 'owner' : u.rol }));
     return { chat: chatParaApp(chat, yo.id), miembros: gente, invitacion: chat.invitacion };
+});
+
+ruta('POST', '/api/chats/(\\\\d+)/racha', ({ yo, params, cuerpo }) => {
+    const chat=chatDe(params,yo); soloAdmin(chat,yo);
+    if(chat.tipo!=='grupo' || typeof cuerpo.activa!=='boolean') falla(400,'Ajuste de racha inválido');
+    q('INSERT INTO racha_config VALUES(?,?) ON CONFLICT(chat_id) DO UPDATE SET activa=excluded.activa').run(chat.id,cuerpo.activa?1:0);
+    return { racha: rachaGrupo(chat.id) };
 });
 
 ruta('GET', '/api/chats/(\\d+)/mensajes', ({ yo, params, url }) => {
