@@ -815,7 +815,7 @@ class MainActivity : Activity() {
         return (c.optJSONObject("ultimo")?.optLong("creado") ?: 0) <= desde
     }
 
-    override fun onBackPressed() { when { seleccion.isNotEmpty() -> salirSeleccion(); pestana == 4 -> if (!musica.cerrarVideo()) elegirPestana(0); abanico != null -> cerrarAbanico(); verArchivados -> { verArchivados = false; pintarLista() }; else -> super.onBackPressed() } }
+    override fun onBackPressed() { when { seleccion.isNotEmpty() -> salirSeleccion(); abanico != null -> cerrarAbanico(); pestana == 4 -> if (!musica.cerrarVideo()) elegirPestana(0); verArchivados -> { verArchivados = false; pintarLista() }; else -> super.onBackPressed() } }
 
     private fun pintarChats(chats0: JSONArray, siVacio: String = "Todavía no tienes chats.\nToca + para escribirle a alguien o crear un grupo.") {
         lista.removeAllViews()
