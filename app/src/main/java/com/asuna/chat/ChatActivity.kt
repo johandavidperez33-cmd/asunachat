@@ -772,7 +772,8 @@ open class ChatActivity : Activity() {
         caja.setOnLongClickListener { menuMensaje(m); true }
         if (m.optJSONObject("archivo") != null || !m.isNull("foto")) {
             fun habilitarReacciones(v: View) {
-                v.setOnLongClickListener { menuMensaje(m); true }
+                if (v.tag == "controlAudio") return
+                if (!v.isClickable || v === caja) v.setOnLongClickListener { menuMensaje(m); true }
                 if (v is android.view.ViewGroup) {
                     for (i in 0 until v.childCount) habilitarReacciones(v.getChildAt(i))
                 }
@@ -1586,7 +1587,7 @@ open class ChatActivity : Activity() {
         val mismo = vozSonando == boton
         pintarVoz.removeCallbacksAndMessages(null)
         reproductor?.release(); reproductor = null; vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
-        iconoSonando?.text = "▶️"; iconoSonando = null
+        iconoSonando?.text = "▶︎"; iconoSonando = null
         if (mismo) return
         enFondo({ bajar(a) }) { file ->
             if (turno != turnoAudio || isDestroyed || isFinishing || reproductor != null) return@enFondo
@@ -1622,7 +1623,7 @@ open class ChatActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 240), -2).apply { bottomMargin = Ui.dp(context, 4) }
         }
         val tenue = if (tinta == Ui.NEGRO) 0xFF6E6E6E.toInt() else Ui.GRIS
-        val ic = Ui.texto(this, icono, 24f, tinta).apply { gravity = Gravity.CENTER }
+        val ic = Ui.texto(this, if (tipo == "audio") "▶︎" else icono, 24f, tinta).apply { gravity = Gravity.CENTER; if (tipo == "audio") { tag = "controlAudio"; contentDescription = "Reproducir o pausar audio" } }
         f.addView(ic, LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36)))
         val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 10), 0, 0, 0) }
         txt.addView(Ui.texto(this, a.optString("nombre"), 14f, tinta, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
@@ -1637,22 +1638,27 @@ open class ChatActivity : Activity() {
             addView(Ui.icono(context, R.drawable.ic_descargar, tinta, 18), FrameLayout.LayoutParams(Ui.dp(context, 18), Ui.dp(context, 18), Gravity.CENTER)) }
         f.addView(bajarBtn, LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)).apply { leftMargin = Ui.dp(this@ChatActivity, 8) })
         if (tipo == "audio") f.addView(Ui.texto(this, "⋮", 24f, tinta).apply {
-            setPadding(Ui.dp(context, 8), 0, 0, 0)
+            tag = "controlAudio"
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 48), Ui.dp(context, 48))
             contentDescription = "Guardar música"
             setOnClickListener { menuGuardado(a.optString("url"), a.optString("nombre"), false) }
         })
         fun pintar() { bajarBtn.visibility = if (archivoLocal(a).exists()) View.GONE else View.VISIBLE }
         pintar()
         f.setOnClickListener {
-            if (archivoLocal(a).exists()) { if (tipo == "audio") reproducir(a, ic) else abrirArchivo(a) }
+            if (tipo == "audio") { reproducir(a, ic); return@setOnClickListener }
+            if (archivoLocal(a).exists()) { abrirArchivo(a) }
             else descargarCon(a.optString("url"), barra, info, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }, total = a.optLong("tam")) { pintar(); if (tipo == "audio") reproducir(a, ic) }
         }
+        if (tipo == "audio") ic.setOnClickListener { reproducir(a, ic) }
+        bajarBtn.setOnClickListener { f.performClick() }
         return f
     }
 
     // ---------- ⬇️ Descargas con barra (como WhatsApp) ----------
     private fun menuGuardado(origen: String, nombre: String, sticker: Boolean) {
-        if (origen.isBlank() || origen.contains("/") || origen.contains("\\")) return
+        if (origen.isBlank() || origen.contains("/") || origen.contains("\\")) { Ui.aviso(this, "Archivo no disponible para guardar"); return }
         val carpeta = java.io.File(filesDir, if (sticker) "stickers_guardados" else "musica_guardada").apply { mkdirs() }
         val destino = java.io.File(carpeta, origen)
         val datos = getSharedPreferences("biblioteca_guardada", MODE_PRIVATE)
@@ -1810,7 +1816,7 @@ open class ChatActivity : Activity() {
         val turno = ++turnoAudio
         reproductor?.release(); reproductor = null
         vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
-        iconoSonando?.text = "▶️"; iconoSonando = null
+        iconoSonando?.text = "▶︎"; iconoSonando = null
         enFondo({
             val archivo = archivoLocal(a)
             val tam = a.optLong("tam")
@@ -1850,8 +1856,8 @@ open class ChatActivity : Activity() {
         val actual = reproductor
         if (iconoSonando === icono && actual != null) {
             try {
-                if (actual.isPlaying) { actual.pause(); icono.text = "▶️" }
-                else if (icono.text != "…") { actual.start(); icono.text = "⏸️" }
+                if (actual.isPlaying) { actual.pause(); icono.text = "▶︎" }
+                else if (icono.text != "…") { actual.start(); icono.text = "Ⅱ" }
             } catch (_: IllegalStateException) { }
             return
         }
@@ -1859,17 +1865,17 @@ open class ChatActivity : Activity() {
         pintarVoz.removeCallbacksAndMessages(null)
         reproductor?.release(); reproductor = null
         vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
-        iconoSonando?.text = "▶️"; iconoSonando = icono; icono.text = "…"
+        iconoSonando?.text = "▶︎"; iconoSonando = icono; icono.text = "…"
         enFondo({ bajar(a) }) { f ->
             if (turno != turnoAudio || isFinishing || isDestroyed || iconoSonando !== icono || reproductor != null) {
-                if (iconoSonando === icono && reproductor == null) { icono.text = "▶️"; iconoSonando = null }
+                if (iconoSonando === icono && reproductor == null) { icono.text = "▶︎"; iconoSonando = null }
                 return@enFondo
             }
             val mp = android.media.MediaPlayer()
             reproductor = mp
             fun finalizar(error: Boolean) {
                 if (reproductor !== mp) return
-                reproductor = null; iconoSonando = null; icono.text = "▶️"
+                reproductor = null; iconoSonando = null; icono.text = "▶︎"
                 mp.release()
                 if (error) Ui.aviso(this, "No pude reproducir este audio")
             }
@@ -1880,7 +1886,7 @@ open class ChatActivity : Activity() {
                 mp.setOnCompletionListener { finalizar(false) }
                 mp.setOnErrorListener { _, _, _ -> finalizar(true); true }
                 mp.setOnPreparedListener {
-                    if (reproductor === mp) { mp.start(); icono.text = "⏸️" }
+                    if (reproductor === mp) { mp.start(); icono.text = "Ⅱ" }
                 }
                 mp.setDataSource(f.absolutePath)
                 mp.prepareAsync()
