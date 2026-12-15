@@ -1587,15 +1587,28 @@ open class ChatActivity : Activity() {
     /** Baja con la barra y el % visibles; al terminar llama a listo(). */
     private fun descargarCon(clave: String, barra: ProgressBar, texto: TextView?, hacer: ((Int) -> Unit) -> Unit, listo: () -> Unit) {
         if (!bajando.add(clave)) return
-        barra.visibility = View.VISIBLE; barra.progress = 0; val antes = texto?.text; val visAntes = texto?.visibility ?: View.GONE
-        texto?.apply { visibility = View.VISIBLE; text = "0%" }
+        val cancelado = java.util.concurrent.atomic.AtomicBoolean(false)
+        barra.visibility = View.VISIBLE; barra.progress = 0
+        val antes = texto?.text; val visAntes = texto?.visibility ?: View.GONE
+        val clickAntes = texto?.isClickable ?: false
+        texto?.apply {
+            visibility = View.VISIBLE; text = "0%  ×"
+            setOnClickListener { cancelado.set(true); text = "Cancelando…" }
+        }
+        fun restaurar() {
+            bajando.remove(clave); barra.visibility = View.GONE
+            texto?.apply { text = antes; visibility = visAntes; setOnClickListener(null); isClickable = clickAntes }
+        }
         Thread {
             try {
-                hacer { p -> runOnUiThread { barra.progress = p; texto?.text = "$p%" } }
-                runOnUiThread { bajando.remove(clave); barra.visibility = View.GONE; texto?.apply { text = antes; visibility = visAntes }; if (!isFinishing) listo() }
+                hacer { p ->
+                    if (cancelado.get() && p < 100) throw java.io.InterruptedIOException("Cancelado")
+                    runOnUiThread { if (!cancelado.get()) { barra.progress = p; texto?.text = "$p%  ×" } }
+                }
+                runOnUiThread { restaurar(); if (!isFinishing) listo() }
             } catch (e: Exception) {
-                runOnUiThread { bajando.remove(clave); barra.visibility = View.GONE; texto?.apply { text = antes; visibility = visAntes }
-                    Ui.aviso(this, (e as? Api.Error)?.message ?: "No se pudo descargar") }
+                runOnUiThread { restaurar()
+                    if (!cancelado.get()) Ui.aviso(this, (e as? Api.Error)?.message ?: "No se pudo descargar") }
             }
         }.start()
     }
