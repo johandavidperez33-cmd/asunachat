@@ -1691,14 +1691,13 @@ open class ChatActivity : Activity() {
         val clave = carpeta.name + ":" + origen
         fun guardar(titulo: String, favorito: Boolean) {
             enFondo({
-                if (!destino.isFile) {
+                if (!destino.isFile || destino.length() == 0L) {
                     val bytes = Api.bytes((if (sticker) "/fotos/" else "/archivos/") + origen)
                     destino.writeBytes(bytes)
                 }
                 if (sticker && audio != null) {
-                    val sonido = bajar(audio)
                     val carpetaAudio = java.io.File(filesDir, "stickers_audio").apply { mkdirs() }
-                    sonido.copyTo(java.io.File(carpetaAudio, origen), overwrite = true)
+                    guardarAudioSticker(audio, java.io.File(carpetaAudio, origen))
                     datos.edit().putString(clave + ":audio", audio.toString()).apply()
                 }
                 datos.edit().putString(clave, titulo).putBoolean(clave + ":favorito", favorito).apply()
@@ -1713,6 +1712,18 @@ open class ChatActivity : Activity() {
                 2 -> guardar(titulo, !favorito)
             }
         }
+    }
+
+    private fun guardarAudioSticker(a: JSONObject, destino: java.io.File): java.io.File {
+        val url = a.optString("url")
+        if (!url.matches(Regex("[A-Za-z0-9_-]+[.][A-Za-z0-9]{1,8}"))) throw Api.Error(0, "Audio del sticker inválido")
+        val tam = a.optLong("tam")
+        if (destino.length() > 0 && (tam <= 0 || destino.length() == tam)) return destino
+        val bytes = Api.bytes("/archivos/" + url)
+        if (bytes.isEmpty() || (tam > 0 && bytes.size.toLong() != tam)) throw Api.Error(0, "Audio incompleto")
+        destino.parentFile?.mkdirs()
+        destino.writeBytes(bytes)
+        return destino
     }
 
     private fun archivoLocal(a: JSONObject) = java.io.File(java.io.File(cacheDir, "adjuntos").apply { mkdirs() }, a.optString("url"))
@@ -1841,8 +1852,8 @@ open class ChatActivity : Activity() {
             val img = android.util.Base64.encodeToString(Stickers.bytes(this, id), android.util.Base64.NO_WRAP)
             val nombre = id.removePrefix("local:")
             val sonido = java.io.File(java.io.File(filesDir, "stickers_audio"), nombre)
-            val meta = if (id.startsWith("local:") && sonido.isFile) getSharedPreferences("biblioteca_guardada", MODE_PRIVATE).getString("stickers_guardados:$nombre:audio", null)?.let { JSONObject(it) } else null
-            if (meta != null) Api.post("/api/chats/$chatId/mensajes", "foto" to img, "sticker" to true, "responde_a" to (if (resp > 0) resp else null), "archivo" to android.util.Base64.encodeToString(sonido.readBytes(), android.util.Base64.NO_WRAP), "tipo" to "audio", "nombre" to meta.optString("nombre", "audio.mp3"), "mime" to meta.optString("mime", "audio/mpeg"))
+            val meta = if (id.startsWith("local:")) getSharedPreferences("biblioteca_guardada", MODE_PRIVATE).getString("stickers_guardados:$nombre:audio", null)?.let { JSONObject(it) } else null
+            if (meta != null) Api.post("/api/chats/$chatId/mensajes", "foto" to img, "sticker" to true, "responde_a" to (if (resp > 0) resp else null), "archivo" to android.util.Base64.encodeToString(guardarAudioSticker(meta, sonido).readBytes(), android.util.Base64.NO_WRAP), "tipo" to "audio", "nombre" to meta.optString("nombre", "audio.mp3"), "mime" to meta.optString("mime", "audio/mpeg"))
             else Api.post("/api/chats/$chatId/mensajes", "foto" to img, "sticker" to true, "responde_a" to (if (resp > 0) resp else null))
         }) { r -> agregar(r.getJSONObject("mensaje")); bajar() }
     }
