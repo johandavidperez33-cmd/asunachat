@@ -101,6 +101,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
 
     /** Una instantánea recibida: foto grande tipo polaroid, reacciones y respuesta. Tocar = siguiente. */
     private fun mostrar() {
+        raiz.tag = "recibida"
         raiz.removeAllViews()
         raiz.setBackgroundColor(Color.BLACK)
         val o = recibidas.getJSONObject(indice)
@@ -227,6 +228,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
 
     /** Pantalla principal: la cámara. Arriba ✕ · "Nueva instantánea" · cuadrito (mis instantáneas). */
     private fun fin() {
+        raiz.tag = "camara"
         raiz.removeAllViews(); raiz.setBackgroundColor(Color.BLACK); ocupada = false
         val v = androidx.camera.view.PreviewView(this).apply {
             implementationMode = androidx.camera.view.PreviewView.ImplementationMode.COMPATIBLE
@@ -362,7 +364,9 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         } catch (_: Exception) { restaurar(); ocupada = false; f.delete(); Ui.aviso(this, "No pude grabar el vídeo") }
     }
 
+    private var videoPendiente: java.io.File? = null
     private fun previsualizarVideo(f: java.io.File) {
+        videoPendiente = f; raiz.tag = "video_previo"
         raiz.removeAllViews()
         raiz.setBackgroundColor(Color.BLACK)
         val video = android.widget.VideoView(this)
@@ -424,6 +428,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
 
     /** El cuadrito: mis instantáneas de hoy, quién las vio y con qué reaccionó. */
     private fun mias() {
+        raiz.tag = "galeria"
         apagarCamara()
         raiz.removeAllViews(); raiz.background = resources.getDrawable(R.drawable.fondo_inicio, theme)
         raiz.addView(Ui.fila(this).apply {
@@ -459,6 +464,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
     }
 
     private fun verMia(indice: Int) {
+        raiz.tag = "detalle_mia"
         val m = mias.optJSONObject(indice) ?: return
         val vistos = m.optJSONArray("vistos") ?: JSONArray()
         raiz.removeAllViews(); raiz.setBackgroundColor(Color.BLACK)
@@ -467,7 +473,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         val fecha = m.optLong("creado")
         val cab = FrameLayout(this)
         col.addView(cab,LinearLayout.LayoutParams(-1,d(54)))
-        cab.addView(Ui.texto(this,"×",32f,Color.WHITE).apply { gravity=Gravity.CENTER; setOnClickListener { mias() } },FrameLayout.LayoutParams(d(48),-1,Gravity.START))
+        cab.addView(Ui.icono(this,R.drawable.ic_cerrar,Color.WHITE,24).apply { setPadding(d(12),d(12),d(12),d(12)); contentDescription="Atrás"; setOnClickListener { onBackPressed() } },FrameLayout.LayoutParams(d(48),-1,Gravity.START))
         cab.addView(Ui.texto(this,java.text.SimpleDateFormat("dd MMM",java.util.Locale.getDefault()).format(java.util.Date(fecha)) + "\n" + java.text.SimpleDateFormat("HH:mm",java.util.Locale.getDefault()).format(java.util.Date(fecha)),14f,Color.WHITE,true).apply { gravity=Gravity.CENTER },FrameLayout.LayoutParams(-2,-1,Gravity.CENTER))
         cab.addView(object : View(this) {
             private val pincel = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -570,7 +576,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
 
     /** Como Instagram: la foto tal cual, un texto corto opcional y Enviar. */
     private fun enviarVista(uri: android.net.Uri) {
-        raiz.removeAllViews(); raiz.tag = null
+        raiz.removeAllViews(); raiz.tag = "foto_previa"
         raiz.setBackgroundColor(Color.BLACK)
         raiz.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageURI(uri)
             outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, ol: android.graphics.Outline) { ol.setRoundRect(0, 0, v.width, v.height, Ui.dp(context, 22).toFloat()) } }
@@ -611,8 +617,13 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         // Desde "Tus instantáneas" o desde la foto por enviar se vuelve a la cámara; desde la cámara se sale
-        val enviando = raiz.findViewWithTag<View>("vista_envio") != null
-        if (enviando || (visor == null && indice >= recibidas.length())) fin() else super.onBackPressed()
+        when (raiz.tag) {
+            "detalle_mia" -> mias()
+            "galeria", "foto_previa" -> fin()
+            "video_previo" -> { videoPendiente?.delete(); videoPendiente = null; fin() }
+            "camara" -> { grabacion?.stop(); apagarCamara(); finish() }
+            else -> super.onBackPressed()
+        }
     }
 
     override fun finish() { super.finish(); overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out) }
