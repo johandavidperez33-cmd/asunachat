@@ -344,7 +344,7 @@ open class ChatActivity : Activity() {
                 }
             }, FrameLayout.LayoutParams(dp(42), dp(5), Gravity.CENTER))
         }
-        panel.addView(handle, LinearLayout.LayoutParams(-1, dp(32)))
+        if (!navegador) panel.addView(handle, LinearLayout.LayoutParams(-1, dp(32)))
         val header = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), 0, dp(12), 0)
@@ -352,7 +352,7 @@ open class ChatActivity : Activity() {
             addView(Ui.texto(context, if (navegador) inicial.host.orEmpty() else "Menú de Asuna", 17f, Ui.TEXTO, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(Ui.texto(context, "×", 26f, Ui.TEXTO).apply {
                 gravity = Gravity.CENTER
-                contentDescription = "Cerrar menú"
+                contentDescription = if (navegador) "Cerrar navegador" else "Cerrar menú"
                 setOnClickListener { dialog.dismiss() }
             }, LinearLayout.LayoutParams(dp(48), dp(44)))
         }
@@ -361,10 +361,10 @@ open class ChatActivity : Activity() {
         val chatRoot = findViewById<View>(android.R.id.content)
         val maxHeight = chatRoot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
         val middle = (maxHeight * 0.65f).toInt()
-        val offset = (maxHeight - middle).toFloat()
+        val offset = if (navegador) 0f else (maxHeight - middle).toFloat()
         val contenedor = FrameLayout(this).apply {
             clipChildren = true
-            addView(panel, FrameLayout.LayoutParams(-1, maxHeight))
+            addView(panel, FrameLayout.LayoutParams(-1, if (navegador) -1 else maxHeight))
             setOnClickListener { dialog.dismiss() }
         }
         panel.isClickable = true
@@ -410,7 +410,7 @@ open class ChatActivity : Activity() {
             setGravity(Gravity.BOTTOM)
             addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0.35f)
-            setLayout(-1, maxHeight)
+            setLayout(-1, if (navegador) -1 else maxHeight)
         }
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             chatRoot.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(8).toFloat(), dp(8).toFloat(), android.graphics.Shader.TileMode.CLAMP))
