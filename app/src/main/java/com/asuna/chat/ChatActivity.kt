@@ -788,7 +788,11 @@ open class ChatActivity : Activity() {
             val texto = soloEmojis.distinct().take(4).joinToString("") + if (emojis.size > 1) " ${emojis.size}" else ""
             if (conSticker.isNotEmpty()) envoltura.addView(Ui.fila(this).apply {
                 layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = -Ui.dp(context, 14); if (mio) rightMargin = Ui.dp(context, 4) else leftMargin = Ui.dp(context, 4) }
-                for (id in conSticker) addView(ImageView(context).apply { setImageBitmap(Stickers.imagen(context, id)) }, LinearLayout.LayoutParams(Ui.dp(context, 44), Ui.dp(context, 44)))
+                for (id in conSticker) {
+                    val vista = if (id.startsWith("local:")) StickerAsunaView(context, id.removePrefix("local:"))
+                        else ImageView(context).apply { setImageBitmap(Stickers.imagen(context, id)) }
+                    addView(vista, LinearLayout.LayoutParams(Ui.dp(context, 44), Ui.dp(context, 44)))
+                }
                 setOnClickListener { reaccionar(m, "sticker:" + conSticker[0]) }
             })
             if (soloEmojis.isNotEmpty()) envoltura.addView(Ui.texto(this, texto, 13f, Ui.TEXTO).apply {
