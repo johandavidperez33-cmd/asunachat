@@ -266,10 +266,11 @@ object Notificaciones {
     }
 
     // ---------- 🙋 Avisos de grupos (solicitudes y aprobaciones) ----------
-    fun aviso(c: Context, id: Int, titulo: String, texto: String, chat: Int) {
+    fun aviso(c: Context, id: Int, titulo: String, texto: String, chat: Int, abrirSolicitudes: Boolean = false) {
         canales(c)
         val abrir = PendingIntent.getActivity(c, 300000 + id, Intent(c, if (chat > 0) ChatActivity::class.java else MainActivity::class.java).putExtra("chat", chat)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            .putExtra("abrirSolicitudes", abrirSolicitudes)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (abrirSolicitudes) (Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP) else 0), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(c, CANAL_GRUPOS).setSmallIcon(R.drawable.ic_grupo).setColor(ROSA)
             .setContentTitle(titulo).setContentText(texto).setStyle(Notification.BigTextStyle().bigText(texto))
             .setContentIntent(abrir).setAutoCancel(true).build()
