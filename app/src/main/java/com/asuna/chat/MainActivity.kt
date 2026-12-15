@@ -1181,11 +1181,57 @@ class MainActivity : Activity() {
 
     private fun solicitarMensaje(u: org.json.JSONObject) {
         val campo = Ui.campo(this, "Escribe tu mensaje")
-        Ui.dialogo(this, "Solicitud para " + u.optString("nombre"), campo, "Enviar", "Cancelar", alPrimario = {
-            enFondo({ Api.post("/api/solicitudes-mensaje", "para" to u.optInt("id"), "texto" to campo.text.toString()) }) {
+        val col = Ui.columna(this)
+        col.addView(campo)
+        val voz = Ui.texto(this, "🎙 Grabar nota de voz", 16f, Color.WHITE, true)
+        col.addView(voz)
+        var grabador: android.media.MediaRecorder? = null
+        var archivo: java.io.File? = null
+        var audio: String? = null
+        fun detener() {
+            val g = grabador ?: return
+            grabador = null
+            try {
+                g.stop()
+                val f = archivo
+                if (f != null && f.length() in 1L..2000000L) {
+                    audio = android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP)
+                    voz.text = "✓ Nota de voz lista · volver a grabar"
+                } else { audio = null; voz.text = "🎙 Grabar nota de voz" }
+            } catch (_: Exception) { audio = null; voz.text = "🎙 Grabar nota de voz" }
+            finally { g.release(); archivo?.delete(); archivo = null }
+        }
+        voz.setOnClickListener {
+            if (grabador != null) { detener(); return@setOnClickListener }
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 83)
+                return@setOnClickListener
+            }
+            audio = null
+            try {
+                val f = java.io.File.createTempFile("solicitud_", ".m4a", cacheDir)
+                archivo = f
+                val g = if (android.os.Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(this) else android.media.MediaRecorder()
+                grabador = g
+                g.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+                g.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+                g.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+                g.setAudioEncodingBitRate(64000)
+                g.setOutputFile(f.absolutePath)
+                g.setMaxDuration(60000)
+                g.setOnInfoListener { _, what, _ -> if (what == android.media.MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) detener() }
+                g.prepare(); g.start()
+                voz.text = "■ Detener grabación"
+            } catch (_: Exception) { grabador?.release(); grabador = null; archivo?.delete(); voz.text = "🎙 Grabar nota de voz"; Ui.aviso(this, "No se pudo grabar") }
+        }
+        val d = Ui.dialogo(this, "Solicitud para " + u.optString("nombre"), col, "Enviar", "Cancelar", alPrimario = {
+            detener()
+            val nota = audio
+            enFondo({ Api.post("/api/solicitudes-mensaje", "para" to u.optInt("id"), "texto" to campo.text.toString(), "audio" to nota) }) {
                 Ui.aviso(this, "Solicitud enviada")
             }
         })
+        d.setOnDismissListener { grabador?.let { runCatching { it.stop() }; it.release() }; grabador = null; archivo?.delete() }
     }
 
     private fun solicitudesMensajes() {
