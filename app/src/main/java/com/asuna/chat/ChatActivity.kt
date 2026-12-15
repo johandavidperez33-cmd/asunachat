@@ -515,12 +515,15 @@ open class ChatActivity : Activity() {
         Eventos.descargarAdjunto(this, m)
         val v = burbuja(m)
         vistas[id] = v
-        if (alInicio) lista.addView(v, 0) else {
+        if (alInicio) lista.addView(v, 0) else if (m.optJSONObject("de")?.optBoolean("bot") == true) {
+            lista.addView(v) // Respuestas del bot visibles desde el primer fotograma.
+        } else {
             lista.addView(v)
             v.alpha = 0f; v.translationY = Ui.dp(this, 18).toFloat(); v.scaleX = 0.96f; v.scaleY = 0.96f
             v.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         }
         val mio = m.optJSONObject("de")?.optInt("id") == Api.miId
+        if (mio && !alInicio) pintarChecks(id)
         if (!mio && m.optString("texto").isNotEmpty() && AccionesChat.esta(this, "traducirAuto", chatId)) traducir(m, avisar = false)
     }
 
@@ -800,15 +803,17 @@ open class ChatActivity : Activity() {
     }
 
     /** ✓ enviado, ✓✓ azul = leído por todos. */
-    private fun pintarChecks() {
+    private fun pintarChecks(solo: Int? = null) {
         val hasta = chat.optInt("leidoPorTodos")
         // ✓ enviado · ✓✓ gris = ya le llegó · ✓✓ azul = ya lo leyó
         val llego = maxOf(hasta, chat.optInt("entregadoPorTodos", hasta))
-        for ((id, m) in mensajes) {
+        val ch = Estilo.chulito(this)
+        val ids = if (solo == null) mensajes.keys else listOf(solo)
+        for (id in ids) {
+            val m = mensajes[id] ?: continue
             if (m.optJSONObject("de")?.optInt("id") != Api.miId || m.optBoolean("borrado")) continue
             val pie = vistas[id]?.findViewWithTag<TextView>("pie") ?: continue
             val leido = id <= hasta
-            val ch = Estilo.chulito(this)
             // Como WhatsApp: la hora en gris y los chulitos pegaditos, de color solo si ya se leyó
             val gris = if (pie.currentTextColor == Color.WHITE) Color.WHITE else (estiloMio.texto and 0x00FFFFFF) or 0x99000000.toInt()
             val marca = if (leido || id <= llego) ch.leido else ch.enviado
@@ -1040,7 +1045,7 @@ open class ChatActivity : Activity() {
         val viejo = vistas[id] ?: return
         val pos = lista.indexOfChild(viejo); if (pos < 0) return
         lista.removeView(viejo); val nuevo = burbuja(m); vistas[id] = nuevo; lista.addView(nuevo, pos)
-        pintarChecks()
+        pintarChecks(id)
     }
 
     private fun reenviar(m: JSONObject) {
@@ -1081,7 +1086,7 @@ open class ChatActivity : Activity() {
             try {
                 val r = Api.post("/api/chats/$chatId/mensajes", "texto" to texto, "foto" to foto, "responde_a" to (if (resp > 0) resp else null),
                     "archivo" to archivo?.base64, "nombre" to archivo?.nombre, "mime" to archivo?.mime, "tipo" to archivo?.tipo, "una_vez" to (if (veces > 0) veces else null))
-                runOnUiThread { temporal?.let { lista.removeView(it) }; agregar(r.getJSONObject("mensaje")); pintarChecks(); bajar() }
+                runOnUiThread { temporal?.let { lista.removeView(it) }; agregar(r.getJSONObject("mensaje")); bajar() }
             } catch (e: Exception) {
                 runOnUiThread {
                     temporal?.findViewWithTag<TextView>("pie")?.let { it.text = "⚠️ No enviado · toca para reintentar"; it.setTextColor(0xFFFF6B6B.toInt()) }
@@ -1329,7 +1334,7 @@ open class ChatActivity : Activity() {
                 try { val arch = r.getJSONObject("mensaje").optJSONObject("archivo")
                     if (arch != null && uri != null) contentResolver.openInputStream(uri)?.use { e -> archivoLocal(arch).outputStream().use { e.copyTo(it) } } } catch (_: Exception) { }
                 if (borrarAlFinal) fotoArchivo?.delete()
-                runOnUiThread { temporal?.let { lista.removeView(it) }; agregar(r.getJSONObject("mensaje")); pintarChecks(); bajar() }
+                runOnUiThread { temporal?.let { lista.removeView(it) }; agregar(r.getJSONObject("mensaje")); bajar() }
             } catch (e: Exception) {
                 runOnUiThread {
                     pct?.text = "⚠️ " + ((e as? Api.Error)?.message ?: "No se pudo enviar") + " · toca para reintentar"
@@ -1758,7 +1763,7 @@ open class ChatActivity : Activity() {
         enFondo({
             val img = android.util.Base64.encodeToString(Stickers.bytes(this, id), android.util.Base64.NO_WRAP)
             Api.post("/api/chats/$chatId/mensajes", "foto" to img, "sticker" to true, "responde_a" to (if (resp > 0) resp else null))
-        }) { r -> agregar(r.getJSONObject("mensaje")); pintarChecks(); bajar() }
+        }) { r -> agregar(r.getJSONObject("mensaje")); bajar() }
     }
 
     private var turnoAudio = 0
@@ -1817,7 +1822,21 @@ open class ChatActivity : Activity() {
         }
     }
 
-    private fun marcarLeido() = Thread { try { Api.post("/api/chats/$chatId/leido") } catch (_: Exception) {} }.start()
+    private var lecturaEnCurso = false
+    private var lecturaPendiente = false
+    private fun marcarLeido() {
+        if (lecturaEnCurso) { lecturaPendiente = true; return }
+        lecturaEnCurso = true
+        Thread {
+            try { Api.post("/api/chats/$chatId/leido") } catch (_: Exception) { }
+            runOnUiThread {
+                lecturaEnCurso = false
+                val repetir = lecturaPendiente
+                lecturaPendiente = false
+                if (repetir && !isDestroyed && Eventos.chatAbierto == chatId) marcarLeido()
+            }
+        }.start()
+    }
 
     private var checksPendientes = false
     private val refrescarChecks = Runnable {
@@ -1833,7 +1852,7 @@ open class ChatActivity : Activity() {
                 if (m.optInt("chat") != chatId) return
                 if (m.optBoolean("sistema")) cargarInfo()   // cambió algo del grupo (ajustes, admins…)
                 val abajo = !scroll.canScrollVertically(1)
-                agregar(m); pintarChecks()
+                agregar(m)
                 if (abajo || m.optJSONObject("de")?.optInt("id") == Api.miId) bajar()
                 subtitulo.text = subtituloBase
                 if (Eventos.chatAbierto == chatId && m.optJSONObject("de")?.optInt("id") != Api.miId) marcarLeido()

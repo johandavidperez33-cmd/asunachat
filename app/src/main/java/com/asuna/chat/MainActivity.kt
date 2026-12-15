@@ -229,8 +229,8 @@ class MainActivity : Activity() {
         Actualizador.revisar(this)
     }
 
-    override fun onPause() { if (::musica.isInitialized) musica.cerrarVideo(); super.onPause(); reintento.removeCallbacks(reintentar) }
-    override fun onResume() { super.onResume(); if (Api.hayCuenta()) {
+    override fun onPause() { listaActiva = false; pausaRecarga.removeCallbacks(recargaChats); recargaProgramada = false; if (::musica.isInitialized) musica.cerrarVideo(); super.onPause(); reintento.removeCallbacks(reintentar) }
+    override fun onResume() { super.onResume(); listaActiva = true; if (Api.hayCuenta()) {
         if (ultimosChats.length() == 0) try {
             cache.getString("chats", null)?.let { ultimosChats = JSONArray(it) }
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
@@ -323,10 +323,17 @@ class MainActivity : Activity() {
 
     // ⚡ Muchos avisos seguidos (mensajes, "en línea"…) se juntan en UNA sola recarga: la app no se traba
     private val pausaRecarga = android.os.Handler(android.os.Looper.getMainLooper())
-    private val recargaChats = Runnable { cargarChatsYa() }
+    private var listaActiva = false
+    private var recargaProgramada = false
+    private val recargaChats = Runnable { recargaProgramada = false; if (listaActiva) cargarChatsYa() }
     private var cargandoChats = false
     private var otraVezChats = false
-    private fun cargarChats() { pausaRecarga.removeCallbacks(recargaChats); pausaRecarga.postDelayed(recargaChats, 250) }
+    private fun cargarChats() {
+        // Reunir eventos sin aplazar la actualización con cada nuevo mensaje.
+        if (!listaActiva || recargaProgramada) return
+        recargaProgramada = true
+        pausaRecarga.postDelayed(recargaChats, 80)
+    }
     private fun cargarChatsYa() {
         if (cargandoChats) { otraVezChats = true; return }   // ya va una en camino: al terminar se hace otra
         cargandoChats = true
