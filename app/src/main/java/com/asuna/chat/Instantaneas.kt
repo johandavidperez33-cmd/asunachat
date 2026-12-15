@@ -99,62 +99,53 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
     /** Una instantánea recibida: foto grande tipo polaroid, reacciones y respuesta. Tocar = siguiente. */
     private fun mostrar() {
         raiz.removeAllViews()
+        raiz.setBackgroundColor(Color.BLACK)
         val o = recibidas.getJSONObject(indice)
         val de = o.optJSONObject("de") ?: JSONObject()
-        val cuando = Ui.horaCorta(o.optLong("creado"))
-        raiz.addView(barraArriba(de.optString("nombre"), "Instantánea · $cuando  ·  ${indice + 1} de ${recibidas.length()}", de.optString("foto").ifEmpty { null }, de.optString("nombre")).apply {
-            elevation = 22f; background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x88000000.toInt(), 0)) },
-            FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        val nombre = de.optString("nombre")
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; isFocusableInTouchMode = true; setPadding(d(16), d(12), d(16), d(12)) }
+        raiz.addView(col, FrameLayout.LayoutParams(-1, -1))
+        val arriba = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        arriba.addView(Ui.icono(this, R.drawable.ic_cerrar, Color.WHITE, 24).apply { setOnClickListener { finish() } }, LinearLayout.LayoutParams(d(44), d(44)))
+        arriba.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        arriba.addView(Ui.icono(this, R.drawable.ic_cuadricula, Color.WHITE, 24).apply { setOnClickListener { mias() } }, LinearLayout.LayoutParams(d(44), d(44)))
+        arriba.addView(Ui.icono(this, R.drawable.ic_cam, Color.WHITE, 24).apply { setOnClickListener { fin() } }, LinearLayout.LayoutParams(d(44), d(44)))
+        col.addView(arriba, LinearLayout.LayoutParams(-1, -2))
+        val pila = FrameLayout(this)
+        col.addView(pila, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = d(8); bottomMargin = d(8) })
         val tarjeta = FrameLayout(this).apply {
-            elevation = 14f
-            outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, ol: android.graphics.Outline) { ol.setRoundRect(0, 0, v.width, v.height, Ui.dp(context, 22).toFloat()) } }
-            clipToOutline = true
-            addView(ImageView(context).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF111114.toInt())
-                outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, ol: android.graphics.Outline) { ol.setRoundRect(0, 0, v.width, v.height, Ui.dp(context, 22).toFloat()) } }
-                clipToOutline = true; Imagenes.poner(this, o.optString("foto"), 1600) }, FrameLayout.LayoutParams(-1, -1))
-            val texto = o.optString("texto")
-            if (texto.isNotEmpty()) addView(Ui.texto(context, texto, 26f, Color.WHITE, true).apply {
-                gravity = Gravity.CENTER; setShadowLayer(10f, 0f, 2f, 0xCC000000.toInt()); setPadding(Ui.dp(context, 20), 0, Ui.dp(context, 20), 0) },
-                FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+            redondo(this, 52)
+            addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF222225.toInt()); Imagenes.poner(this, o.optString("foto"), 1600) }, FrameLayout.LayoutParams(-1, -1))
+            if (o.optString("texto").isNotEmpty()) addView(Ui.texto(context, o.optString("texto"), 24f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setShadowLayer(8f, 0f, 2f, Color.BLACK); setPadding(d(16),0,d(16),0) }, FrameLayout.LayoutParams(-1,-2,Gravity.CENTER))
             setOnClickListener { siguiente(null) }
         }
-        raiz.addView(tarjeta, 0, FrameLayout.LayoutParams(-1, -1).apply { setMargins(Ui.dp(this@InstantaneasActivity, 8), Ui.dp(this@InstantaneasActivity, 30), Ui.dp(this@InstantaneasActivity, 8), Ui.dp(this@InstantaneasActivity, 86)) })
-        tarjeta.alpha = 0f; tarjeta.scaleX = 0.94f; tarjeta.scaleY = 0.94f
-        tarjeta.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start()
-
-        // Reacciones rápidas (salen al tocar "Enviar mensaje", sobre la foto oscurecida)
-        val rapidas = FrameLayout(this).apply { setBackgroundColor(0xB3000000.toInt()); visibility = View.GONE; elevation = 20f }
-        val grilla = android.widget.GridLayout(this).apply { columnCount = 4 }
-        for (e in listOf("😂", "😮", "😍", "😢", "👏", "🔥", "🎉", "💯")) grilla.addView(Ui.texto(this, e, 40f).apply { gravity = Gravity.CENTER
-            layoutParams = android.widget.GridLayout.LayoutParams().apply { width = Ui.dp(context, 76); height = Ui.dp(context, 76) }
-            setOnClickListener { animate().scaleX(1.8f).scaleY(1.8f).translationY(-Ui.dp(context, 60).toFloat()).alpha(0f).setDuration(280).withEndAction { siguiente(e) }.start() } })
-        rapidas.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            addView(Ui.texto(context, "Reacciones rápidas", 14f, 0xFFDDDDDD.toInt(), true).apply { setPadding(0, 0, 0, Ui.dp(context, 14)) }); addView(grilla) },
-            FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-        raiz.addView(rapidas, FrameLayout.LayoutParams(-1, -1))
-
-        val fila = Ui.fila(this).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 10), Ui.dp(context, 12), Ui.dp(context, 22)); elevation = 22f }
-        val campo = Ui.campo(this, "Enviar mensaje…").apply {
-            background = Ui.fondo(0, Ui.dp(context, 24).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x99FFFFFF.toInt()) }
-            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND; setSingleLine()
+        if (indice + 1 < recibidas.length()) pila.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; redondo(this, 52); rotation = 5f; Imagenes.poner(this, recibidas.getJSONObject(indice + 1).optString("foto"), 600) }, FrameLayout.LayoutParams(-1,-1).apply { setMargins(d(16),d(4),d(16),d(20)) })
+        pila.addView(tarjeta, FrameLayout.LayoutParams(-1,-1).apply { setMargins(d(6),d(20),d(6),d(4)) })
+        pila.addView(Ui.texto(this, "${indice + 1} de ${recibidas.length()}", 12f, Color.WHITE, true).apply { background = Ui.fondo(0x88000000.toInt(), d(12).toFloat()); setPadding(d(8),d(4),d(8),d(4)) }, FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.START).apply { leftMargin=d(14); bottomMargin=d(12) })
+        val quien = Ui.fila(this).apply { gravity = Gravity.CENTER; setPadding(0,d(8),0,d(8)) }
+        quien.addView(Ui.avatar(this, 30, nombre, de.optString("foto").ifEmpty { null }))
+        quien.addView(Ui.texto(this, nombre + " · " + Ui.haceCuanto(o.optLong("creado")), 14f, Color.WHITE, true).apply { setPadding(d(8),0,d(8),0); maxLines=1 })
+        col.addView(quien, LinearLayout.LayoutParams(-1,-2))
+        for (grupo in listOf(listOf("😂","❤️","+"),listOf("😍","🦌"))) {
+            val fila = Ui.fila(this).apply { gravity = Gravity.CENTER }
+            for (em in grupo) fila.addView(Ui.texto(this, em, 25f, Color.WHITE).apply {
+                gravity = Gravity.CENTER; background = Ui.fondo(0xFF29292F.toInt(), d(27).toFloat())
+                setOnClickListener {
+                    if (em == "+") {
+                        val opciones = arrayOf("😂","❤️","😍","🦌","😮","😢","👏","🔥","🎉","💯","👍","🙏","🥰")
+                        android.app.AlertDialog.Builder(this@InstantaneasActivity).setItems(opciones) { _, i -> siguiente(opciones[i]) }.show()
+                    } else siguiente(em)
+                }
+            }, LinearLayout.LayoutParams(d(54),d(54)).apply { setMargins(d(7),d(4),d(7),d(4)) })
+            col.addView(fila, LinearLayout.LayoutParams(-1,-2))
         }
-        campo.setOnFocusChangeListener { _, si -> rapidas.visibility = if (si && campo.text.isEmpty()) View.VISIBLE else View.GONE }
-        campo.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(t: android.text.Editable?) { rapidas.visibility = if (campo.hasFocus() && t.isNullOrEmpty()) View.VISIBLE else View.GONE }
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {} })
+        val fila = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; background = Ui.fondo(0xFF29292F.toInt(), d(24).toFloat()); setPadding(d(12),0,d(4),0) }
+        val campo = Ui.campo(this, "Responde a " + nombre + "…").apply { background = null; setSingleLine(); imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND }
         campo.setOnEditorActionListener { _, _, _ -> enviarResp(o, campo); true }
-        rapidas.setOnClickListener { campo.clearFocus(); rapidas.visibility = View.GONE
-            getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(campo.windowToken, 0) }
-        fila.addView(campo, LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f))
-        // ❤️ Me encanta (un toque)
-        fila.addView(Ui.texto(this, "♡", 30f, Color.WHITE).apply { gravity = Gravity.CENTER
-            setOnClickListener { text = "❤️"; animate().scaleX(1.5f).scaleY(1.5f).setDuration(140).withEndAction { siguiente("❤️") }.start() } },
-            LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)).apply { leftMargin = Ui.dp(this@InstantaneasActivity, 6) })
-        fila.addView(Ui.icono(this, R.drawable.ic_enviar, Color.WHITE, 24).apply { setPadding(Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 10))
-            setOnClickListener { enviarResp(o, campo) } }, LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)))
-        raiz.addView(fila, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        fila.addView(campo, LinearLayout.LayoutParams(0,d(44),1f))
+        fila.addView(Ui.icono(this,R.drawable.ic_enviar,Color.WHITE,22).apply { setOnClickListener { enviarResp(o,campo) } }, LinearLayout.LayoutParams(d(44),d(44)))
+        col.addView(fila, LinearLayout.LayoutParams(-1,-2).apply { topMargin=d(14) })
+        col.requestFocus()
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 
