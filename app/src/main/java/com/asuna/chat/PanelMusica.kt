@@ -65,7 +65,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         pagina = 0
         estado = ""
         val texto = buscar.text.toString().trim()
-        if (lista == "YouTube") { pintar(); return }
+        if (lista in listOf("YouTube", "TikTok")) { pintar(); return }
         val fuente = Catalogos.fuente(lista, texto)
         if (activa && fuente != null) {
             if (texto.length == 1) estado = "Escribe al menos dos caracteres"
@@ -179,7 +179,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH &&
                 (event?.keyCode != android.view.KeyEvent.KEYCODE_ENTER ||
                     event.action != android.view.KeyEvent.ACTION_UP)) return@setOnEditorActionListener false
-            if (lista == "YouTube") { buscarYouTube(); return@setOnEditorActionListener true }
+            if (lista in listOf("YouTube", "TikTok")) { buscarYouTube(); return@setOnEditorActionListener true }
             if (pendiente) {
                 removeCallbacks(consultar)
                 cargar(0)
@@ -190,7 +190,10 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         }
         buscar.doAfterTextChanged { actualizar() }
         addView(buscar)
-        addView(accion("YouTube") { seleccionar("YouTube") })
+        addView(Ui.fila(a).apply {
+            addView(accion("YouTube") { seleccionar("YouTube") })
+            addView(accion("TikTok") { seleccionar("TikTok") })
+        })
         addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(filtros) })
         scroll.addHeaderView(resultados, null, false)
         scroll.divider = null
@@ -205,6 +208,8 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         a.getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(buscar.windowToken, 0)
         buscar.clearFocus()
                 val consulta = buscar.text.toString().trim()
+                val tiktok = lista == "TikTok"
+                val hosts = if (tiktok) setOf("www.tiktok.com", "tiktok.com", "m.tiktok.com") else setOf("m.youtube.com", "www.youtube.com", "youtube.com", "consent.youtube.com", "consent.google.com")
                 val web = android.webkit.WebView(a)
                 web.settings.apply {
                     javaScriptEnabled = true
@@ -217,14 +222,16 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 web.webViewClient = object : android.webkit.WebViewClient() {
                     override fun shouldOverrideUrlLoading(v: android.webkit.WebView, req: android.webkit.WebResourceRequest): Boolean {
                         val u = req.url
-                        return u.scheme != "https" || (req.isForMainFrame && u.host !in setOf("m.youtube.com", "www.youtube.com", "youtube.com", "consent.youtube.com", "consent.google.com"))
+                        return u.scheme != "https" || (req.isForMainFrame && u.host !in hosts)
                     }
                 }
                 web.webChromeClient = android.webkit.WebChromeClient()
         webMusica = web
         scroll.visibility = GONE
         addView(web, LayoutParams(-1, 0, 1f))
-        web.loadUrl(if (consulta.isBlank()) "https://m.youtube.com/" else "https://m.youtube.com/results?search_query=" + android.net.Uri.encode(consulta))
+        web.loadUrl(if (tiktok) {
+            if (consulta.isBlank()) "https://www.tiktok.com/" else "https://www.tiktok.com/search?q=" + android.net.Uri.encode(consulta)
+        } else if (consulta.isBlank()) "https://m.youtube.com/" else "https://m.youtube.com/results?search_query=" + android.net.Uri.encode(consulta))
     }
 
     private fun listas() = prefs.all.keys.filter { it.startsWith("lista:") }.sorted()
@@ -233,7 +240,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         lista = key
         buscar.hint = if (key == Catalogos.RADIO) "Buscar emisora" else "Canción, artista o álbum"
         filtros.removeAllViews()
-        for (k in listOf("YouTube", "", "fav", "local", Catalogos.AUDIUS, Catalogos.RADIO, Catalogos.LIBRE) + listas()) {
+        for (k in listOf("YouTube", "TikTok", "", "fav", "local", Catalogos.AUDIUS, Catalogos.RADIO, Catalogos.LIBRE) + listas()) {
             val nombre = when (k) {
                 "" -> "Explorar"
                 "local" -> "Mi música"
@@ -286,7 +293,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
 
     private fun pintar() {
         resultados.removeAllViews()
-        if (lista == "YouTube") { resultados.addView(accion("▶ Buscar canciones", true) { buscarYouTube() }); scroll.adapter = object : BaseAdapter() { override fun getCount() = 0; override fun getItem(position: Int): Any? = null; override fun getItemId(position: Int) = position.toLong(); override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = View(a) }; return }
+        if (lista in listOf("YouTube", "TikTok")) { resultados.addView(accion(if (lista == "TikTok") "▶ Abrir TikTok" else "▶ Buscar canciones", true) { buscarYouTube() }); scroll.adapter = object : BaseAdapter() { override fun getCount() = 0; override fun getItem(position: Int): Any? = null; override fun getItemId(position: Int) = position.toLong(); override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = View(a) }; return }
         val ids = leer(lista)
         val fav = leer("fav")
         val q = buscar.text.toString().trim()
