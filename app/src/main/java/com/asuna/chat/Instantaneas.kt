@@ -307,7 +307,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
             val sel = if (trasera) androidx.camera.core.CameraSelector.DEFAULT_BACK_CAMERA else androidx.camera.core.CameraSelector.DEFAULT_FRONT_CAMERA
             try {
                 prov.unbindAll()
-                val video = androidx.camera.video.VideoCapture.withOutput(androidx.camera.video.Recorder.Builder().setQualitySelector(androidx.camera.video.QualitySelector.from(androidx.camera.video.Quality.SD)).build())
+                val video = androidx.camera.video.VideoCapture.Builder(androidx.camera.video.Recorder.Builder().setQualitySelector(androidx.camera.video.QualitySelector.from(androidx.camera.video.Quality.SD)).build()).setMirrorMode(androidx.camera.core.MirrorMode.MIRROR_MODE_OFF).build()
                 try { camaraVideo = prov.bindToLifecycle(this, sel, vista, captura, video); videoCapture = video }
                 catch (_: Exception) { prov.unbindAll(); videoCapture = null; prov.bindToLifecycle(this, sel, vista, captura) }
             } catch (e: Exception) { Ui.aviso(this, "No pude abrir la cámara") }
@@ -325,14 +325,19 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         val fondoAnterior = boton.background
         val brilloAnterior = window.attributes.screenBrightness
         val luz = flash == androidx.camera.core.ImageCapture.FLASH_MODE_ON
+        val luzFrontal = View(this).apply { setBackgroundColor(Color.WHITE); alpha = 0.85f }
         fun restaurar() {
             boton.background = fondoAnterior
+            raiz.removeView(luzFrontal)
             camaraVideo?.cameraControl?.enableTorch(false)
             window.attributes = window.attributes.apply { screenBrightness = brilloAnterior }
         }
         if (luz) {
             if (camaraVideo?.cameraInfo?.hasFlashUnit() == true) camaraVideo?.cameraControl?.enableTorch(true)
-            else if (!trasera) window.attributes = window.attributes.apply { screenBrightness = 1f }
+            else if (!trasera) {
+                window.attributes = window.attributes.apply { screenBrightness = 1f }
+                raiz.addView(luzFrontal, FrameLayout.LayoutParams(-1,d(85),Gravity.TOP))
+            }
         }
         boton.background = Ui.fondo(Color.RED,d(100).toFloat())
         try {
@@ -340,7 +345,10 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
             if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) pendiente.withAudioEnabled()
             grabacion = pendiente.start(androidx.core.content.ContextCompat.getMainExecutor(this)) { evento ->
                 when (evento) {
-                    is androidx.camera.video.VideoRecordEvent.Start -> { boton.alpha = 1f }
+                    is androidx.camera.video.VideoRecordEvent.Start -> {
+                        boton.alpha = 1f
+                        if (luz && camaraVideo?.cameraInfo?.hasFlashUnit() == true) camaraVideo?.cameraControl?.enableTorch(true)
+                    }
                     is androidx.camera.video.VideoRecordEvent.Status -> { if (evento.recordingStats.recordedDurationNanos >= 5_800_000_000L) grabacion?.stop() }
                     is androidx.camera.video.VideoRecordEvent.Finalize -> {
                         grabacion = null; ocupada = false; boton.alpha = 1f; restaurar()
