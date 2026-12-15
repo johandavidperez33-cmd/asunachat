@@ -458,7 +458,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         raiz.addView(col, FrameLayout.LayoutParams(-1,-1))
         val fecha = m.optLong("creado")
         col.addView(barraArriba(java.text.SimpleDateFormat("dd MMM · HH:mm",java.util.Locale.getDefault()).format(java.util.Date(fecha)), "Tu instantánea").apply {
-            getChildAt(0).setOnClickListener { mias() }
+            (this as? android.view.ViewGroup)?.getChildAt(0)?.setOnClickListener { mias() }
         })
         val marco = FrameLayout(this).apply { background = Ui.fondo(0xFF222225.toInt(),d(48).toFloat()); redondo(this,48) }
         col.addView(marco,LinearLayout.LayoutParams(-1,0,1f).apply { setMargins(0,d(12),0,d(12)) })
