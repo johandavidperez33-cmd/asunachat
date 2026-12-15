@@ -2041,6 +2041,17 @@ open class ChatActivity : Activity() {
             "mensaje" -> {
                 val m = e.getJSONObject("mensaje")
                 if (m.optInt("chat") != chatId) return
+                m.optJSONObject("racha")?.let { r ->
+                    val antes = chat.optJSONObject("racha")?.optInt("dias") ?: 0
+                    chat.put("racha", r)
+                    titulo.text = chat.optString("nombre") + if (r.optBoolean("activa")) " 🔥 ${r.optInt("dias")}" else ""
+                    if (r.optBoolean("activa") && r.optInt("dias") > antes) {
+                        titulo.animate().scaleX(1.12f).scaleY(1.12f).setDuration(180).withEndAction {
+                            titulo.animate().scaleX(1f).scaleY(1f).setDuration(220).start()
+                        }.start()
+                        Ui.aviso(this, "🔥 ¡Racha de ${r.optInt("dias")} días!")
+                    }
+                }
                 if (m.optBoolean("sistema")) cargarInfo()   // cambió algo del grupo (ajustes, admins…)
                 val abajo = !scroll.canScrollVertically(1)
                 agregar(m)
