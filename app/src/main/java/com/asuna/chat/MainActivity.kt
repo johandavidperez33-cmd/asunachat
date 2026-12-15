@@ -1157,7 +1157,7 @@ class MainActivity : Activity() {
                         val u = us.getJSONObject(i)
                         val f = Ui.fila(this@MainActivity).apply { setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 4)) }
                         f.background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, Ui.fondo(Color.WHITE, Ui.dp(this@MainActivity, 14).toFloat()))
-                        f.addView(Ui.avatar(this@MainActivity, 44, u.optString("nombre"), u.optString("foto").ifEmpty { null }), LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 44), Ui.dp(this@MainActivity, 44)).apply { rightMargin = Ui.dp(this@MainActivity, 12) })
+                        f.addView((if (u.optBoolean("contacto")) Ui.avatar(this@MainActivity, 44, u.optString("nombre"), u.optString("foto").ifEmpty { null }) else Ui.avatarProtegido(this@MainActivity, 44, u.optString("nombre"), u.optString("avatar_protegido"))), LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 44), Ui.dp(this@MainActivity, 44)).apply { rightMargin = Ui.dp(this@MainActivity, 12) })
                         f.addView(LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL
                             addView(Ui.texto(this@MainActivity, u.optString("nombre"), 16f, Color.WHITE, true))
                             addView(Ui.texto(this@MainActivity, "@" + u.optString("usuario"), 13f, Ui.GRIS)) })
