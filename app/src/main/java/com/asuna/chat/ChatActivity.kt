@@ -598,7 +598,7 @@ open class ChatActivity : Activity() {
             if (foto != null && m.optBoolean("sticker")) {
                 val a = m.optJSONObject("archivo")
                 val marco = FrameLayout(this)
-                marco.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; Imagenes.poner(this, foto, 512) }, FrameLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150)))
+                marco.addView(StickerAsunaView(this, foto), FrameLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150)))
                 if (a != null) {
                     val parlante = Ui.texto(this, "🔊", 14f).apply { background = Ui.fondo(0xAA000000.toInt(), Ui.dp(context, 12).toFloat()); setPadding(Ui.dp(context, 5), Ui.dp(context, 2), Ui.dp(context, 5), Ui.dp(context, 2)) }
                     marco.addView(parlante, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END))
@@ -2100,5 +2100,72 @@ private class BotonMenuNeon(ctx: android.content.Context) : android.widget.TextV
         tinta.color = if (isFocused || isPressed) 0xFFFF7580.toInt() else 0xFFFF0025.toInt()
         canvas.drawRoundRect(marco, radio, radio, tinta)
         super.onDraw(canvas)
+    }
+}
+
+/** Los WebP animados necesitan un Drawable, un Bitmap pierde los fotogramas. */
+private class StickerAsunaView(ctx: android.content.Context, private val foto: String) : ImageView(ctx) {
+    private companion object {
+        val lectores = java.util.concurrent.Executors.newFixedThreadPool(2)
+    }
+
+    init {
+        scaleType = ScaleType.FIT_CENTER
+        contentDescription = "Sticker"
+        setImageResource(android.R.drawable.ic_menu_gallery)
+        if (android.os.Build.VERSION.SDK_INT >= 28 && foto.endsWith(".webp", true)) {
+            cargarWebp()
+        } else {
+            Imagenes.cargar(foto, 512) { imagen ->
+                if (imagen != null) setImageBitmap(imagen)
+                else setImageResource(android.R.drawable.ic_dialog_alert)
+            }
+        }
+    }
+
+    @android.annotation.TargetApi(28)
+    private fun cargarWebp() {
+        lectores.execute {
+            val archivo = Imagenes.destino(foto)
+            fun decodificar(datos: ByteArray) = android.graphics.ImageDecoder.decodeDrawable(
+                android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(datos))
+            ) { decoder, info, _ ->
+                val lado = maxOf(info.size.width, info.size.height)
+                if (lado > 512) decoder.setTargetSampleSize((lado + 511) / 512)
+            }
+            val imagen = try {
+                archivo?.takeIf { it.isFile }?.let { decodificar(it.readBytes()) }
+            } catch (_: Exception) { null } ?: try {
+                val datos = Api.bytes("/fotos/$foto")
+                decodificar(datos).also {
+                    try { archivo?.writeBytes(datos) } catch (_: Exception) { }
+                }
+            } catch (_: Exception) { null }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (imagen != null) {
+                    setImageDrawable(imagen)
+                    if (imagen is android.graphics.drawable.AnimatedImageDrawable) {
+                        imagen.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
+                        if (isShown && windowVisibility == View.VISIBLE) imagen.start()
+                    }
+                } else {
+                    Imagenes.cargar(foto, 512) { bmp ->
+                        if (bmp != null) setImageBitmap(bmp)
+                        else setImageResource(android.R.drawable.ic_dialog_alert)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        val animacion = drawable as? android.graphics.drawable.Animatable ?: return
+        if (isVisible) animacion.start() else animacion.stop()
+    }
+
+    override fun onDetachedFromWindow() {
+        (drawable as? android.graphics.drawable.Animatable)?.stop()
+        super.onDetachedFromWindow()
     }
 }
