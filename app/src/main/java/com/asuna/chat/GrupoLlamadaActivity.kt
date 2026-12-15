@@ -30,7 +30,9 @@ class GrupoLlamadaActivity : Activity() {
     private var helper: SurfaceTextureHelper? = null
     private var rtc: GrupoRTC? = null
     private lateinit var status: TextView
-    private lateinit var grid: GridLayout
+    private lateinit var grid: android.widget.FrameLayout
+    private val filtro=FiltroVideo()
+    private var frontal=true
     private lateinit var people: TextView
     private lateinit var quality: TextView
     private var captureWidth = 1280
@@ -57,12 +59,12 @@ class GrupoLlamadaActivity : Activity() {
         root.addView(TextView(this).apply { text=if(video) "Videollamada grupal" else "Llamada grupal"; textSize=24f; setTextColor(Ui.TEXTO); gravity=Gravity.CENTER; setTypeface(null,android.graphics.Typeface.BOLD) })
         root.addView(status)
         people=TextView(this).apply { text="◉"; textSize=72f; gravity=Gravity.CENTER; setTextColor(Ui.TEXTO); setPadding(0,32,0,24) }
-        root.addView(people)
+        if(!video) root.addView(people)
         quality=TextView(this).apply { text="Calidad de vídeo · HD / 4K  ›"; background=Ui.fondo(Ui.PANEL2,Ui.dp(context,16).toFloat()); gravity=Gravity.CENTER; setTextColor(Ui.GRIS); setPadding(0,8,0,16) }
-        if(video) root.addView(quality,LinearLayout.LayoutParams(-1,Ui.dp(this,48)).apply { bottomMargin=Ui.dp(this@GrupoLlamadaActivity,12) })
-        grid = GridLayout(this).apply { columnCount = 2 }
-        val scroll = ScrollView(this).apply { addView(grid) }
-        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        
+        grid = android.widget.FrameLayout(this)
+        root.addView(grid,LinearLayout.LayoutParams(-1,0,1f))
+        grid.addOnLayoutChangeListener { _,l,t,r,b,ol,ot,orr,ob -> if(r-l!=orr-ol || b-t!=ob-ot) acomodar() }
         val controls = LinearLayout(this).apply { gravity = Gravity.CENTER; background=Ui.fondo(Ui.PANEL,Ui.dp(context,24).toFloat()); setPadding(0,Ui.dp(context,12),0,Ui.dp(context,12)) }
         fun button(label: String, icon: Int, tint: Int = Ui.PANEL2, action: (View)->Unit) {
             val col = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER }
@@ -79,9 +81,16 @@ class GrupoLlamadaActivity : Activity() {
         button("Altavoz",R.drawable.ic_sonido) { v -> audio.isSpeakerphoneOn=!audio.isSpeakerphoneOn; v.alpha=if(audio.isSpeakerphoneOn) 1f else 0.55f }
         if(video) {
             button("Cámara",R.drawable.ic_video) { v -> videoTrack?.let { it.setEnabled(!it.enabled()); v.alpha=if(it.enabled()) 1f else 0.45f } }
-            button("Girar",R.drawable.ic_girar) { camera?.switchCamera(null) }
+            button("Girar",R.drawable.ic_girar) { camera?.switchCamera(null); frontal=!frontal; tiles[Api.miId]?.setMirror(frontal) }
         }
         root.addView(controls)
+        if(video) {
+            val opciones=LinearLayout(this).apply { gravity=Gravity.CENTER }
+            quality.setTextColor(Ui.NEGRO); quality.background=Ui.fondo(Ui.ROSA,Ui.dp(this,16).toFloat()); quality.setPadding(0,0,0,0)
+            opciones.addView(quality,LinearLayout.LayoutParams(0,Ui.dp(this,44),1f))
+            opciones.addView(Ui.texto(this,"Filtros",14f,Ui.TEXTO,true).apply { gravity=Gravity.CENTER; setOnClickListener { elegirFiltro() } },LinearLayout.LayoutParams(0,Ui.dp(this,44),1f))
+            root.addView(opciones)
+        }
         val hang=LinearLayout(this).apply { gravity=Gravity.CENTER; setPadding(0,8,0,16) }
         hang.addView(Ui.icono(this,R.drawable.ic_llamada,-1,30).apply { background=Ui.fondo(Ui.ROJO,Ui.dp(this@GrupoLlamadaActivity,32).toFloat()); setPadding(18,18,18,18); contentDescription="Colgar"; setOnClickListener { finish() } },LinearLayout.LayoutParams(Ui.dp(this,64),Ui.dp(this,64)))
         root.addView(hang); setContentView(root)
@@ -116,7 +125,7 @@ class GrupoLlamadaActivity : Activity() {
             val name=en.deviceNames.firstOrNull { en.isFrontFacing(it) } ?: en.deviceNames.firstOrNull()
             if(name!=null) {
                 camera=en.createCapturer(name,null); helper=SurfaceTextureHelper.create("grupoCam",ctx)
-                videoSource=f.createVideoSource(false); camera?.initialize(helper,applicationContext,videoSource!!.capturerObserver)
+                videoSource=f.createVideoSource(false); videoSource?.setVideoProcessor(filtro); camera?.initialize(helper,applicationContext,videoSource!!.capturerObserver)
                 camera?.startCapture(captureWidth,captureHeight,30); videoTrack=f.createVideoTrack("grupoVideo",videoSource)
                 videoTrack?.let { tile(Api.miId,it) }
             }
@@ -132,20 +141,75 @@ class GrupoLlamadaActivity : Activity() {
     private fun cambiarCalidad(w:Int,h:Int) {
         val cam=camera ?: run { Ui.aviso(this,"Espera a que se inicie la cámara"); return }
         val en=Camera2Enumerator(this)
-        val name=en.deviceNames.firstOrNull { en.isFrontFacing(it) } ?: en.deviceNames.firstOrNull() ?: return
+        val name=en.deviceNames.firstOrNull { en.isFrontFacing(it)==frontal } ?: en.deviceNames.firstOrNull() ?: return
         val formats=en.getSupportedFormats(name).orEmpty()
         val format=formats.filter { it.width<=w && it.height<=h }.maxByOrNull { it.width*it.height } ?: return
         try { cam.changeCaptureFormat(format.width,format.height,30); captureWidth=format.width; captureHeight=format.height; quality.text="Captura solicitada: "+format.width+" × "+format.height } catch(_:Exception) { quality.text="Calidad no disponible" }
     }
+    private fun elegirFiltro() {
+        val d=android.app.Dialog(this)
+        val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; background=Ui.fondo(Ui.PANEL,Ui.dp(context,24).toFloat()); setPadding(Ui.dp(context,16),Ui.dp(context,16),Ui.dp(context,16),Ui.dp(context,20)) }
+        root.addView(Ui.texto(this,"Filtros de vídeo",22f,Ui.TEXTO,true))
+        root.addView(Ui.texto(this,"Los cambios se aplican en directo a tu cámara.",13f,Ui.GRIS))
+        val tabs=LinearLayout(this)
+        val grid=android.widget.GridLayout(this).apply { columnCount=3 }
+        val scroll=android.widget.ScrollView(this).apply { addView(grid) }
+        fun mostrar(ids:List<Int>) {
+            grid.removeAllViews()
+            ids.forEach { i ->
+                val selected=filtro.modo==i
+                val tile=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER; background=Ui.fondo(if(selected) Ui.ROSA else Ui.PANEL2,Ui.dp(context,14).toFloat()); setPadding(4,8,4,8) }
+                tile.addView(Ui.texto(this,FiltroVideo.EMOJIS[i],24f,if(selected) Ui.NEGRO else Ui.TEXTO))
+                tile.addView(Ui.texto(this,FiltroVideo.NOMBRES[i],12f,if(selected) Ui.NEGRO else Ui.TEXTO,true).apply { gravity=Gravity.CENTER })
+                grid.addView(tile,android.widget.GridLayout.LayoutParams().apply { width=(resources.displayMetrics.widthPixels-Ui.dp(this@GrupoLlamadaActivity,64))/3; height=Ui.dp(this@GrupoLlamadaActivity,76); setMargins(3,3,3,3) })
+                tile.setOnClickListener { filtro.modo=i; mostrar(ids) }
+            }
+        }
+        listOf("Color" to listOf(0,1,2,3,13,14,16,17,18),"Efectos" to listOf(0,4,5,6,7,8,9,10,15),"Luz" to listOf(0,11,12)).forEach { (label,ids) ->
+            tabs.addView(Ui.texto(this,label,15f,Ui.TEXTO,true).apply { gravity=Gravity.CENTER; setOnClickListener { mostrar(ids) } },LinearLayout.LayoutParams(0,Ui.dp(this,44),1f))
+        }
+        root.addView(tabs); root.addView(scroll,LinearLayout.LayoutParams(-1,Ui.dp(this,245)))
+        mostrar(listOf(0,1,2,3,13,14,16,17,18))
+        val nivel=Ui.texto(this,"Intensidad · "+(filtro.intensidad*100).toInt()+"%",14f,Ui.TEXTO,true)
+        root.addView(nivel)
+        root.addView(android.widget.SeekBar(this).apply { max=100; progress=(filtro.intensidad*100).toInt(); setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s:android.widget.SeekBar?,p:Int,user:Boolean) { filtro.intensidad=p/100f; nivel.text="Intensidad · "+p+"%" }
+            override fun onStartTrackingTouch(s:android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(s:android.widget.SeekBar?) {}
+        }) })
+        root.addView(Ui.boton(this,"Listo") { d.dismiss() })
+        d.setContentView(root); d.window?.setBackgroundDrawableResource(android.R.color.transparent); d.show()
+        d.window?.setLayout(-1,-2); d.window?.setGravity(Gravity.BOTTOM); d.window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    }
+
+    private fun acomodar() {
+        val w=grid.width; val h=grid.height
+        if(w<=0 || h<=0) return
+        val ids=tiles.keys.sortedWith(compareBy<Int> { it==Api.miId }.thenBy { it })
+        val n=ids.size
+        if(n==0) return
+        val rows=when(n){1->1;2->1;3,4->2;else->(n+1)/2}
+        val gap=Ui.dp(this,3)
+        ids.forEachIndexed { i,id ->
+            val local= id==Api.miId
+            val p=if(n==2 && local) android.widget.FrameLayout.LayoutParams(minOf(w/3,Ui.dp(this,110)),minOf(h/3,Ui.dp(this,160)),Gravity.TOP or Gravity.END).apply { topMargin=gap*3; rightMargin=gap*3 }
+            else if(n<=2) android.widget.FrameLayout.LayoutParams(w,h)
+            else {
+                val row=i/2; val count=if(row==rows-1 && n%2==1) 1 else 2
+                val cellW=w/count; val cellH=h/rows
+                android.widget.FrameLayout.LayoutParams(maxOf(1,cellW-gap*2),maxOf(1,cellH-gap*2)).apply { leftMargin=(i%2)*cellW+gap; topMargin=row*cellH+gap }
+            }
+            tiles[id]?.apply { layoutParams=p; setZOrderMediaOverlay(n==2 && local); if(n==2 && local) bringToFront() }
+        }
+    }
     private fun tile(id:Int,t:VideoTrack) {
         removeTile(id)
         val v=SurfaceViewRenderer(this).apply { init(egl!!.eglBaseContext,null); setMirror(id==Api.miId); setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT) }
-        val w=(resources.displayMetrics.widthPixels-Ui.dp(this,48))/2
-        grid.addView(v,GridLayout.LayoutParams().apply { width=w; height=w; setMargins(4,4,4,4) })
+        grid.addView(v,android.widget.FrameLayout.LayoutParams(-1,-1))
         people.visibility=View.GONE
-        tiles[id]=v; tracks[id]=t; t.addSink(v)
+        tiles[id]=v; tracks[id]=t; t.addSink(v); acomodar()
     }
-    private fun removeTile(id:Int) { tiles.remove(id)?.let { v -> tracks.remove(id)?.removeSink(v); grid.removeView(v); v.release() } }
+    private fun removeTile(id:Int) { tiles.remove(id)?.let { v -> tracks.remove(id)?.removeSink(v); grid.removeView(v); v.release(); acomodar() } }
     private fun sync(r:JSONObject) {
         val a=r.optJSONArray("participantes") ?: return
         val ids=(0 until a.length()).map { a.optInt(it) }.toSet()
