@@ -24,7 +24,7 @@ object Api {
     private fun anunciarPresencia(valor: Boolean) {
         if (!hayCuenta() || esLocal) return
         val sesion = token
-        presenciaExecutor.execute { try { if (token == sesion) post("/api/presencia", "activa" to valor) } catch (_: Exception) {} }
+        presenciaExecutor.execute { try { if (token == sesion) post("/api/presencia", "activa" to valor) } catch (e: Exception) { android.util.Log.w("AsunaPresencia", "No se pudo actualizar presencia", e) } }
     }
     private val latidoPresencia = object : Runnable {
         override fun run() { if (activa) { anunciarPresencia(true); presenciaHandler.postDelayed(this, 10000) } }
@@ -39,9 +39,9 @@ object Api {
         app.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(a: Activity) {
                 visibles.add(a); presenciaHandler.removeCallbacks(salirPresencia)
-                if (!activa) { activa = true; latidoPresencia.run() }
+                activa = true; presenciaHandler.removeCallbacks(latidoPresencia); latidoPresencia.run()
             }
-            override fun onActivityPaused(a: Activity) { visibles.remove(a); if (visibles.isEmpty()) presenciaHandler.postDelayed(salirPresencia, 350) }
+            override fun onActivityPaused(a: Activity) { visibles.remove(a); if (visibles.isEmpty()) presenciaHandler.postDelayed(salirPresencia, 200) }
             override fun onActivityCreated(a: Activity, b: android.os.Bundle?) {}
             override fun onActivityStarted(a: Activity) {}
             override fun onActivityStopped(a: Activity) {}
