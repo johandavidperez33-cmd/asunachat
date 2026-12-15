@@ -350,6 +350,8 @@ class MainActivity : Activity() {
 
     private fun elegirPestana(i: Int, cargarAhora: Boolean = true) {
         pestana = i; verArchivados = false
+        (secciones.layoutParams as LinearLayout.LayoutParams).let { lp -> lp.bottomMargin = if (i == 2) Ui.dp(this, 150) else 0; secciones.layoutParams = lp }
+        lista.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, if (i == 2) 8 else 160))
         musica.visibility = if (i == 4) View.VISIBLE else View.GONE
         if (i == 4) musica.abrir() else musica.cerrarVideo()
         secciones.visibility = if (i == 4) View.GONE else View.VISIBLE
