@@ -82,7 +82,7 @@ class MainActivity : Activity() {
         raiz = FrameLayout(this).apply { background = resources.getDrawable(R.drawable.fondo_inicio, theme) }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val barra = Ui.fila(this).apply { setPadding(Ui.dp(context, 18), Ui.dp(context, 18), Ui.dp(context, 14), Ui.dp(context, 8)) }
-        barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { letterSpacing = -0.02f; maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
+        barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { letterSpacing = -0.02f; maxLines = 1; setOnClickListener { toqueBoveda() } }, LinearLayout.LayoutParams(0, -2, 1f))
         barra.addView(FrameLayout(this).apply {
             background = vidrio(Ui.dp(context, 20).toFloat())
             addView(Ui.icono(context, R.drawable.ic_refrescar, Color.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
@@ -129,6 +129,7 @@ class MainActivity : Activity() {
         accionSel(R.drawable.ic_silenciar, "Silenciar notificaciones") { alternar("silenciadosChats") }
         accionSel(R.drawable.ic_leido, "Marcar como leído") { marcarLeidos() }
         accionSel(R.drawable.ic_archivo, "Archivar / desarchivar") { alternar("archivados") }
+        barraSel.addView(Ui.texto(this, "🔒", 22f).apply { setOnClickListener { if (Api.yo.optBoolean("creador")) { val s = chatsBoveda().toMutableSet(); s.addAll(seleccion.map { it.toString() }); prefs.edit().putStringSet(claveBoveda(), s).apply(); salirSeleccion(); pintarHistorias() } }; visibility = if (Api.yo.optBoolean("creador")) View.VISIBLE else View.GONE })
         accionSel(R.drawable.ic_borrar, "Borrar / salir") { borrarSeleccion() }
         col.addView(barraSel, 0)
         val mini = MiniMusica(this) { elegirPestana(4) }
@@ -628,6 +629,44 @@ class MainActivity : Activity() {
 
 
     // ---------- ✅ Seleccionar chats (mantener presionado) ----------
+    private var toquesBoveda = 0
+    private var inicioBoveda = 0L
+    private fun claveBoveda() = "boveda:" + Api.miId
+    private fun chatsBoveda(): Set<String> = prefs.getStringSet(claveBoveda(), emptySet()).orEmpty()
+    private fun toqueBoveda() {
+        if (!Api.yo.optBoolean("creador")) return
+        val ahora = android.os.SystemClock.elapsedRealtime()
+        if (ahora - inicioBoveda > 1800) { inicioBoveda = ahora; toquesBoveda = 0 }
+        if (++toquesBoveda != 4) return
+        toquesBoveda = 0
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        val intento = km.createConfirmDeviceCredentialIntent("Bóveda privada", "Introduce la clave del dispositivo")
+        if (intento == null) Ui.aviso(this, "Configura primero un PIN o contraseña del dispositivo")
+        else startActivityForResult(intento, 7319)
+    }
+    private fun mostrarBoveda() {
+        if (!Api.yo.optBoolean("creador")) return
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val d = AlertDialog.Builder(this).setTitle("Bóveda privada").setView(ScrollView(this).apply { addView(col) }).setNegativeButton("Cerrar", null).create()
+        val ocultos = chatsBoveda()
+        if (ocultos.isEmpty()) col.addView(Ui.texto(this, "No hay chats ocultos", 16f))
+        for (i in 0 until ultimosChats.length()) {
+            val c = ultimosChats.getJSONObject(i)
+            val id = c.optInt("id")
+            if (id.toString() !in ocultos) continue
+            col.addView(Ui.boton(this, c.optString("nombre"), false) {
+                d.dismiss()
+                if (Api.yo.optBoolean("creador")) startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id))
+            })
+            col.addView(Ui.boton(this, "Devolver a chats", false) {
+                prefs.edit().putStringSet(claveBoveda(), chatsBoveda() - id.toString()).apply()
+                d.dismiss(); pintarLista(); pintarHistorias()
+            })
+        }
+        d.show()
+        d.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
     private fun ids(clave: String): MutableSet<String> = (prefs.getStringSet(clave, emptySet()) ?: emptySet()).toMutableSet()
 
     private fun alternarSeleccion(id: Int) {
@@ -669,6 +708,7 @@ class MainActivity : Activity() {
 
     /** Un chat borrado vuelve a salir si llega un mensaje nuevo. */
     private fun oculto(c: JSONObject): Boolean {
+        if (c.optInt("id").toString() in chatsBoveda()) return true
         val desde = ids("ocultos").firstOrNull { it.substringBefore(':') == c.optInt("id").toString() }?.substringAfter(':')?.toLongOrNull() ?: return false
         return (c.optJSONObject("ultimo")?.optLong("creado") ?: 0) <= desde
     }
@@ -743,6 +783,7 @@ class MainActivity : Activity() {
         val vistos = mutableSetOf<Int>()
         for (i in 0 until ultimosChats.length()) {
             val c = ultimosChats.getJSONObject(i)
+            if (c.optInt("id").toString() in chatsBoveda()) continue
             val o = c.optJSONObject("otro") ?: continue
             if (c.optString("tipo") == "grupo" || (o.isNull("nota") && inst(o) == null) || !vistos.add(o.optInt("id"))) continue
             historias.addView(notaCirculo(o.optString("nombre"), o.optString("foto").ifEmpty { null }, o.optString("nota").takeIf { !o.isNull("nota") }, o.optString("nombre").substringBefore(' '), false, musica = o.optJSONObject("notaMusica")) {
@@ -869,6 +910,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
+        if (req == 7319) { if (res == RESULT_OK && Api.yo.optBoolean("creador")) mostrarBoveda(); return }
         if (req == 7104) { if (res == RESULT_OK && data != null) musica.importar(data); return }
         if (req != 31 || res != Activity.RESULT_OK) return
         val uri = data?.data ?: return
