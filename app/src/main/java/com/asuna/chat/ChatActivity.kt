@@ -627,62 +627,57 @@ open class ChatActivity : Activity() {
                         }
                     }
                 })
-            } else if (foto != null && m.optJSONObject("archivo")?.optString("tipo") == "video") {
-                val a = m.getJSONObject("archivo")
-                caja.addView(FrameLayout(this).apply {
-                    tag = "medio"; background = Ui.fondo(0xFF000000.toInt(), Ui.dp(context, 7).toFloat()); clipToOutline = true
-                    val previa = ImageView(context).apply {
-                        scaleType = ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this, foto, 720)
-                        if (!archivoLocal(a).exists() && android.os.Build.VERSION.SDK_INT >= 31)
-                            setRenderEffect(android.graphics.RenderEffect.createBlurEffect(12f, 12f, android.graphics.Shader.TileMode.CLAMP))
-                    }
-                    addView(previa, FrameLayout.LayoutParams(-1, -1))
-                    val icBoton = Ui.icono(context, if (archivoLocal(a).exists()) R.drawable.ic_play else R.drawable.ic_descargar, Color.WHITE, 30)
-                    addView(FrameLayout(context).apply {
-                        background = Ui.fondo(0x99000000.toInt(), Ui.dp(context, 28).toFloat())
-                        addView(icBoton, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-                    }, FrameLayout.LayoutParams(Ui.dp(context, 56), Ui.dp(context, 56), Gravity.CENTER))
-                    val etiqueta = Ui.texto(context, "🎬 " + tamano(a.optLong("tam")), 11f, Color.WHITE).apply {
-                        background = Ui.fondo(0x88000000.toInt(), Ui.dp(context, 8).toFloat()); setPadding(Ui.dp(context, 6), Ui.dp(context, 2), Ui.dp(context, 6), Ui.dp(context, 2)) }
-                    addView(etiqueta, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(Ui.dp(context, 6), 0, 0, Ui.dp(context, 14)) })
-                    val barra = barraFina(true)
-                    addView(barra, FrameLayout.LayoutParams(-1, Ui.dp(context, 4), Gravity.BOTTOM).apply { setMargins(Ui.dp(context, 8), 0, Ui.dp(context, 8), Ui.dp(context, 6)) })
-                    setOnClickListener {
-                        if (archivoLocal(a).exists()) startActivityForResult(Intent(this@ChatActivity, VideoActivity::class.java).putExtra("url", a.optString("url")).putExtra("mensaje", m.optInt("id")), 60)
-                        else descargarCon(a.optString("url"), barra, etiqueta, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }, total = a.optLong("tam")) { icBoton.setImageResource(R.drawable.ic_play); if (android.os.Build.VERSION.SDK_INT >= 31) previa.setRenderEffect(null) }
-                    }
-                }, LinearLayout.LayoutParams(Ui.dp(this, 250), Ui.dp(this, 300)))
-            } else if (foto != null) caja.addView(FrameLayout(this).apply {
-                tag = "medio"; background = Ui.fondo(0xFF1A1A1A.toInt(), Ui.dp(context, 7).toFloat()); clipToOutline = true
-                val img = ImageView(context).apply {
-                    adjustViewBounds = true; maxHeight = Ui.dp(context, 340); scaleType = ImageView.ScaleType.CENTER_CROP
-                    minimumHeight = Ui.dp(context, 150)
+            } else if (foto != null) {
+                Imagenes.iniciar(this)
+                val a = m.optJSONObject("archivo")
+                val video = a?.optString("tipo") == "video"
+                val destino = if (video && a != null) archivoLocal(a) else Imagenes.destino(foto)
+                val clave = if (video && a != null) a.optString("url") else "f:$foto"
+                val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                val marco = FrameLayout(this).apply {
+                    tag = "medio"; background = Ui.fondo(0xFF202026.toInt(), Ui.dp(context, 12).toFloat()); clipToOutline = true
                 }
-                addView(img, FrameLayout.LayoutParams(-1, -2))
-                // Mis fotos y las ya bajadas se ven solas; las recibidas se bajan tocando ⬇️ (con barra)
-                if (mio || Imagenes.descargada(foto)) Imagenes.poner(img, foto, 900) else {
-                    img.minimumHeight = Ui.dp(context, 200)
-                    val capa = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
-                    capa.addView(FrameLayout(context).apply { background = Ui.fondo(0x99000000.toInt(), Ui.dp(context, 28).toFloat())
-                        addView(Ui.icono(context, R.drawable.ic_descargar, Color.WHITE, 28), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)) },
-                        LinearLayout.LayoutParams(Ui.dp(context, 56), Ui.dp(context, 56)))
-                    val pctF = Ui.texto(context, "", 12f, Color.WHITE).apply { gravity = Gravity.END; visibility = View.GONE; setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0) }
-                    addView(capa, FrameLayout.LayoutParams(-1, Ui.dp(context, 200)))
-                    val barra = barraFina(true)
-                    addView(barra, FrameLayout.LayoutParams(-1, Ui.dp(context, 4), Gravity.BOTTOM).apply { setMargins(Ui.dp(context, 8), 0, Ui.dp(context, 8), Ui.dp(context, 6)) })
-                    addView(pctF, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(context, 14) })
-                    capa.setOnClickListener {
-                        val dest = Imagenes.destino(foto) ?: return@setOnClickListener
-                        descargarCon("f:$foto", barra, pctF, { p -> Api.descargar("/fotos/$foto", dest, p) }) {
-                            removeView(capa); img.minimumHeight = Ui.dp(context, 150); Imagenes.poner(img, foto, 900) }
+                val img = ImageView(this).apply {
+                    scaleType = if (video) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+                }
+                marco.addView(img, FrameLayout.LayoutParams(-1, -1))
+                val boton = FrameLayout(this).apply { background = Ui.fondo(0xAA000000.toInt(), Ui.dp(context, 28).toFloat()) }
+                val icono = Ui.icono(this, R.drawable.ic_descargar, Color.WHITE, 28)
+                boton.addView(icono, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                marco.addView(boton, FrameLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 56), Gravity.CENTER))
+                panel.addView(marco, LinearLayout.LayoutParams(-1, Ui.dp(this, if (video) 280 else 220)))
+                val info = Ui.texto(this, "", 12f, tinta).apply {
+                    gravity = Gravity.END; visibility = View.GONE; setPadding(Ui.dp(context, 8), Ui.dp(context, 6), Ui.dp(context, 8), Ui.dp(context, 3))
+                }
+                val barra = barraFina(true)
+                panel.addView(info, LinearLayout.LayoutParams(-1, -2))
+                panel.addView(barra, LinearLayout.LayoutParams(-1, Ui.dp(this, 6)).apply { setMargins(Ui.dp(this@ChatActivity, 8), 0, Ui.dp(this@ChatActivity, 8), Ui.dp(this@ChatActivity, 6)) })
+                fun pintar() {
+                    val listo = destino?.exists() == true
+                    boton.visibility = if (!video && listo) View.GONE else View.VISIBLE
+                    icono.setImageResource(if (video && listo) R.drawable.ic_play else R.drawable.ic_descargar)
+                    if (video || listo) Imagenes.poner(img, foto, 900)
+                    if (android.os.Build.VERSION.SDK_INT >= 31) img.setRenderEffect(
+                        if (video && !listo) android.graphics.RenderEffect.createBlurEffect(12f, 12f, android.graphics.Shader.TileMode.CLAMP) else null)
+                }
+                fun tocar() {
+                    if (destino == null) { Ui.aviso(this, "No se pudo preparar la descarga"); return }
+                    if (destino.exists()) {
+                        val intent = if (video && a != null) Intent(this, VideoActivity::class.java).putExtra("url", a.optString("url"))
+                            else Intent(this, FotoActivity::class.java).putExtra("foto", foto)
+                        startActivityForResult(intent.putExtra("mensaje", m.optInt("id")), 60)
+                    } else {
+                        val ruta = if (video && a != null) "/archivos/" + a.optString("url") else "/fotos/$foto"
+                        descargarCon(clave, barra, info, { p -> Api.descargar(ruta, destino, p) }, total = a?.optLong("tam") ?: 0L) { pintar() }
                     }
                 }
-                val abrirFoto = {
-                    startActivityForResult(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto).putExtra("mensaje", m.optInt("id")), 60)
-                }
-                setOnClickListener { if (mio || Imagenes.descargada(foto)) abrirFoto() }
-                img.setOnClickListener { if (mio || Imagenes.descargada(foto)) abrirFoto() }
-            }, LinearLayout.LayoutParams(Ui.dp(this, 250), -2))
+                pintar()
+                boton.setOnClickListener { tocar() }
+                icono.setOnClickListener { tocar() }
+                marco.setOnClickListener { tocar() }
+                img.setOnClickListener { tocar() }
+                caja.addView(panel, LinearLayout.LayoutParams(Ui.dp(this, 250), -2))
+            }
             if (!m.optBoolean("sticker")) m.optJSONObject("archivo")?.let { a ->
                 when {
                     a.optString("tipo") in listOf("video", "foto", "imagen") && foto != null -> {}
