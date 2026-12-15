@@ -194,7 +194,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         scroll.addHeaderView(resultados, null, false)
         scroll.divider = null
         addView(scroll, LayoutParams(-1, 0, 1f))
-        seleccionar("YouTube")
+        seleccionar(Catalogos.AUDIUS)
     }
 
     private fun buscarYouTube() {
@@ -218,6 +218,8 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                         userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
                         useWideViewPort = true
                         loadWithOverviewMode = true
+                        builtInZoomControls = true
+                        displayZoomControls = false
                     }
                 }
                 val limpiarPagina = """
@@ -228,6 +230,16 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                             const selectors = ${if (tiktok) "'[data-e2e=app-download-banner], [data-e2e=bottom-banner]'" else "'ytm-app-promo, ytm-companion-ad-renderer, ytm-promoted-sparkles-web-renderer, ytm-display-ad-renderer, ytm-in-feed-ad-layout-renderer'"};
                             document.querySelectorAll(selectors).forEach(e => e.style.setProperty('display','none','important'));
                             if ($tiktok) {
+                                let viewport = document.querySelector('meta[name="viewport"]');
+                                if (!viewport) { viewport = document.createElement('meta'); viewport.name = 'viewport'; document.head.appendChild(viewport); }
+                                const fit = 'width=device-width, initial-scale=1';
+                                if (viewport.content !== fit) viewport.content = fit;
+                                if (!document.getElementById('asuna-fit')) {
+                                    const style = document.createElement('style');
+                                    style.id = 'asuna-fit';
+                                    style.textContent = 'html,body{max-width:100vw;overflow-x:hidden} video{max-width:100%;max-height:100%;object-fit:contain}';
+                                    document.head.appendChild(style);
+                                }
                                 document.querySelectorAll('[role=dialog], [aria-modal=true]').forEach(d => {
                                     const t = (d.innerText || '').toLowerCase();
                                     if (/abrir tiktok|open tiktok|disfruta de una experiencia completa/.test(t)) {
@@ -266,9 +278,9 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         lista = key
         buscar.hint = if (key == Catalogos.RADIO) "Buscar emisora" else "Canción, artista o álbum"
         filtros.removeAllViews()
-        for (k in listOf("YouTube", "TikTok", "", "fav", "local", Catalogos.AUDIUS, Catalogos.RADIO, Catalogos.LIBRE) + listas()) {
+        for (k in listOf(Catalogos.AUDIUS, "YouTube", "TikTok", "", "fav", "local", Catalogos.RADIO, Catalogos.LIBRE) + listas()) {
             val nombre = when (k) {
-                Catalogos.AUDIUS -> "Audius · Música libre"
+                Catalogos.AUDIUS -> "Música"
                 "" -> "Explorar"
                 "local" -> "Mi música"
                 "fav" -> "♥ Favoritos"
