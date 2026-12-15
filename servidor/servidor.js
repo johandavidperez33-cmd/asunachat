@@ -310,6 +310,23 @@ function marcarEntregado(uid) {
     }
 }
 const avisoSistema = (chatId, texto) => guardarMensaje(chatId, null, texto, null, 1);
+db.exec('CREATE TABLE IF NOT EXISTS racha_avisos (chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, dia INTEGER NOT NULL, PRIMARY KEY(chat_id,dia))');
+function avisarRachasPendientes() {
+    const hora = new Date(ahora()-5*3600000).getUTCHours();
+    if (hora < 22) return;
+    const dia = diaRacha();
+    const grupos = q('SELECT d.chat_id FROM racha_dias d JOIN chats c ON c.id=d.chat_id LEFT JOIN racha_config rc ON rc.chat_id=c.id WHERE d.dia=? AND d.mensajes>=20 AND c.tipo=? AND COALESCE(rc.activa,1)=1 AND NOT EXISTS (SELECT 1 FROM racha_avisos a WHERE a.chat_id=d.chat_id AND a.dia=?)').all(dia-1,'grupo',dia);
+    for (const g of grupos) {
+        const r = rachaGrupo(g.chat_id);
+        if (!r.activa || r.cumplida || !r.dias) continue;
+        const marca = q('INSERT OR IGNORE INTO racha_avisos VALUES(?,?)').run(g.chat_id,dia);
+        if (!marca.changes) continue;
+        try { avisoSistema(g.chat_id, '🔥 ¡No pierdan su racha! Faltan '+Math.max(0,20-r.mensajes)+' mensajes y '+Math.max(0,3-r.participantes)+' participantes para completar la meta antes de medianoche.'); }
+        catch(e) { q('DELETE FROM racha_avisos WHERE chat_id=? AND dia=?').run(g.chat_id,dia); console.error('Aviso de racha:',e.message); }
+    }
+}
+setInterval(() => { try { avisarRachasPendientes(); } catch(e) { console.error('Rachas:',e.message); } },60000).unref();
+
 
 function chatParaApp(chat, uid) {
     const yo = miembro(chat.id, uid);
