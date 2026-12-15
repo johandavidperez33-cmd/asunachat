@@ -13,14 +13,15 @@ grep -zqx 'PUERTO=8200' "/proc/$pid/environ"
 db=/var/lib/asunachat/asunachat.db
 [[ -s "$db" && -f servidor.js && ! -L servidor.js ]]
 antiguo=de54d666ed7e17aa7f3c3742116ad4f735757b836768cdb0cac1bbe23ead22b7
-nuevo=6e77f1f5629bbdc7b3f59c91627d5361a2be41b374f0e7119b990b76c64c077f
+anterior=6e77f1f5629bbdc7b3f59c91627d5361a2be41b374f0e7119b990b76c64c077f
+nuevo=c6266226c8fd4e12cee2125638f621cfae9e963bf9d33872c7ef3c744d5c8b77
 actual=$(sha256sum servidor.js | cut -d' ' -f1)
 if [[ $actual == "$nuevo" ]]; then echo "Ya instalado"; exit 0; fi
-[[ $actual == "$antiguo" ]] || { echo "Versión diferente o cambios locales. Sin modificaciones."; exit 1; }
+[[ $actual == "$antiguo" || $actual == "$anterior" || $actual == "e9626a12bcf3d763f1a0a058b81b683d51b4d864a5d87996082b1b84936caf3d" ]] || { echo "Versión diferente o cambios locales. Sin modificaciones."; exit 1; }
 respaldo=$(mktemp -d /var/backups/asunachat.XXXXXXXX)
 echo "Respaldo en $respaldo"
 cp -p servidor.js "$respaldo/servidor.js"
-curl -fsSL --max-time 60 https://raw.githubusercontent.com/johandavidperez33-cmd/asunachat/c5595546534b05e4ac7068344764e1d804b69ed5/servidor/servidor.js -o "$respaldo/nuevo.js"
+curl -fsSL --max-time 60 https://raw.githubusercontent.com/johandavidperez33-cmd/asunachat/2c3328d22c0be43ee998a0cc816ab097566b6183/servidor/servidor.js -o "$respaldo/nuevo.js"
 echo "$nuevo  $respaldo/nuevo.js" | sha256sum -c -
 node --check "$respaldo/nuevo.js"
 python3 - "$db" "$respaldo/asunachat.db" <<'PY'
