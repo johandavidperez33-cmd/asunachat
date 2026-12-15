@@ -902,12 +902,29 @@ function servidoresICE(uid) {
 }
 // Group call signaling, isolated from private calls. Rooms expire without heartbeats.
 const salasGrupo = new Map();
+function quitarParticipante(sala, id) {
+    sala.gente.delete(id);
+    for (const participante of sala.gente.values()) {
+        participante.cola = participante.cola?.filter(s => s.de !== id);
+    }
+}
+// Libera también las señales de salas abandonadas sin una petición de salida.
+setInterval(() => {
+    const limite = Date.now() - 60000;
+    for (const [chat, sala] of salasGrupo) {
+        for (const [id, participante] of sala.gente) {
+            if (participante.ultimo < limite) quitarParticipante(sala, id);
+        }
+        if (!sala.gente.size) salasGrupo.delete(chat);
+    }
+}, 30000).unref();
+
 function salaGrupo(chatId, uid) {
     const chat = q("SELECT * FROM chats WHERE id=? AND tipo='grupo'").get(chatId);
     if (!chat || !miembro(chatId, uid)) falla(403, 'No perteneces al grupo');
     let sala = salasGrupo.get(chatId);
     if (sala) {
-        for (const [id, t] of sala.gente) if (Date.now()-t > 60000 || !miembro(chatId,id)) sala.gente.delete(id);
+        for (const [id, t] of sala.gente) if (Date.now()-t.ultimo > 60000 || !miembro(chatId,id)) quitarParticipante(sala,id);
         if (!sala.gente.size) { salasGrupo.delete(chatId); sala = null; }
     }
     return sala;
@@ -915,28 +932,42 @@ function salaGrupo(chatId, uid) {
 ruta('POST', '/api/grupollamada/unir', ({yo,cuerpo}) => {
     const chatId = Number(cuerpo.chat);
     let sala = salaGrupo(chatId,yo.id);
-    if (!sala) { sala = {video: !!cuerpo.video, gente: new Map(), id: crypto.randomUUID()}; salasGrupo.set(chatId,sala); }
+    if (!sala) { sala = {video: !!cuerpo.video, gente: new Map(), secuencia: 0, id: crypto.randomUUID()}; salasGrupo.set(chatId,sala); }
     if (!sala.gente.has(yo.id) && sala.gente.size >= 8) falla(409,'Llamada llena');
-    sala.gente.set(yo.id,Date.now());
+    if (sala.gente.has(yo.id)) quitarParticipante(sala, yo.id);
+    sala.gente.set(yo.id, {ultimo: Date.now(), cola: cuerpo.confirmar === true ? [] : null});
     return {id:sala.id, video:sala.video, participantes:[...sala.gente.keys()], ice:servidoresICE(yo.id)};
 });
 ruta('POST', '/api/grupollamada/estado', ({yo,cuerpo}) => {
     const sala = salaGrupo(Number(cuerpo.chat),yo.id);
     if (!sala) return {activa:false};
-    if (sala.gente.has(yo.id) && cuerpo.id === sala.id) sala.gente.set(yo.id,Date.now());
+    const participante = sala.gente.get(yo.id);
+    if (cuerpo.id === sala.id && participante) {
+        participante.ultimo = Date.now();
+        if (participante.cola) {
+            const recibido = Number.isSafeInteger(cuerpo.recibido) ? cuerpo.recibido : 0;
+            participante.cola = participante.cola.filter(s => s.numero > recibido);
+            return {activa:true,id:sala.id,video:sala.video,participantes:[...sala.gente.keys()],senales:participante.cola};
+        }
+    }
     return {activa:true,id:sala.id,video:sala.video,participantes:[...sala.gente.keys()]};
 });
 ruta('POST', '/api/grupollamada/senal', ({yo,cuerpo}) => {
     const chat = Number(cuerpo.chat), para = Number(cuerpo.para), sala = salaGrupo(chat,yo.id);
     if (!sala || sala.id !== cuerpo.id || !sala.gente.has(yo.id) || !sala.gente.has(para) || para === yo.id) falla(403,'Participante no disponible');
     if (!cuerpo.datos || JSON.stringify(cuerpo.datos).length > 100000) falla(400,'Señal inválida');
-    avisar(para,{tipo:'senal_grupo',chat,sala:sala.id,de:yo.id,datos:cuerpo.datos});
+    // Los clientes anteriores siguen recibiendo las señales por SSE.
+    const cola = sala.gente.get(para).cola;
+    if (cola) {
+        if (cola.length >= 256 || JSON.stringify(cola).length > 512000) falla(429,'Demasiadas señales pendientes');
+        cola.push({numero: ++sala.secuencia, de:yo.id, datos:cuerpo.datos});
+    } else avisar(para,{tipo:'senal_grupo',chat,sala:sala.id,de:yo.id,datos:cuerpo.datos});
     return {ok:true};
 });
 ruta('POST', '/api/grupollamada/salir', ({yo,cuerpo}) => {
     const chat = Number(cuerpo.chat), sala = salaGrupo(chat,yo.id);
     if (sala && sala.id === cuerpo.id) {
-        sala.gente.delete(yo.id);
+        quitarParticipante(sala, yo.id);
         if (!sala.gente.size) salasGrupo.delete(chat);
     }
     return {ok:true};

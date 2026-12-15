@@ -104,7 +104,7 @@ class GrupoLlamadaActivity : Activity() {
         if(r==91) { if(g.isNotEmpty() && g.all { it==PackageManager.PERMISSION_GRANTED }) join() else finish() }
     }
     private fun join() {
-        Api.enFondoSimple({ Api.post("/api/grupollamada/unir","chat" to chat,"video" to video) },error={ m -> h.post { status.text=if(m.contains("No existe",true)) "Llamadas grupales aún no disponibles en el servidor" else m } }) { r -> h.post {
+        Api.enFondoSimple({ Api.post("/api/grupollamada/unir","chat" to chat,"video" to video,"confirmar" to true) },error={ m -> h.post { status.text=if(m.contains("No existe",true)) "Llamadas grupales aún no disponibles en el servidor" else m } }) { r -> h.post {
             if(closed) { Api.enFondoSimple { Api.post("/api/grupollamada/salir","chat" to chat,"id" to r.optString("id")) }; return@post }
             sala=r.optString("id"); video=r.optBoolean("video")
             try { prepare(r); pending.filter { it.optString("sala")==sala }.forEach { e -> e.optJSONObject("datos")?.let { rtc?.signal(e.optInt("de"),it) } }; pending.clear(); sync(r); poll() }
@@ -220,10 +220,29 @@ class GrupoLlamadaActivity : Activity() {
         tiles.keys.filter { it !in ids }.forEach { removeTile(it) }
         rtc?.sync(Api.miId,ids)
     }
+    private var recibido = 0L
     private fun poll() {
         if(closed)return
-        Api.enFondoSimple({ Api.post("/api/grupollamada/estado","chat" to chat,"id" to sala) },error={ h.postDelayed({poll()},3000) }) { r -> h.post {
-            if(!closed) { if(!r.optBoolean("activa") || r.optString("id")!=sala) finish() else { sync(r); h.postDelayed({poll()},2000) } }
+        Api.enFondoSimple({ Api.post("/api/grupollamada/estado","chat" to chat,"id" to sala,"recibido" to recibido) },error={ h.postDelayed({poll()},3000) }) { r -> h.post {
+            if (closed) return@post
+            val ids = r.optJSONArray("participantes")
+            if (!r.optBoolean("activa") || r.optString("id") != sala || ids == null ||
+                (0 until ids.length()).none { ids.optInt(it) == Api.miId }) {
+                finish()
+                return@post
+            }
+            sync(r)
+            val senales = r.optJSONArray("senales")
+            if (senales != null) {
+                for (i in 0 until senales.length()) {
+                    val evento = senales.getJSONObject(i)
+                    val numero = evento.getLong("numero")
+                    if (numero <= recibido) continue
+                    rtc?.signal(evento.getInt("de"), evento.getJSONObject("datos"))
+                    recibido = numero
+                }
+            }
+            h.postDelayed({ poll() }, if (senales != null && senales.length() > 0) 500L else 2000L)
         } }
     }
     override fun onDestroy() {
