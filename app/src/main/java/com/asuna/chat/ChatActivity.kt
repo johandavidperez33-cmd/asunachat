@@ -612,6 +612,8 @@ open class ChatActivity : Activity() {
                     marco.getChildAt(0).setOnClickListener(escuchar)
                     parlante.setOnClickListener(escuchar)
                 }
+                marco.setOnClickListener { menuGuardado(foto, "Sticker", true) }
+                marco.getChildAt(0).setOnClickListener { menuGuardado(foto, "Sticker", true) }
                 caja.addView(marco)
             } else if (foto != null && m.optBoolean("unaVez")) {
                 val veces = m.optInt("veces", 1).coerceAtLeast(1)
@@ -1628,6 +1630,11 @@ open class ChatActivity : Activity() {
             background = Ui.fondo(0, Ui.dp(context, 17).toFloat()).apply { setStroke(Ui.dp(context, 2), tenue) }
             addView(Ui.icono(context, R.drawable.ic_descargar, tinta, 18), FrameLayout.LayoutParams(Ui.dp(context, 18), Ui.dp(context, 18), Gravity.CENTER)) }
         f.addView(bajarBtn, LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)).apply { leftMargin = Ui.dp(this@ChatActivity, 8) })
+        if (tipo == "audio") f.addView(Ui.texto(this, "⋮", 24f, tinta).apply {
+            setPadding(Ui.dp(context, 8), 0, 0, 0)
+            contentDescription = "Guardar música"
+            setOnClickListener { menuGuardado(a.optString("url"), a.optString("nombre"), false) }
+        })
         fun pintar() { bajarBtn.visibility = if (archivoLocal(a).exists()) View.GONE else View.VISIBLE }
         pintar()
         f.setOnClickListener {
@@ -1638,6 +1645,32 @@ open class ChatActivity : Activity() {
     }
 
     // ---------- ⬇️ Descargas con barra (como WhatsApp) ----------
+    private fun menuGuardado(origen: String, nombre: String, sticker: Boolean) {
+        if (origen.isBlank() || origen.contains("/") || origen.contains("\\")) return
+        val carpeta = java.io.File(filesDir, if (sticker) "stickers_guardados" else "musica_guardada").apply { mkdirs() }
+        val destino = java.io.File(carpeta, origen)
+        val datos = getSharedPreferences("biblioteca_guardada", MODE_PRIVATE)
+        val clave = carpeta.name + ":" + origen
+        fun guardar(titulo: String, favorito: Boolean) {
+            enFondo({
+                if (!destino.isFile) {
+                    val bytes = Api.bytes((if (sticker) "/fotos/" else "/archivos/") + origen)
+                    destino.writeBytes(bytes)
+                }
+                datos.edit().putString(clave, titulo).putBoolean(clave + ":favorito", favorito).apply()
+            }) { Ui.aviso(this, "Guardado") }
+        }
+        val titulo = datos.getString(clave, nombre) ?: nombre
+        val favorito = datos.getBoolean(clave + ":favorito", false)
+        AlertDialog.Builder(this).setTitle(titulo).setItems(arrayOf("Guardar", "Editar nombre", if (favorito) "Quitar de favoritos" else "Añadir a favoritos")) { _, opcion ->
+            when (opcion) {
+                0 -> guardar(titulo, favorito)
+                1 -> Ui.pedirTexto(this, "Editar nombre", "Nombre", titulo) { nuevo -> if (nuevo.isNotBlank()) guardar(nuevo.trim(), favorito) }
+                2 -> guardar(titulo, !favorito)
+            }
+        }.show()
+    }
+
     private fun archivoLocal(a: JSONObject) = java.io.File(java.io.File(cacheDir, "adjuntos").apply { mkdirs() }, a.optString("url"))
     private val bajando = mutableSetOf<String>()
 
