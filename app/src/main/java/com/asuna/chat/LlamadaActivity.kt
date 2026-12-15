@@ -81,6 +81,7 @@ class LlamadaActivity : Activity() {
     private var remotoListo = false
     private val iceEnEspera = mutableListOf<IceCandidate>()
     private var frontal = true
+    private var calidadElegida = 1080
 
     private lateinit var estado: TextView
     private lateinit var tiempo: TextView
@@ -206,7 +207,7 @@ class LlamadaActivity : Activity() {
             botones.addView(boton(R.drawable.ic_video, "Cámara", 0x33FFFFFF) { v ->
                 camaraApagada = !camaraApagada; pistaVideo?.setEnabled(!camaraApagada); cerca.visibility = if (camaraApagada) View.INVISIBLE else View.VISIBLE
                 pintarBoton(v, camaraApagada) }, LinearLayout.LayoutParams(0, -2, 1f))
-            botones.addView(boton(R.drawable.ic_editar, "Filtros", 0x33FFFFFF) { elegirFiltro() }, LinearLayout.LayoutParams(0, -2, 1f))
+            botones.addView(boton(R.drawable.ic_editar, "Más", 0x33FFFFFF) { android.app.AlertDialog.Builder(this).setItems(arrayOf("Calidad de vídeo", "Filtros")) { _, i -> if(i==0) elegirCalidad() else elegirFiltro() }.show() }, LinearLayout.LayoutParams(0, -2, 1f))
             botones.addView(boton(R.drawable.ic_girar, "Girar", 0x33FFFFFF) {
                 camara?.switchCamera(null); frontal = !frontal; ponerVistas() }, LinearLayout.LayoutParams(0, -2, 1f))
         }
@@ -215,6 +216,23 @@ class LlamadaActivity : Activity() {
 
     // ---------- 🎨 Filtros de cámara ----------
     private lateinit var tiraFiltros: android.widget.HorizontalScrollView
+    private fun elegirCalidad() {
+        CalidadLlamada.elegir(this,calidadElegida) { h ->
+            val cam=camara ?: return@elegir
+            val f=CalidadLlamada.formato(this,frontal,h)
+            if(f==null) { Ui.aviso(this,"Formato no disponible"); return@elegir }
+            try {
+                cam.changeCaptureFormat(f.first,f.second,30)
+                calidadElegida=h
+                pc?.senders?.filter { it.track() is VideoTrack }?.forEach { e ->
+                    val p=e.parameters
+                    p.encodings.forEach { it.maxBitrateBps=if(h==2160) 16_000_000 else if(h==1080) 6_000_000 else 3_000_000; it.minBitrateBps=100_000 }
+                    e.parameters=p
+                }
+                Ui.aviso(this,"Captura solicitada: "+f.first+" × "+f.second)
+            } catch(_:Exception) { Ui.aviso(this,"No se pudo cambiar la calidad") }
+        }
+    }
     private fun elegirFiltro() {
         if (tiraFiltros.visibility == View.VISIBLE) { tiraFiltros.animate().alpha(0f).translationY(30f).setDuration(160).withEndAction { tiraFiltros.visibility = View.GONE }.start(); return }
         val fila = LinearLayout(this)
