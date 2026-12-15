@@ -300,31 +300,43 @@ open class ChatActivity : Activity() {
         }
         panel.addView(header)
         panel.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
-        dialog.setContentView(panel)
         val chatRoot = findViewById<View>(android.R.id.content)
         val maxHeight = chatRoot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
         val middle = (maxHeight * 0.65f).toInt()
+        val offset = (maxHeight - middle).toFloat()
+        val contenedor = FrameLayout(this).apply {
+            clipChildren = true
+            addView(panel, FrameLayout.LayoutParams(-1, maxHeight))
+            setOnClickListener { dialog.dismiss() }
+        }
+        panel.isClickable = true
+        dialog.setContentView(contenedor)
         var initialY = 0f
-        var initialHeight = middle
+        var initialOffset = offset
+        fun ajustar(destino: Float, cerrar: Boolean = false) {
+            panel.animate().cancel()
+            panel.animate().translationY(destino).setDuration(280)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.7f))
+                .withEndAction { if (cerrar) dialog.dismiss() }.start()
+        }
         handle.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
+                    panel.animate().cancel()
                     initialY = event.rawY
-                    initialHeight = dialog.window?.attributes?.height ?: middle
+                    initialOffset = panel.translationY
                     true
                 }
                 android.view.MotionEvent.ACTION_MOVE -> {
-                    val height = (initialHeight + initialY - event.rawY).toInt().coerceIn(dp(120).coerceAtMost(maxHeight), maxHeight)
-                    dialog.window?.setLayout(-1, height)
+                    panel.translationY = (initialOffset + event.rawY - initialY).coerceIn(0f, maxHeight.toFloat())
                     true
                 }
-                android.view.MotionEvent.ACTION_UP -> {
-                    val height = dialog.window?.attributes?.height ?: middle
-                    if (height < maxHeight * 0.30f) dialog.dismiss()
-                    else dialog.window?.setLayout(-1, if (height > maxHeight * 0.82f) maxHeight else middle)
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    val y = panel.translationY
+                    if (y > maxHeight * 0.70f) ajustar(maxHeight.toFloat(), true)
+                    else ajustar(if (y < offset * 0.5f) 0f else offset)
                     true
                 }
-                android.view.MotionEvent.ACTION_CANCEL -> true
                 else -> false
             }
         }
@@ -340,13 +352,13 @@ open class ChatActivity : Activity() {
             setGravity(Gravity.BOTTOM)
             addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0.35f)
-            setLayout(-1, middle)
+            setLayout(-1, maxHeight)
         }
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             chatRoot.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(8).toFloat(), dp(8).toFloat(), android.graphics.Shader.TileMode.CLAMP))
         }
-        panel.translationY = middle.toFloat()
-        panel.animate().translationY(0f).setDuration(260).start()
+        panel.translationY = maxHeight.toFloat()
+        ajustar(offset)
         web.loadUrl(url)
     }
 
