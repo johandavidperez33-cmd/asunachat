@@ -2063,19 +2063,13 @@ class FilaDeslizable(c: android.content.Context, private val alResponder: () -> 
 }
 
 private class BotonMenuFuego(ctx: android.content.Context) : android.widget.TextView(ctx) {
-    private val dp = resources.displayMetrics.density
-    private val tinta = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    private val llama = android.graphics.Path()
-    private val marco = android.graphics.RectF()
-    private var fase = 1f
-    private val encendido = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 1900L
-        interpolator = android.view.animation.LinearInterpolator()
-        addUpdateListener {
-            fase = it.animatedValue as Float
-            invalidate()
-        }
-    }
+    private val d = resources.displayMetrics.density
+    private val brush = android.graphics.Paint(3)
+    private val panel = android.graphics.Path()
+    private val corners = android.graphics.Path()
+    private val boundsF = android.graphics.RectF()
+    private var fondo: android.graphics.Shader? = null
+    private val visibleArea = android.graphics.Rect()
 
     init {
         text = "Abrir menú"
@@ -2083,79 +2077,122 @@ private class BotonMenuFuego(ctx: android.content.Context) : android.widget.Text
         setTextColor(Color.WHITE)
         textSize = 16f
         typeface = android.graphics.Typeface.DEFAULT_BOLD
-        letterSpacing = 0.035f
-        minimumHeight = (56 * dp).toInt()
-        minimumWidth = (164 * dp).toInt()
-        setPadding((40 * dp).toInt(), (10 * dp).toInt(), (22 * dp).toInt(), (10 * dp).toInt())
-        setShadowLayer(2 * dp, 0f, dp, 0x99000000.toInt())
+        minimumHeight = (64*d).toInt()
+        minimumWidth = (196*d).toInt()
+        setPadding((32*d).toInt(), (8*d).toInt(), (32*d).toInt(), (19*d).toInt())
+        setShadowLayer(3*d, 0f, d, Color.BLACK)
         isFocusable = true
     }
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        if (android.animation.ValueAnimator.areAnimatorsEnabled()) encendido.start()
-    }
-
-    override fun onDetachedFromWindow() {
-        encendido.cancel()
-        fase = 1f
-        super.onDetachedFromWindow()
-    }
-
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        marco.set(3 * dp, 5 * dp, w - 3 * dp, h - 5 * dp)
-        tinta.shader = android.graphics.LinearGradient(0f, marco.top, 0f, marco.bottom,
-            intArrayOf(0xFFE32429.toInt(), 0xFFAF0014.toInt(), 0xFF70000F.toInt()),
-            null, android.graphics.Shader.TileMode.CLAMP)
+        super.onSizeChanged(w,h,oldw,oldh)
+        val x = w.toFloat()
+        val y = h.toFloat()
+        boundsF.set(5*d, 6*d, x-5*d, y-6*d)
+        fondo = android.graphics.LinearGradient(0f, 6*d, 0f, y-6*d,
+            intArrayOf(0xffbd0917.toInt(), 0xff59000a.toInt(), 0xff260006.toInt(), 0xff690400.toInt()),
+            floatArrayOf(0f,0.15f,0.62f,1f), android.graphics.Shader.TileMode.CLAMP)
+        panel.rewind()
+        panel.moveTo(15*d,6*d)
+        panel.lineTo(x-15*d,6*d)
+        panel.lineTo(x-5*d,16*d)
+        panel.lineTo(x-5*d,y-16*d)
+        panel.lineTo(x-15*d,y-6*d)
+        panel.lineTo(15*d,y-6*d)
+        panel.lineTo(5*d,y-16*d)
+        panel.lineTo(5*d,16*d)
+        panel.close()
+        corners.rewind()
+        for (sx in listOf(1,-1)) for (sy in listOf(1,-1)) {
+            val ax = if (sx == 1) 0f else x
+            val ay = if (sy == 1) 0f else y
+            corners.moveTo(ax+sx*31*d,ay+sy*4*d)
+            corners.lineTo(ax+sx*14*d,ay+sy*4*d)
+            corners.lineTo(ax+sx*3*d,ay+sy*15*d)
+            corners.lineTo(ax+sx*3*d,ay+sy*21*d)
+        }
     }
 
-    private fun fuego(c: android.graphics.Canvas, x: Float, y: Float, r: Float, h: Float, giro: Float, color: Int) {
-        llama.rewind()
-        llama.moveTo(x, y)
-        llama.cubicTo(x-r*1.6f, y, x-r, y-h*0.45f, x-r*0.65f, y-h*0.62f)
-        llama.quadTo(x-r*0.55f, y-h*0.32f, x, y-h)
-        llama.cubicTo(x+giro, y-h*0.63f, x+r*1.9f, y, x, y)
-        llama.close()
-        tinta.color = color
-        c.drawPath(llama, tinta)
+    private fun trazo(c: android.graphics.Canvas, p: android.graphics.Path, ancho: Float, color: Int) {
+        brush.style = android.graphics.Paint.Style.STROKE
+        brush.strokeWidth = ancho*d
+        brush.color = color
+        c.drawPath(p,brush)
     }
 
     override fun onDraw(c: android.graphics.Canvas) {
-        val radio = 17 * dp
-        val calor = minOf(1f, fase * 5f, (1f - fase) * 2f)
-        val fondo = tinta.shader
-        tinta.shader = null
-        tinta.color = Color.argb(38 + (100 * calor).toInt(), 255, 14, 20)
-        c.drawRoundRect(0f, 2 * dp, width.toFloat(), height - 2 * dp, radio + 3 * dp, radio + 3 * dp, tinta)
-        tinta.color = Color.WHITE
-        tinta.shader = fondo
-        c.drawRoundRect(marco, radio, radio, tinta)
-        tinta.shader = null
-        val n = (marco.width() / (10 * dp)).toInt().coerceAtLeast(1)
-        if (calor > 0f) for (i in 1 until n) {
-            val onda = kotlin.math.sin(fase * 24f + i * 3.7f)
-            val x = marco.left + marco.width() * i / n
-            val alto = (9f + 5f * onda) * calor * dp
-            val y = marco.bottom - if (i == 1 || i == n-1) 4 * dp else dp
-            fuego(c, x, y, 6 * dp, alto, onda * 6 * dp, Color.argb((220 * calor).toInt(), 255, 29, 7))
-            fuego(c, x, y, 3 * dp, alto * 0.6f, 2 * dp, Color.argb((195 * calor).toInt(), 255, 123, 45))
-        }
-        tinta.style = android.graphics.Paint.Style.STROKE
-        tinta.strokeWidth = if (isFocused) 2 * dp else dp
-        tinta.color = if (isFocused) Color.WHITE else 0xFFFF594D.toInt()
-        c.drawRoundRect(marco, radio, radio, tinta)
-        tinta.style = android.graphics.Paint.Style.FILL
-        val x = width / 2f - (layout?.getLineWidth(0) ?: 0f) / 2f - 11 * dp
-        val y = height / 2f + 10 * dp
-        fuego(c, x, y, 8 * dp, (21 + 4 * calor) * dp, 8 * dp, 0xFFFFB276.toInt())
-        fuego(c, x, y, 4 * dp, 12 * dp, 3 * dp, Color.WHITE)
-        if (isPressed) {
-            tinta.color = 0x44000000
-            c.drawRoundRect(marco, radio, radio, tinta)
-        }
-        tinta.color = Color.WHITE
-        tinta.shader = fondo
+        val animar = android.animation.ValueAnimator.areAnimatorsEnabled() && isShown &&
+            windowVisibility == View.VISIBLE && getLocalVisibleRect(visibleArea)
+        val frame = if (animar) android.os.SystemClock.uptimeMillis()/40L else 0L
+        brush.style = android.graphics.Paint.Style.FILL
+        brush.color = Color.WHITE
+        brush.shader = fondo
+        c.drawPath(panel,brush)
+        brush.shader = null
+        c.save()
+        c.clipPath(panel)
+        c.drawBitmap(fuego(frame), null, boundsF, brush)
+        if (isPressed) c.drawColor(0x55ff3020)
+        c.restore()
+        trazo(c,panel,1f,0xffff1424.toInt())
+        trazo(c,panel,0.4f,0xffffb1a6.toInt())
+        trazo(c,corners,7f,0x42ff0011)
+        trazo(c,corners,4f,0xafff0011.toInt())
+        trazo(c,corners,2.6f,Color.RED)
+        trazo(c,corners,if (isFocused) 2f else 1.2f,Color.WHITE)
         super.onDraw(c)
+        if (animar) postInvalidateDelayed(40L)
+    }
+
+    // Una textura compartida por todos los botones visibles, calculada solo al dibujar.
+    private companion object {
+        const val W = 256
+        const val H = 58
+        val mapa = android.graphics.Bitmap.createBitmap(W,H,android.graphics.Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(W*H)
+        var ultimo = -1L
+        val azar = java.util.Random(11)
+        val tabla = FloatArray(65536) { azar.nextFloat() }
+        fun ruido(x: Float, y: Float): Float {
+            val a = x.toInt()
+            val b = y.toInt()
+            val u = x-a
+            val v = y-b
+            val i = ((b and 255) shl 8) + (a and 255)
+            val j = (i+256) and 65535
+            val l = tabla[i]*(1-u)+tabla[(i+1) and 65535]*u
+            val m = tabla[j]*(1-u)+tabla[(j+1) and 65535]*u
+            return l+(m-l)*v
+        }
+        val paleta = IntArray(256) { i ->
+            Color.argb((i*3).coerceAtMost(255),255,(i*1.45f-65).toInt().coerceIn(0,255),
+                (i*3-570).coerceIn(0,255))
+        }
+        fun fuego(frame: Long): android.graphics.Bitmap {
+            if (frame == ultimo) return mapa
+            ultimo = frame
+            val t = (frame % 4096L)/16f
+            for (x in 0 until W) {
+                val borde = (1f-minOf(x,W-1-x)/57f).coerceAtLeast(0f)
+                val escala = 13f+29f*borde*borde
+                val base = 0.63f+0.72f*ruido(x/13f,t)
+                for (y in 0 until H) {
+                    val k = (H-1-y)*W+x
+                    val z = y/escala
+                    if (z > 1.55f) { pixels[k] = 0; continue }
+                    val v = y/13f+3*t
+                    val u = 16f+x/10f
+                    val giro = ruido(u,v)-0.5f
+                    val f = u+giro*(1.1f+z*2f)
+                    val r = ruido(f*2,v*1.5f)+0.38f*ruido(f*5,v*4)+0.14f*ruido(f*11,v*8)
+                    val hilo = kotlin.math.abs(r-0.74f)
+                    val brillo = (1f-5f*hilo).coerceAtLeast(0f)
+                    val calor = (base-z*1.16f)*0.74f+brillo*0.55f-hilo*0.8f
+                    pixels[k] = paleta[(calor*204).toInt().coerceIn(0,255)]
+                }
+            }
+            mapa.setPixels(pixels,0,W,0,0,W,H)
+            return mapa
+        }
     }
 }
