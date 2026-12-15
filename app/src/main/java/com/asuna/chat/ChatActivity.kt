@@ -26,40 +26,58 @@ open class ChatActivity : Activity() {
     private var participantes = org.json.JSONArray()
     private lateinit var arroba: TextView
 
+    private var sugerenciasMencion: ScrollView? = null
     private fun mencionar() {
+        val pos = campo.selectionStart.coerceIn(0, campo.length())
+        val previo = campo.text.take(pos)
+        if (!Regex("(?:^|\\s)@[a-zA-Z0-9_.]*$").containsMatchIn(previo)) {
+            campo.text.insert(pos, if (pos > 0 && !previo.last().isWhitespace()) " @" else "@")
+        }
+        campo.requestFocus()
+        actualizarMenciones()
+    }
+
+    private fun actualizarMenciones() {
+        val panel = sugerenciasMencion ?: return
+        val pos = campo.selectionStart.coerceIn(0, campo.length())
+        val token = Regex("(?:^|\\s)@([a-zA-Z0-9_.]*)$").find(campo.text.take(pos))
+        if (chat.optString("tipo") != "grupo" || token == null) {
+            panel.visibility = View.GONE
+            return
+        }
+        val consulta = token.groupValues[1]
+        val opciones = panel.getChildAt(0) as LinearLayout
+        opciones.removeAllViews()
         val gente = (0 until participantes.length()).map { participantes.getJSONObject(it) }
-            .filter { it.optInt("id") != Api.miId }
-        val opciones = Ui.columna(this, 0)
-        val filas = mutableListOf<View>()
-        val usuarios = listOf("todos") + gente.map { it.optString("usuario") }
-        usuarios.forEachIndexed { i, usuario ->
-            val persona = gente.getOrNull(i - 1)
-            val nombre = persona?.optString("nombre") ?: "Todo el grupo"
-            val fila = Ui.opcion(this, nombre, "@$usuario", if (i == 0) "@" else nombre,
-                persona?.optString("foto"), marcado = false, radio = false) { vista ->
-                if (vista.isSelected) {
-                    // @todos y la selección individual son excluyentes.
-                    if (i == 0) filas.drop(1).filter { it.isSelected }.forEach { Ui.marcarOpcion(it, false) }
-                    else Ui.marcarOpcion(filas.first(), false)
+            .filter { it.optInt("id") != Api.miId && it.optString("usuario").isNotBlank() }
+        val candidatos = listOf(JSONObject().put("usuario", "todos").put("nombre", "Todo el grupo")) + gente
+        val filtrados = candidatos.filter { it.optString("usuario").contains(consulta, true) || it.optString("nombre").contains(consulta, true) }
+        for (persona in filtrados) {
+            val usuario = persona.optString("usuario")
+            val nombre = persona.optString("nombre")
+            val fila = Ui.fila(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(Ui.dp(context, 10), Ui.dp(context, 4), Ui.dp(context, 10), Ui.dp(context, 4))
+                addView(Ui.avatar(context, 30, if (usuario == "todos") "@" else nombre, persona.optString("foto").takeIf { it.isNotBlank() && it != "null" }), LinearLayout.LayoutParams(Ui.dp(context, 30), Ui.dp(context, 30)))
+                addView(Ui.columna(context, 0).apply {
+                    setPadding(Ui.dp(context, 10), 0, 0, 0)
+                    addView(Ui.texto(context, nombre, 14f, Ui.TEXTO, true).apply { maxLines = 1 })
+                    addView(Ui.texto(context, "@$usuario", 11f, 0xFF4295FF.toInt()).apply { maxLines = 1 })
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                setOnClickListener {
+                    val desde = pos - consulta.length - 1
+                    if (desde >= 0 && pos <= campo.length()) {
+                        val nuevo = "@$usuario "
+                        campo.text.replace(desde, pos, nuevo)
+                        campo.setSelection(desde + nuevo.length)
+                    }
+                    panel.visibility = View.GONE
                 }
             }
-            fila.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4))
-            filas.add(fila)
-            opciones.addView(fila)
+            opciones.addView(fila, LinearLayout.LayoutParams(-1, Ui.dp(this, 46)))
         }
-        val lista = ScrollView(this).apply { addView(opciones) }
-        val ventana = Ui.dialogo(this, "Mencionar", lista, "Insertar", alPrimario = {
-            val elegidos = usuarios.filterIndexed { i, _ -> filas[i].isSelected }
-            if (elegidos.isNotEmpty()) {
-                val pos = campo.selectionStart.coerceAtLeast(0)
-                val desde = if (pos > 0 && campo.text[pos - 1] == '@') pos - 1 else pos
-                val t = Menciones.insertar(campo.text.toString(), pos, elegidos)
-                campo.text.replace(desde, pos, t)
-                campo.requestFocus()
-                campo.setSelection(desde + t.length)
-            }
-        }, subtitulo = "Elige a quién avisar", alto = minOf(220, (usuarios.size * 54).coerceAtLeast(54)))
-        ventana.window?.setLayout((resources.displayMetrics.widthPixels * 0.84f).toInt(), -2)
+        panel.layoutParams = panel.layoutParams.apply { height = Ui.dp(this, minOf(184, filtrados.size * 46)) }
+        panel.visibility = if (filtrados.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private lateinit var titulo: TextView
@@ -164,6 +182,7 @@ open class ChatActivity : Activity() {
         campo.setOnFocusChangeListener { _, f -> if (f) cerrarPanel() }
         campo.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) {
+                campo.post { actualizarMenciones() }
                 if (::iconoEnviar.isInitialized) iconoEnviar.setImageResource(if (s.isNullOrBlank()) R.drawable.ic_mic else R.drawable.ic_enviar)
                 val t2 = System.currentTimeMillis()
                 if (!s.isNullOrBlank() && t2 - ultimoEscribiendo > 3000) { ultimoEscribiendo = t2; Thread { try { Api.post("/api/chats/$chatId/escribiendo") } catch (_: Exception) {} }.start() }
@@ -207,6 +226,11 @@ open class ChatActivity : Activity() {
         }
         abajo.addView(cajaGrabando, abajo.indexOfChild(cajaCampo) + 1, LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f))
         this.cajaCampo = cajaCampo
+        sugerenciasMencion = ScrollView(this).apply {
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 18).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x30FFFFFF) }
+            clipToOutline = true; elevation = Ui.dp(context, 5).toFloat(); visibility = View.GONE
+            addView(Ui.columna(context, 0))
+        }.also { col.addView(it, LinearLayout.LayoutParams(-1, 0).apply { setMargins(Ui.dp(this@ChatActivity, 36), 0, Ui.dp(this@ChatActivity, 48), Ui.dp(this@ChatActivity, 3)) }) }
         col.addView(abajo)
         barraEscribir = abajo
         // 🔒 Grupo donde solo los admins envían: en vez de la caja de texto sale este aviso
