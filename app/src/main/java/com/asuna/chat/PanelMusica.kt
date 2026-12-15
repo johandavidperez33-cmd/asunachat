@@ -186,6 +186,37 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         }
         buscar.doAfterTextChanged { actualizar() }
         addView(buscar)
+        addView(accion("▶ Buscar en YouTube") {
+            if (ServicioMusica.enLlamada) {
+                Ui.aviso(a, "Termina la llamada para escuchar música")
+            } else {
+                cerrarVideo()
+                ServicioMusica.interrumpir()
+                val consulta = buscar.text.toString().trim()
+                val web = android.webkit.WebView(a)
+                web.settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    mediaPlaybackRequiresUserGesture = true
+                }
+                web.webViewClient = object : android.webkit.WebViewClient() {
+                    override fun shouldOverrideUrlLoading(v: android.webkit.WebView, req: android.webkit.WebResourceRequest): Boolean {
+                        val u = req.url
+                        return u.scheme != "https" || (req.isForMainFrame && u.host !in setOf("m.youtube.com", "www.youtube.com", "youtube.com", "consent.youtube.com", "consent.google.com"))
+                    }
+                }
+                web.webChromeClient = android.webkit.WebChromeClient()
+                val d = android.app.AlertDialog.Builder(a).setTitle("YouTube · Asuna Music")
+                    .setView(web).setPositiveButton("Cerrar", null).create()
+                d.setOnDismissListener { web.stopLoading(); (web.parent as? android.view.ViewGroup)?.removeView(web); web.destroy() }
+                d.show()
+                d.window?.setLayout(-1, (a.resources.displayMetrics.heightPixels * 0.85).toInt())
+                web.loadUrl(if (consulta.isBlank()) "https://m.youtube.com/" else "https://m.youtube.com/results?search_query=" + android.net.Uri.encode(consulta))
+            }
+        })
         addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(filtros) })
         scroll.addHeaderView(resultados, null, false)
         scroll.divider = null
