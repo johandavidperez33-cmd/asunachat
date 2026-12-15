@@ -1860,7 +1860,22 @@ open class ChatActivity : Activity() {
 
     private fun enviarSticker(id: String) {
         val resp = respondeA; responder(null)
-        enFondo({
+        val temporal = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, 4) }
+            addView(FrameLayout(context).apply {
+                addView(ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setImageBitmap(Stickers.imagen(context, id))
+                }, FrameLayout.LayoutParams(-1, -1))
+                addView(ProgressBar(context).apply {
+                    indeterminateTintList = android.content.res.ColorStateList.valueOf(Ui.TEXTO)
+                }, FrameLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20), Gravity.BOTTOM or Gravity.END))
+            }, LinearLayout.LayoutParams(Ui.dp(context, 150), Ui.dp(context, 150)))
+        }
+        lista.addView(temporal); bajar()
+        Thread {
+            try {
             val img = Stickers.bytes(this, id)
             val nombre = id.removePrefix("local:")
             val sonido = java.io.File(java.io.File(filesDir, "stickers_audio"), nombre)
@@ -1874,8 +1889,12 @@ open class ChatActivity : Activity() {
                 Api.subir("archivo", { f.inputStream() }, f.length(), it.optString("nombre", "audio.mp3"), it.optString("mime", "audio/mpeg"))
             }
             val fotoId = tareaFoto.get()
-            Api.post("/api/chats/$chatId/mensajes", "foto_subida" to fotoId, "archivo_subida" to audioId, "sticker" to true, "tipo" to "audio", "responde_a" to (if (resp > 0) resp else null))
-        }) { r -> agregar(r.getJSONObject("mensaje")); bajar() }
+            val r = Api.post("/api/chats/$chatId/mensajes", "foto_subida" to fotoId, "archivo_subida" to audioId, "sticker" to true, "tipo" to "audio", "responde_a" to (if (resp > 0) resp else null))
+            runOnUiThread { lista.removeView(temporal); agregar(r.getJSONObject("mensaje")); bajar() }
+            } catch (e: Exception) {
+                runOnUiThread { lista.removeView(temporal); Ui.aviso(this, e.message ?: "No se pudo enviar el sticker") }
+            }
+        }.start()
     }
 
     private var turnoAudio = 0
@@ -2335,7 +2354,7 @@ private class StickerAsunaView(ctx: android.content.Context, private val foto: S
     init {
         scaleType = ScaleType.FIT_CENTER
         contentDescription = "Sticker"
-        setImageResource(android.R.drawable.ic_menu_gallery)
+        setImageDrawable(null)
         if (android.os.Build.VERSION.SDK_INT >= 28 && foto.endsWith(".webp", true)) {
             cargarWebp()
         } else {
