@@ -422,6 +422,31 @@ open class ChatActivity : Activity() {
         web.loadUrl(url)
     }
 
+    private fun verRacha(): Unit {
+        enFondo({ Api.get("/api/chats/$chatId").getJSONObject("chat") }) { grupo ->
+            val r = grupo.optJSONObject("racha")
+            if (r == null) { Ui.aviso(this, "Actualiza el servidor para activar las rachas"); return@enFondo }
+            val c = Ui.columna(this)
+            c.addView(Ui.texto(this, grupo.optString("nombre"), 18f, Color.WHITE, true))
+            c.addView(Ui.texto(this, "Racha del grupo", 14f, Ui.GRIS).apply { gravity = Gravity.CENTER })
+            c.addView(Ui.texto(this, "🔥 ${r.optInt("dias")} días", 34f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
+            c.addView(Ui.texto(this, "Récord: ${r.optInt("record")} días consecutivos", 13f, Ui.GRIS).apply { gravity = Gravity.CENTER })
+            val n = r.optInt("mensajes")
+            c.addView(Ui.texto(this, "Actividad de hoy · $n/20 mensajes", 15f, Color.WHITE))
+            val progreso = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 20; progress = n.coerceIn(0,20)
+                progressTintList = android.content.res.ColorStateList.valueOf(0xFFFF963F.toInt())
+            }
+            c.addView(progreso, LinearLayout.LayoutParams(-1, Ui.dp(this, 12)))
+            c.addView(Ui.texto(this, "${r.optInt("participantes")}/3 participantes", 13f, Ui.GRIS))
+            c.addView(Ui.texto(this, if (!r.optBoolean("activa")) "Racha desactivada" else if (r.optBoolean("cumplida")) "¡Racha de hoy completada!" else "Faltan ${(20-n).coerceAtLeast(0)} mensajes y ${(3-r.optInt("participantes")).coerceAtLeast(0)} participantes.", 13f, Ui.GRIS))
+            val admin = grupo.optString("rol") == "admin"
+            Ui.dialogo(this, "🔥 Racha del grupo", c, if (admin) if (r.optBoolean("activa")) "Desactivar" else "Activar" else null, "Cerrar", alPrimario = {
+                enFondo({ Api.post("/api/chats/$chatId/racha", "activa" to !r.optBoolean("activa")) }) { cargarInfo(); verRacha() }
+            })
+        }
+    }
+
     private fun menuChat(ancla: View) {
         val grupo = chat.optString("tipo") == "grupo"
         val ops = mutableListOf(
@@ -436,6 +461,7 @@ open class ChatActivity : Activity() {
                 if (on) mensajes.values.toList().forEach { mm -> if (mm.optJSONObject("de")?.optInt("id") != Api.miId && mm.optString("texto").isNotEmpty()) traducir(mm, avisar = false) }
             },
             AccionesChat.Op(R.drawable.ic_vaciar, "Vaciar chat", true) { AccionesChat.vaciar(this, chatId) { cargarMensajes() } })
+        if (grupo) ops.add(AccionesChat.Op(R.drawable.ic_info, "🔥 Racha del grupo") { verRacha() })
         ops.add(AccionesChat.Op(R.drawable.ic_reportar, if (grupo) "Reportar grupo" else "Reportar", true) {
             val o = chat.optJSONObject("otro")
             if (grupo || o == null) AccionesChat.reportar(this, "grupo", chatId, chat.optString("nombre")) else AccionesChat.reportar(this, "usuario", o.optInt("id"), o.optString("nombre"))
@@ -469,6 +495,7 @@ open class ChatActivity : Activity() {
         barraEscribir?.visibility = if (bloqueado) View.GONE else View.VISIBLE
         avisoSoloAdmins?.visibility = if (bloqueado) View.VISIBLE else View.GONE
         titulo.text = Ui.conInsignia(this, chat.optString("nombre"), chat.optJSONObject("otro")?.takeIf { chat.optString("tipo") != "grupo" }, titulo.textSize / resources.displayMetrics.scaledDensity)
+        chat.optJSONObject("racha")?.takeIf { it.optBoolean("activa") }?.let { titulo.append(" 🔥 ${it.optInt("dias")}") }
         fotoBarra.removeAllViews()
         fotoBarra.addView(Ui.avatar(this, 40, chat.optString("nombre"), chat.optString("foto").ifEmpty { null }))
         chat.optJSONObject("otro")?.takeIf { chat.optString("tipo") != "grupo" }?.let { o ->
