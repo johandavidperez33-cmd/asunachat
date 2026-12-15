@@ -1131,11 +1131,15 @@ class MainActivity : Activity() {
 
     private fun vacio(t: String) = Ui.texto(this, t, 15f, 0xFFBBBBBB.toInt()).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 30), Ui.dp(context, 60), Ui.dp(context, 30), 0) }
 
-    private fun menuNuevo() = Ui.hojaCirculos(this, listOf(
+    private fun menuNuevo() {
+        enFondo({ Api.get("/api/solicitudes-mensaje").getJSONArray("solicitudes").length() }) { pendientes ->
+            Ui.hojaCirculos(this, listOf(
         Triple(R.drawable.ic_chat, "Descubrir personas") { nuevoChat() },
-        Triple(R.drawable.ic_chat, "Solicitudes de mensajes") { solicitudesMensajes() },
+        Triple(R.drawable.ic_chat, (if (pendientes > 0) "Solicitudes ($pendientes)" else "Solicitudes de mensajes")) { solicitudesMensajes() },
         Triple(R.drawable.ic_grupo, "Nuevo grupo") { nuevoGrupo() },
         Triple(R.drawable.ic_link, "Unirme con enlace") { unirse() }))
+        }
+    }
 
     private fun nuevoChat() {
         val col = Ui.columna(this)
