@@ -224,6 +224,8 @@ function puedeVerEstados(dueno, quien) {
 function privadoEntre(a, b) {
     const clave = [a, b].sort((x, y) => x - y).join('-');
     let chat = q('SELECT * FROM chats WHERE clave_privado = ?').get(clave);
+    if (!sinBloqueo(yo.id, otro.id)) falla(403, 'Existe un bloqueo');
+    if (!contactoAutorizado(yo.id, otro.id)) falla(403, 'Primero envía una solicitud de mensaje');
     if (!chat) {
         const r = q('INSERT INTO chats (tipo, clave_privado, creado_por, creado) VALUES (?,?,?,?)').run('privado', clave, a, ahora());
         for (const uid of [a, b]) q('INSERT INTO miembros (chat_id, usuario_id, unido) VALUES (?,?,?)').run(r.lastInsertRowid, uid, ahora());
@@ -933,6 +935,7 @@ const llamadaMia = (params, yo) => {
 ruta('POST', '/api/llamadas', ({ yo, cuerpo }) => {
     const para = q('SELECT * FROM usuarios WHERE id = ?').get(parseInt(cuerpo.para, 10) || 0);
     if (!para || para.id === yo.id) falla(404, 'No encontré a quién llamar');
+    if (!contactoAutorizado(yo.id, para.id)) falla(403, 'Primero debe aceptar tu solicitud');
     if (para.id === IA_ID) falla(400, 'Asuna IA todavía no contesta llamadas');
     if (q('SELECT 1 FROM bloqueos WHERE (usuario_id = ? AND bloqueado_id = ?) OR (usuario_id = ? AND bloqueado_id = ?)').get(yo.id, para.id, para.id, yo.id))
         falla(403, 'No se puede llamar: hay un bloqueo');
@@ -1439,6 +1442,7 @@ ruta('POST', '/api/contactos', ({ yo, cuerpo }) => {
         : q('SELECT * FROM usuarios WHERE usuario = ?').get(dato.toLowerCase().replace(/^@/, ''));
     if (!otro) falla(404, pareceTelefono(dato) ? 'Ese número no tiene AsunaChat todavía' : 'No existe ese usuario');
     if (otro.id === yo.id) falla(400, 'No puedes agregarte a ti mismo');
+    if (!sinBloqueo(yo.id, otro.id) || !contactoAutorizado(yo.id, otro.id)) falla(403, 'Primero debe aceptar tu solicitud');
     const alias = String(cuerpo.nombre ?? '').trim().slice(0, 50) || null;
     q('INSERT INTO contactos (usuario_id, contacto_id, nombre, creado) VALUES (?,?,?,?) ON CONFLICT(usuario_id, contacto_id) DO UPDATE SET nombre = excluded.nombre').run(yo.id, otro.id, alias, ahora());
     return { contacto: { ...publico(otro), alias } };
