@@ -142,8 +142,8 @@ open class ChatActivity : Activity() {
         fun iconoBarra(ic: Int, hacer: (View) -> Unit) = barra.addView(Ui.icono(this, ic, Ui.TEXTO, 22).apply {
             setPadding(Ui.dp(context, 9), Ui.dp(context, 8), Ui.dp(context, 9), Ui.dp(context, 8)); setOnClickListener { hacer(it) }
         })
-        iconoBarra(R.drawable.ic_video) { Llamadas.llamar(this, chat.optJSONObject("otro")?.takeIf { chat.optString("tipo") != "grupo" }, true) }
-        iconoBarra(R.drawable.ic_llamada) { Llamadas.llamar(this, chat.optJSONObject("otro")?.takeIf { chat.optString("tipo") != "grupo" }, false) }
+        iconoBarra(R.drawable.ic_video) { if (chat.optString("tipo") == "grupo") startActivity(android.content.Intent(this, GrupoLlamadaActivity::class.java).putExtra("chat", chatId).putExtra("video", true)) else Llamadas.llamar(this, chat.optJSONObject("otro"), true) }
+        iconoBarra(R.drawable.ic_llamada) { if (chat.optString("tipo") == "grupo") startActivity(android.content.Intent(this, GrupoLlamadaActivity::class.java).putExtra("chat", chatId).putExtra("video", false)) else Llamadas.llamar(this, chat.optJSONObject("otro"), false) }
         iconoBarra(R.drawable.ic_puntos) { menuChat(it) }
         barra.setOnClickListener { startActivity(Intent(this, InfoChatActivity::class.java).putExtra("chat", chatId)) }
         col.addView(barra)
