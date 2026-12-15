@@ -507,13 +507,13 @@ ruta('POST','/api/solicitudes-mensaje/(\\d+)/resolver',({yo,params,cuerpo})=>{
     const s=q("SELECT * FROM solicitudes_mensaje WHERE id=? AND para=? AND estado='pendiente'").get(Number(params[1]),yo.id);
     if(!s) falla(404,'Solicitud no disponible');
     if(typeof cuerpo.aceptar!=='boolean') falla(400,'Decisión inválida');
-    if(!cuerpo.aceptar){q("UPDATE solicitudes_mensaje SET estado='rechazada' WHERE id=?").run(s.id);return {ok:true};}
+    if(!cuerpo.aceptar){q("UPDATE solicitudes_mensaje SET estado='rechazada', audio=NULL WHERE id=?").run(s.id);return {ok:true};}
     if(!sinBloqueo(s.de,s.para)) falla(403,'Existe un bloqueo');
     const clave=[s.de,s.para].sort((a,b)=>a-b).join('-');
     let chat=q('SELECT * FROM chats WHERE clave_privado=?').get(clave);
     if(!chat){const id=q('INSERT INTO chats(tipo,clave_privado,creado_por,creado) VALUES(?,?,?,?)').run('privado',clave,s.de,ahora()).lastInsertRowid;for(const uid of [s.de,s.para])q('INSERT INTO miembros(chat_id,usuario_id,unido) VALUES(?,?,?)').run(id,uid,ahora());chat=q('SELECT * FROM chats WHERE id=?').get(id);}
     for(const [a,b] of [[s.de,s.para],[s.para,s.de]])q('INSERT OR IGNORE INTO contactos(usuario_id,contacto_id,creado) VALUES(?,?,?)').run(a,b,ahora());
-    q("UPDATE solicitudes_mensaje SET estado='aceptada' WHERE id=?").run(s.id);
+    q("UPDATE solicitudes_mensaje SET estado='aceptada', audio=NULL WHERE id=?").run(s.id);
     let arch=null;
     if(s.audio){const a=JSON.parse(s.audio);const bytes=Buffer.from(a.datos,'base64');const url=aleatorio(18)+'.'+a.ext;fs.writeFileSync(path.join(ARCHIVOS,url),bytes);arch={url,nombre:'Nota de voz.'+a.ext,mime:a.mime,tipo:'voz',tam:bytes.length};}
     guardarMensaje(chat.id,s.de,s.texto,null,0,null,arch);
@@ -531,6 +531,7 @@ ruta('POST', '/api/privado', ({ yo, cuerpo }) => {
     }
     if (!otro) falla(404, 'No existe ese usuario');
     if (otro.id === yo.id) falla(400, 'No puedes abrir un chat contigo mismo');
+    if (!sinBloqueo(yo.id,otro.id) || !contactoAutorizado(yo.id,otro.id)) falla(403,'Primero debes enviar una solicitud de mensaje');
     const clave = [yo.id, otro.id].sort((a, b) => a - b).join('-');
     let chat = q('SELECT * FROM chats WHERE clave_privado = ?').get(clave);
     if (!chat) {
