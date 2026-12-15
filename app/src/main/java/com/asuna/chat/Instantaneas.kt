@@ -70,6 +70,9 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
     private lateinit var raiz: FrameLayout
     private var recibidas = JSONArray()
     private var indice = 0
+    private var pasando = false
+    private var tarjetaActual: View? = null
+    private var tarjetaSiguiente: View? = null
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -111,7 +114,8 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         arriba.addView(Ui.icono(this, R.drawable.ic_cuadricula, Color.WHITE, 24).apply { setOnClickListener { mias() } }, LinearLayout.LayoutParams(d(44), d(44)))
         arriba.addView(Ui.icono(this, R.drawable.ic_cam, Color.WHITE, 24).apply { setOnClickListener { fin() } }, LinearLayout.LayoutParams(d(44), d(44)))
         col.addView(arriba, LinearLayout.LayoutParams(-1, -2))
-        val pila = FrameLayout(this)
+        val pila = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
+        tarjetaSiguiente = null
         col.addView(pila, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = d(8); bottomMargin = d(8) })
         val tarjeta = FrameLayout(this).apply {
             redondo(this, 52)
@@ -119,7 +123,8 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
             if (o.optString("texto").isNotEmpty()) addView(Ui.texto(context, o.optString("texto"), 24f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setShadowLayer(8f, 0f, 2f, Color.BLACK); setPadding(d(16),0,d(16),0) }, FrameLayout.LayoutParams(-1,-2,Gravity.CENTER))
             setOnClickListener { siguiente(null) }
         }
-        if (indice + 1 < recibidas.length()) pila.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; redondo(this, 52); rotation = 5f; Imagenes.poner(this, recibidas.getJSONObject(indice + 1).optString("foto"), 600) }, FrameLayout.LayoutParams(-1,-1).apply { setMargins(d(16),d(4),d(16),d(20)) })
+        tarjetaActual = tarjeta
+        if (indice + 1 < recibidas.length()) pila.addView(ImageView(this).apply { tarjetaSiguiente = this; scaleType = ImageView.ScaleType.CENTER_CROP; redondo(this, 52); rotation = 5f; Imagenes.poner(this, recibidas.getJSONObject(indice + 1).optString("foto"), 600) }, FrameLayout.LayoutParams(-1,-1).apply { setMargins(d(16),d(4),d(16),d(20)) })
         pila.addView(tarjeta, FrameLayout.LayoutParams(-1,-1).apply { setMargins(d(6),d(20),d(6),d(4)) })
         pila.addView(Ui.texto(this, "${indice + 1} de ${recibidas.length()}", 12f, Color.WHITE, true).apply { background = Ui.fondo(0x88000000.toInt(), d(12).toFloat()); setPadding(d(8),d(4),d(8),d(4)) }, FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.START).apply { leftMargin=d(14); bottomMargin=d(12) })
         val quien = Ui.fila(this).apply { gravity = Gravity.CENTER; setPadding(0,d(8),0,d(8)) }
@@ -150,18 +155,37 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
     }
 
     private fun enviarResp(o: JSONObject, campo: android.widget.EditText) {
-        val t = campo.text.toString().trim(); if (t.isEmpty()) return
+        val t = campo.text.toString().trim(); if (t.isEmpty() || pasando) return
+        val idActual = indice
         getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(campo.windowToken, 0)
-        enFondo({ Api.post("/api/instantaneas/${o.optInt("id")}/responder", "texto" to t) }) { Ui.aviso(this, "Enviado"); avanzar() }
+        enFondo({ Api.post("/api/instantaneas/${o.optInt("id")}/responder", "texto" to t) }) { Ui.aviso(this, "Enviado"); if (indice == idActual && !pasando && tarjetaActual?.isAttachedToWindow == true) avanzar() }
     }
 
     /** Marca como vista (se borra de mi pila) y pasa a la siguiente. */
     private fun siguiente(reaccion: String?) {
+        if (pasando || indice >= recibidas.length()) return
         val o = recibidas.getJSONObject(indice)
         enFondo({ Api.post("/api/instantaneas/${o.optInt("id")}/visto", "reaccion" to reaccion) }) { if (reaccion != null) Ui.aviso(this, "$reaccion enviado") }
         avanzar()
     }
-    private fun avanzar() { indice++; if (indice < recibidas.length()) mostrar() else fin() }
+    private fun avanzar() {
+        if (pasando) return
+        val actual = tarjetaActual ?: return
+        if (!actual.isAttachedToWindow) return
+        pasando = true
+        val curva = android.view.animation.PathInterpolator(0.22f, 0.75f, 0.25f, 1f)
+        tarjetaSiguiente?.animate()?.rotation(0f)?.scaleX(1.05f)?.scaleY(1.02f)
+            ?.translationY(d(8).toFloat())?.setDuration(280)?.setInterpolator(curva)?.start()
+        actual.animate().translationX(-actual.width * 0.85f).rotation(-9f)
+            .scaleX(0.94f).scaleY(0.94f).alpha(0f).setDuration(280)
+            .setInterpolator(curva).withEndAction {
+                pasando = false
+                if (!isFinishing && actual.isAttachedToWindow) {
+                    indice++
+                    if (indice < recibidas.length()) mostrar() else fin()
+                }
+            }.start()
+    }
 
     // ───────── 📸 Cámara estilo Instagram ─────────
     private var trasera = true
