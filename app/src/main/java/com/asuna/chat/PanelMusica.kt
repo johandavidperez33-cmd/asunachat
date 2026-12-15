@@ -349,6 +349,16 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         if (idVideo != null) {
             resultados.addView(accion("▶ Reproducir vídeo aquí", true) { youtube(idVideo) })
         }
+        if (lista == Catalogos.AUDIUS && q.isBlank()) {
+            resultados.addView(Ui.texto(a, "Descubre música", 24f, Ui.TEXTO, true).apply {
+                setPadding(0, dp(14), 0, dp(4))
+            })
+            resultados.addView(Ui.texto(a, "Tendencias · Escucha sin anuncios añadidos por Asuna", 13f, Ui.GRIS))
+            if (cola.isNotEmpty()) resultados.addView(Ui.fila(a).apply {
+                addView(accion("▶ Reproducir", true) { mini.reproducir(cola.take(50), 0) })
+                addView(accion("⤨ Aleatorio") { mini.reproducir(cola.shuffled().take(50), 0) })
+            })
+        }
         if (estado.isNotEmpty()) {
             resultados.addView(Ui.fila(a).apply {
                 addView(Ui.texto(a, estado, 13f, Ui.GRIS), LayoutParams(0, -2, 1f))
@@ -380,7 +390,8 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
 
     private fun filaPista(p: Pista, fav: Set<String>, cola: List<Pista>, i: Int) =
             Ui.fila(a).apply {
-                setPadding(0, dp(7), 0, dp(7))
+                setPadding(dp(8), dp(9), dp(4), dp(9))
+                background = Ui.fondo(0x22333333, dp(14).toFloat())
                 addView(FrameLayout(a).apply {
                     addView(ImageView(a).apply { setImageBitmap(p.portada(a)) }, FrameLayout.LayoutParams(-1, -1))
                     addView(Ui.texto(a, "▶", 18f, Ui.TEXTO).apply {
@@ -388,7 +399,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                         setBackgroundColor(0x60000000)
                     }, FrameLayout.LayoutParams(-1, -1))
                 },
-                    LayoutParams(dp(52), dp(52)).apply { rightMargin = dp(10) })
+                    LayoutParams(dp(60), dp(60)).apply { rightMargin = dp(10) })
                 addView(Ui.columna(a, 0).apply {
                     addView(Ui.texto(a, p.titulo, 16f, Ui.TEXTO, true).apply { maxLines = 2 })
                     addView(Ui.texto(a, "${p.artista} · ${p.album}", 12f, Ui.GRIS).apply { maxLines = 2 })
