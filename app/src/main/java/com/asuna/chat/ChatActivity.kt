@@ -1065,7 +1065,11 @@ open class ChatActivity : Activity() {
             val valor = if (!audio.isNullOrBlank()) "$emoji|$audio" else emoji
             Api.post("/api/mensajes/${m.optInt("id")}/reaccion", "emoji" to valor)
         }) { r ->
-            m.put("reacciones", r.optJSONArray("reacciones") ?: org.json.JSONArray()); rehacer(m.optInt("id"))
+            val nuevas = r.optJSONArray("reacciones") ?: org.json.JSONArray()
+            m.put("reacciones", nuevas); rehacer(m.optInt("id"))
+            val mia = (0 until nuevas.length()).map { nuevas.getJSONObject(it) }.firstOrNull { it.optInt("usuario") == Api.miId }
+            val sonido = mia?.optString("emoji")?.substringAfter("|", "").orEmpty()
+            if (sonido.isNotBlank()) sonarSticker(JSONObject().put("url", sonido))
         }
 
     /** Vuelve a dibujar una burbuja en su mismo lugar. */
@@ -1975,7 +1979,18 @@ open class ChatActivity : Activity() {
                 actualizarMensaje(nuevo.optInt("id"), nuevo)
             }
             "reaccion" -> if (e.optInt("chat") == chatId) {
-                mensajes[e.optInt("id")]?.put("reacciones", e.optJSONArray("reacciones") ?: org.json.JSONArray()); rehacer(e.optInt("id"))
+                val mensaje = mensajes[e.optInt("id")]
+                val antes = mensaje?.optJSONArray("reacciones") ?: org.json.JSONArray()
+                val nuevas = e.optJSONArray("reacciones") ?: org.json.JSONArray()
+                val previas = (0 until antes.length()).map { antes.getJSONObject(it) }.associate { it.optInt("usuario") to it.optString("emoji") }
+                mensaje?.put("reacciones", nuevas); rehacer(e.optInt("id"))
+                if (mensaje != null) {
+                    val nueva = (0 until nuevas.length()).map { nuevas.getJSONObject(it) }.firstOrNull {
+                        it.optInt("usuario") != Api.miId && previas[it.optInt("usuario")] != it.optString("emoji") && it.optString("emoji").contains("|")
+                    }
+                    val sonido = nueva?.optString("emoji")?.substringAfter("|", "").orEmpty()
+                    if (sonido.isNotBlank()) sonarSticker(JSONObject().put("url", sonido))
+                }
             }
             "escribiendo" -> if (e.optInt("chat") == chatId) {
                 subtitulo.text = if (chat.optString("tipo") == "grupo") "${e.optString("nombre")} está escribiendo…" else "escribiendo…"
