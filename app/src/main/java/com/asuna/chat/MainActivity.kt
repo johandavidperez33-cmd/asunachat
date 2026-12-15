@@ -42,7 +42,7 @@ class MainActivity : Activity() {
     private var ultimasHistorias = JSONArray()
     private val oyente: (JSONObject) -> Unit = { e ->
         when (e.optString("tipo")) {
-            "mensaje", "leido", "fuera", "editado", "borrado", "presencia", "hola", "aprobado" -> cargarChats()
+            "mensaje", "leido", "entregado", "fuera", "editado", "borrado", "presencia", "hola", "aprobado" -> cargarChats()
             "instantanea" -> cargarInstantaneas()
             "estado" -> cargarHistorias()
         }
@@ -846,11 +846,13 @@ class MainActivity : Activity() {
             val u = c.optJSONObject("ultimo")?.takeIf { it.optInt("id") > AccionesChat.vaciadoHasta(this, c.optInt("id")) || AccionesChat.vaciadoHasta(this, c.optInt("id")) == 0 }
             val vista: CharSequence = if (u == null) "" else {
                 val mio = u.optJSONObject("de")?.optInt("id") == Api.miId
+                val leido = mio && u.optInt("id") > 0 && u.optInt("id") <= c.optInt("leidoPorTodos")
                 val marca = if (mio) (if (u.optInt("id") <= maxOf(c.optInt("leidoPorTodos"), c.optInt("entregadoPorTodos"))) "✓✓ " else "✓ ") else ""
                 val quien = if (c.optString("tipo") == "grupo" && !mio && u.optJSONObject("de") != null) u.getJSONObject("de").optString("nombre") + ": " else ""
                 // ✓✓ pegaditos, como WhatsApp
                 android.text.SpannableStringBuilder(marca + quien + resumen(u)).apply {
-                    if (marca.startsWith("✓✓")) setSpan(Ui.Pegado(), 0, 2, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
+                    if (marca.startsWith("✓✓")) setSpan(Ui.Pegado(), 0, 2, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    if (leido) setSpan(android.text.style.ForegroundColorSpan(0xFF53BDEB.toInt()), 0, 2, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
             }
             val id = c.optInt("id")
             val marcas = (if (id.toString() in fijados) "📌 " else "") + (if (id.toString() in callados) "🔕 " else "")
