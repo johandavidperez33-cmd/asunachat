@@ -1582,12 +1582,14 @@ open class ChatActivity : Activity() {
     private var vozSonando: ImageView? = null
     private val pintarVoz = android.os.Handler(android.os.Looper.getMainLooper())
     private fun sonarVoz(a: JSONObject, boton: ImageView, barras: LinearLayout, tiempo: TextView, tinta: Int, seg: Int) {
+        val turno = ++turnoAudio
         val mismo = vozSonando == boton
         pintarVoz.removeCallbacksAndMessages(null)
         reproductor?.release(); reproductor = null; vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
         iconoSonando?.text = "▶️"; iconoSonando = null
         if (mismo) return
         enFondo({ bajar(a) }) { file ->
+            if (turno != turnoAudio || isDestroyed || isFinishing || reproductor != null) return@enFondo
             try {
                 val mp = android.media.MediaPlayer().apply { setDataSource(file.absolutePath); prepare(); start() }
                 reproductor = mp; vozSonando = boton; boton.setImageResource(R.drawable.ic_pausa)
@@ -1643,7 +1645,7 @@ open class ChatActivity : Activity() {
         pintar()
         f.setOnClickListener {
             if (archivoLocal(a).exists()) { if (tipo == "audio") reproducir(a, ic) else abrirArchivo(a) }
-            else descargarCon(a.optString("url"), barra, info, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }, total = a.optLong("tam")) { pintar() }
+            else descargarCon(a.optString("url"), barra, info, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }, total = a.optLong("tam")) { pintar(); if (tipo == "audio") reproducir(a, ic) }
         }
         return f
     }
@@ -1666,13 +1668,13 @@ open class ChatActivity : Activity() {
         }
         val titulo = datos.getString(clave, nombre) ?: nombre
         val favorito = datos.getBoolean(clave + ":favorito", false)
-        AlertDialog.Builder(this).setTitle(titulo).setItems(arrayOf("Guardar", "Editar nombre", if (favorito) "Quitar de favoritos" else "Añadir a favoritos")) { _, opcion ->
+        Ui.elegir(this, titulo, listOf("Guardar" to null, "Editar nombre" to null, (if (favorito) "Quitar de favoritos" else "Añadir a favoritos") to null), -1) { opcion ->
             when (opcion) {
                 0 -> guardar(titulo, favorito)
                 1 -> Ui.pedirTexto(this, "Editar nombre", "Nombre", titulo) { nuevo -> if (nuevo.isNotBlank()) guardar(nuevo.trim(), favorito) }
                 2 -> guardar(titulo, !favorito)
             }
-        }.show()
+        }
     }
 
     private fun archivoLocal(a: JSONObject) = java.io.File(java.io.File(cacheDir, "adjuntos").apply { mkdirs() }, a.optString("url"))
@@ -1845,17 +1847,44 @@ open class ChatActivity : Activity() {
     }
 
     private fun reproducir(a: JSONObject, icono: TextView) {
-        val mismo = iconoSonando == icono
-        reproductor?.release(); reproductor = null; iconoSonando?.text = "▶️"; iconoSonando = null
-        if (mismo) return
-        enFondo({ bajar(a) }) { f ->
+        val actual = reproductor
+        if (iconoSonando === icono && actual != null) {
             try {
-                reproductor = android.media.MediaPlayer().apply {
-                    setDataSource(f.absolutePath); prepare(); start()
-                    setOnCompletionListener { icono.text = "▶️"; release(); reproductor = null; iconoSonando = null }
+                if (actual.isPlaying) { actual.pause(); icono.text = "▶️" }
+                else if (icono.text != "…") { actual.start(); icono.text = "⏸️" }
+            } catch (_: IllegalStateException) { }
+            return
+        }
+        val turno = ++turnoAudio
+        pintarVoz.removeCallbacksAndMessages(null)
+        reproductor?.release(); reproductor = null
+        vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
+        iconoSonando?.text = "▶️"; iconoSonando = icono; icono.text = "…"
+        enFondo({ bajar(a) }) { f ->
+            if (turno != turnoAudio || isFinishing || isDestroyed || iconoSonando !== icono || reproductor != null) {
+                if (iconoSonando === icono && reproductor == null) { icono.text = "▶️"; iconoSonando = null }
+                return@enFondo
+            }
+            val mp = android.media.MediaPlayer()
+            reproductor = mp
+            fun finalizar(error: Boolean) {
+                if (reproductor !== mp) return
+                reproductor = null; iconoSonando = null; icono.text = "▶️"
+                mp.release()
+                if (error) Ui.aviso(this, "No pude reproducir este audio")
+            }
+            try {
+                mp.setAudioAttributes(android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                mp.setOnCompletionListener { finalizar(false) }
+                mp.setOnErrorListener { _, _, _ -> finalizar(true); true }
+                mp.setOnPreparedListener {
+                    if (reproductor === mp) { mp.start(); icono.text = "⏸️" }
                 }
-                icono.text = "⏸️"; iconoSonando = icono
-            } catch (e: Exception) { Ui.aviso(this, "No pude reproducir este audio") }
+                mp.setDataSource(f.absolutePath)
+                mp.prepareAsync()
+            } catch (_: Exception) { finalizar(true) }
         }
     }
 
