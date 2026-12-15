@@ -291,6 +291,7 @@ function guardarMensaje(chatId, usuarioId, texto, foto, sistema = 0, respondeA =
     const m = mensajeParaApp(q('SELECT * FROM mensajes WHERE id = ?').get(r.lastInsertRowid));
     if (!sistema) contarRacha(chatId, usuarioId, texto, foto, arch);
     m._grupo = q('SELECT tipo FROM chats WHERE id = ?').get(chatId)?.tipo === 'grupo';
+    if (m._grupo) m.racha = rachaGrupo(chatId);
     avisarChat(chatId, { tipo: 'mensaje', mensaje: m });
     // ✓✓ A quien tiene la app conectada el mensaje le llegó en este instante: queda "entregado"
     if (!sistema) {
