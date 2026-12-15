@@ -76,7 +76,7 @@ open class ChatActivity : Activity() {
             }
             opciones.addView(fila, LinearLayout.LayoutParams(-1, Ui.dp(this, 46)))
         }
-        panel.layoutParams = panel.layoutParams.apply { height = Ui.dp(this, minOf(184, filtrados.size * 46)) }
+        panel.layoutParams = panel.layoutParams.apply { height = Ui.dp(this@ChatActivity, minOf(184, filtrados.size * 46)) }
         panel.visibility = if (filtrados.isEmpty()) View.GONE else View.VISIBLE
     }
 
