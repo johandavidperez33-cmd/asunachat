@@ -214,6 +214,11 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     allowContentAccess = false
                     mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     mediaPlaybackRequiresUserGesture = true
+                    if (tiktok) {
+                        userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                        useWideViewPort = true
+                        loadWithOverviewMode = true
+                    }
                 }
                 val limpiarPagina = """
                     (() => {
@@ -263,6 +268,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         filtros.removeAllViews()
         for (k in listOf("YouTube", "TikTok", "", "fav", "local", Catalogos.AUDIUS, Catalogos.RADIO, Catalogos.LIBRE) + listas()) {
             val nombre = when (k) {
+                Catalogos.AUDIUS -> "Audius · Música libre"
                 "" -> "Explorar"
                 "local" -> "Mi música"
                 "fav" -> "♥ Favoritos"
@@ -314,7 +320,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
 
     private fun pintar() {
         resultados.removeAllViews()
-        if (lista in listOf("YouTube", "TikTok")) { resultados.addView(accion(if (lista == "TikTok") "▶ Abrir TikTok" else "▶ Buscar canciones", true) { buscarYouTube() }); scroll.adapter = object : BaseAdapter() { override fun getCount() = 0; override fun getItem(position: Int): Any? = null; override fun getItemId(position: Int) = position.toLong(); override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = View(a) }; return }
+        if (lista in listOf("YouTube", "TikTok")) { resultados.addView(accion(if (lista == "TikTok") "▶ Abrir TikTok" else "▶ Buscar canciones", true) { buscarYouTube() }); if (lista == "YouTube") resultados.addView(accion("Escuchar en Audius") { seleccionar(Catalogos.AUDIUS) }); scroll.adapter = object : BaseAdapter() { override fun getCount() = 0; override fun getItem(position: Int): Any? = null; override fun getItemId(position: Int) = position.toLong(); override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = View(a) }; return }
         val ids = leer(lista)
         val fav = leer("fav")
         val q = buscar.text.toString().trim()
