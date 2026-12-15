@@ -547,11 +547,41 @@ class MainActivity : Activity() {
                 val dur = l.optInt("duracion").let { if (it > 0) " · %d:%02d".format(it / 60, it % 60) else "" }
                 val sub = "$flecha ${if (l.optBoolean("video")) "Videollamada" else "Llamada"}${if (perdida) (if (l.optBoolean("saliente")) " sin respuesta" else " perdida") else dur}"
                 val t = tarjeta(o.optString("nombre"), o.optString("foto").ifEmpty { null }.takeIf { !o.isNull("foto") }, o.optString("nombre"), sub,
-                    Ui.horaCorta(l.optLong("creado")), 0) { Llamadas.llamar(this, o, l.optBoolean("video")) }
+                    Ui.horaCorta(l.optLong("creado")), 0) { detalleLlamada(l, o) }
                 if (perdida && !l.optBoolean("saliente")) ((t as LinearLayout).getChildAt(1) as LinearLayout).getChildAt(1).let { (it as TextView).setTextColor(0xFFFF6B6B.toInt()) }
                 lista.addView(t)
             }
         }
+    }
+
+    private fun detalleLlamada(l: JSONObject, o: JSONObject) {
+        val col = Ui.columna(this).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        col.addView(Ui.avatar(this, 72, o.optString("nombre"), o.optString("foto").ifEmpty { null }))
+        col.addView(Ui.texto(this, o.optString("nombre"), 21f, Color.WHITE, true))
+        val segundos = l.optInt("duracion")
+        val creado = l.optLong("creado")
+        val fecha = if (creado > 0) java.text.SimpleDateFormat("dd/MM/yyyy · HH:mm", java.util.Locale.getDefault()).format(java.util.Date(if (creado < 100000000000L) creado * 1000 else creado)) else "No disponible"
+        val datos = listOf("Tipo" to (if (l.optBoolean("video")) "Videollamada" else "Llamada de voz"),
+            "Dirección" to (if (l.optBoolean("saliente")) "Saliente" else "Entrante"),
+            "Estado" to l.optString("estado").replaceFirstChar { it.uppercase() },
+            "Fecha" to fecha, "Duración" to "%d:%02d".format(segundos / 60, segundos % 60))
+        for ((k,v) in datos) {
+            val fila = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 9), 0, Ui.dp(context, 9)) }
+            fila.addView(Ui.texto(this, k, 14f, Ui.GRIS), LinearLayout.LayoutParams(0, -2, 1f))
+            fila.addView(Ui.texto(this, v, 14f, Color.WHITE))
+            col.addView(fila)
+        }
+        var d: android.app.Dialog? = null
+        col.addView(Ui.boton(this, "Llamar", true) { d?.dismiss(); Llamadas.llamar(this, o, l.optBoolean("video")) })
+        col.addView(Ui.boton(this, "Enviar mensaje", false) {
+            d?.dismiss()
+            val usuario = o.optString("usuario")
+            if (usuario.isBlank()) { Ui.aviso(this, "Usuario no disponible"); return@boton }
+            enFondo({ Api.post("/api/privado", "usuario" to usuario) }) { r ->
+                startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
+            }
+        })
+        d = Ui.dialogo(this, "Información de llamada", col, null, "Cerrar")
     }
 
     /** Tarjeta de vidrio de una fila (chat o estado). */
@@ -955,13 +985,16 @@ class MainActivity : Activity() {
         var dialogo: android.app.Dialog? = null
         if (musica != null) col.addView(Ui.boton(this, "Escuchar canción", false) { dialogo?.dismiss(); escuchar(musica, nombre) })
         val respuesta = Ui.campo(this, "Responder a la nota…")
+        col.isFocusableInTouchMode = true
         col.addView(respuesta)
+        col.requestFocus()
         dialogo = Ui.dialogo(this, "Nota de $nombre", col, "Responder", "Cerrar", alPrimario = {
             val t = respuesta.text.toString().trim()
             if (t.isNotEmpty()) enFondo({ Api.post("/api/chats/$chatId/mensajes", "texto" to "↪ $referencia\n$t") }) {
                 Ui.aviso(this, "Respuesta enviada")
             }
         })
+        dialogo?.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
     }
 
     /** 🎧 Escuchar la canción de una nota, con la letra al ritmo. */
