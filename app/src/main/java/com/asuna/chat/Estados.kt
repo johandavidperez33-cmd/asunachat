@@ -398,6 +398,33 @@ class NuevoEstadoActivity : Activity() {
             typeface = android.graphics.Typeface.DEFAULT_BOLD; setShadowLayer(10f, 0f, 2f, 0x88000000.toInt())
         }
         lienzo.addView(campo, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        var arrastrandoTexto = false
+        var inicioTextoX = 0f; var inicioTextoY = 0f
+        var baseTextoX = 0f; var baseTextoY = 0f
+        campo.setOnLongClickListener {
+            arrastrandoTexto = true
+            campo.clearFocus()
+            (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(campo.windowToken, 0)
+            true
+        }
+        campo.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    inicioTextoX = e.rawX; inicioTextoY = e.rawY
+                    baseTextoX = campo.translationX; baseTextoY = campo.translationY
+                    arrastrandoTexto = false
+                }
+                MotionEvent.ACTION_MOVE -> if (arrastrandoTexto) {
+                    campo.translationX = (baseTextoX + e.rawX - inicioTextoX).coerceIn(-lienzo.width / 3f, lienzo.width / 3f)
+                    campo.translationY = (baseTextoY + e.rawY - inicioTextoY).coerceIn(-lienzo.height / 3f, lienzo.height / 3f)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (arrastrandoTexto) {
+                    arrastrandoTexto = false
+                    return@setOnTouchListener true
+                }
+            }
+            arrastrandoTexto
+        }
         raiz.addView(lienzo, FrameLayout.LayoutParams(-1, -1))
 
         // Arriba: cerrar + título
