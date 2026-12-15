@@ -709,13 +709,7 @@ open class ChatActivity : Activity() {
                 setOnLongClickListener { menuMensaje(m); true }
                 if (esMedia) { maxWidth = Ui.dp(context, 244); setPadding(Ui.dp(context, 6), Ui.dp(context, 5), Ui.dp(context, 6), 0) } })
             if (esMenuAsuna) {
-                caja.addView(Ui.texto(this, "✦  Abrir menú Asuna  ↑", 15f, Color.WHITE, true).apply {
-                    gravity = Gravity.CENTER
-                    background = android.graphics.drawable.GradientDrawable(
-                        android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                        intArrayOf(0xFFB51D49.toInt(), 0xFF7835AD.toInt())
-                    ).apply { cornerRadius = Ui.dp(context, 16).toFloat() }
-                    setPadding(Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12))
+                caja.addView(BotonMenuFuego(this).apply {
                     setOnClickListener { abrirMenuAsuna(catalogo) }
                 })
             }
@@ -2055,5 +2049,103 @@ class FilaDeslizable(c: android.content.Context, private val alResponder: () -> 
         flecha.alpha = (prog * 255).toInt()
         flecha.setBounds((cx - t / 2).toInt(), (cy - t / 2).toInt(), (cx + t / 2).toInt(), (cy + t / 2).toInt())
         cv.save(); if (d < 0) cv.scale(-1f, 1f, cx, cy); flecha.draw(cv); cv.restore()
+    }
+}
+
+private class BotonMenuFuego(ctx: android.content.Context) : android.widget.TextView(ctx) {
+    private val dp = resources.displayMetrics.density
+    private val tinta = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val llama = android.graphics.Path()
+    private val marco = android.graphics.RectF()
+    private var fase = 1f
+    private val encendido = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 1900L
+        interpolator = android.view.animation.LinearInterpolator()
+        addUpdateListener {
+            fase = it.animatedValue as Float
+            invalidate()
+        }
+    }
+
+    init {
+        text = "Abrir menú"
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        textSize = 16f
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+        letterSpacing = 0.035f
+        minimumHeight = (56 * dp).toInt()
+        minimumWidth = (164 * dp).toInt()
+        setPadding((40 * dp).toInt(), (10 * dp).toInt(), (22 * dp).toInt(), (10 * dp).toInt())
+        setShadowLayer(2 * dp, 0f, dp, 0x99000000.toInt())
+        isFocusable = true
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (android.animation.ValueAnimator.areAnimatorsEnabled()) encendido.start()
+    }
+
+    override fun onDetachedFromWindow() {
+        encendido.cancel()
+        fase = 1f
+        super.onDetachedFromWindow()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        marco.set(3 * dp, 5 * dp, w - 3 * dp, h - 5 * dp)
+        tinta.shader = android.graphics.LinearGradient(0f, marco.top, 0f, marco.bottom,
+            intArrayOf(0xFFE32429.toInt(), 0xFFAF0014.toInt(), 0xFF70000F.toInt()),
+            null, android.graphics.Shader.TileMode.CLAMP)
+    }
+
+    private fun fuego(c: android.graphics.Canvas, x: Float, y: Float, r: Float, h: Float, giro: Float, color: Int) {
+        llama.rewind()
+        llama.moveTo(x, y)
+        llama.cubicTo(x-r*1.6f, y, x-r, y-h*0.45f, x-r*0.65f, y-h*0.62f)
+        llama.quadTo(x-r*0.55f, y-h*0.32f, x, y-h)
+        llama.cubicTo(x+giro, y-h*0.63f, x+r*1.9f, y, x, y)
+        llama.close()
+        tinta.color = color
+        c.drawPath(llama, tinta)
+    }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val radio = 17 * dp
+        val calor = minOf(1f, fase * 5f, (1f - fase) * 2f)
+        val fondo = tinta.shader
+        tinta.shader = null
+        tinta.color = Color.argb(38 + (100 * calor).toInt(), 255, 14, 20)
+        c.drawRoundRect(0f, 2 * dp, width.toFloat(), height - 2 * dp, radio + 3 * dp, radio + 3 * dp, tinta)
+        tinta.color = Color.WHITE
+        tinta.shader = fondo
+        c.drawRoundRect(marco, radio, radio, tinta)
+        tinta.shader = null
+        val n = (marco.width() / (10 * dp)).toInt().coerceAtLeast(1)
+        if (calor > 0f) for (i in 1 until n) {
+            val onda = kotlin.math.sin(fase * 24f + i * 3.7f)
+            val x = marco.left + marco.width() * i / n
+            val alto = (9f + 5f * onda) * calor * dp
+            val y = marco.bottom - if (i == 1 || i == n-1) 4 * dp else dp
+            fuego(c, x, y, 6 * dp, alto, onda * 6 * dp, Color.argb((220 * calor).toInt(), 255, 29, 7))
+            fuego(c, x, y, 3 * dp, alto * 0.6f, 2 * dp, Color.argb((195 * calor).toInt(), 255, 123, 45))
+        }
+        tinta.style = android.graphics.Paint.Style.STROKE
+        tinta.strokeWidth = if (isFocused) 2 * dp else dp
+        tinta.color = if (isFocused) Color.WHITE else 0xFFFF594D.toInt()
+        c.drawRoundRect(marco, radio, radio, tinta)
+        tinta.style = android.graphics.Paint.Style.FILL
+        val x = width / 2f - (layout?.getLineWidth(0) ?: 0f) / 2f - 11 * dp
+        val y = height / 2f + 10 * dp
+        fuego(c, x, y, 8 * dp, (21 + 4 * calor) * dp, 8 * dp, 0xFFFFB276.toInt())
+        fuego(c, x, y, 4 * dp, 12 * dp, 3 * dp, Color.WHITE)
+        if (isPressed) {
+            tinta.color = 0x44000000
+            c.drawRoundRect(marco, radio, radio, tinta)
+        }
+        tinta.color = Color.WHITE
+        tinta.shader = fondo
+        super.onDraw(c)
     }
 }
