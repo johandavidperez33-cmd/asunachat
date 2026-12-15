@@ -92,8 +92,9 @@ open class ChatActivity : Activity() {
         Api.iniciar(this)
         chatId = intent.getIntExtra("chat", 0)
         if (chatId.toString() in getSharedPreferences("asunachat", MODE_PRIVATE).getStringSet("boveda:" + Api.miId, emptySet()).orEmpty()) {
-            bovedaBloqueada = true
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            if (MainActivity.consumirPermisoBoveda(chatId)) { iniciarChat(); return }
+            bovedaBloqueada = true
             val km = getSystemService(android.app.KeyguardManager::class.java)
             val clave = if (Api.yo.optBoolean("creador")) km.createConfirmDeviceCredentialIntent("Chat privado", "Introduce la clave del dispositivo") else null
             if (clave == null) finish() else startActivityForResult(clave, 7320)
