@@ -101,7 +101,7 @@ object Ui {
     fun barra(a: Activity, titulo: String, atras: Boolean = true): Pair<LinearLayout, TextView> {
         val b = fila(a).apply { setBackgroundColor(PANEL); setPadding(dp(a, 8), dp(a, 10), dp(a, 12), dp(a, 10)) }
         if (atras) b.addView(icono(a, R.drawable.ic_atras, TEXTO, 26).apply {
-            setPadding(dp(a, 6), dp(a, 4), dp(a, 14), dp(a, 4)); setOnClickListener { a.finish() }
+            setPadding(dp(a, 6), dp(a, 4), dp(a, 14), dp(a, 4)); minimumWidth = dp(a, 48); minimumHeight = dp(a, 48); contentDescription = "Atrás"; setOnClickListener { a.onBackPressed() }
         })
         val t = texto(a, titulo, 19f, negrita = true)
         b.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
