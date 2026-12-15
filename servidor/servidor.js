@@ -1169,7 +1169,10 @@ ruta('POST', '/api/mensajes/(\\d+)/borrar', ({ yo, params }) => {
 ruta('POST', '/api/mensajes/(\\d+)/reaccion', ({ yo, params, cuerpo }) => {
     const m = q('SELECT * FROM mensajes WHERE id = ?').get(parseInt(params[1], 10) || 0);
     if (!m || !miembro(m.chat_id, yo.id) || m.sistema || m.borrado) falla(404, 'Ese mensaje no existe');
-    const emoji = String(cuerpo.emoji ?? '').trim().slice(0, 16);
+    const entrada = String(cuerpo.emoji ?? '').trim();
+    const personalizado = entrada.match(/^sticker:local:([A-Za-z0-9_-]{1,128}\.(?:jpg|png|webp))$/);
+    if (entrada.startsWith('sticker:local:') && (!personalizado || !fs.existsSync(path.join(FOTOS, personalizado[1])))) falla(400, 'Sticker no disponible');
+    const emoji = personalizado ? entrada : entrada.slice(0, 16);
     const ya = q('SELECT emoji FROM reacciones WHERE mensaje_id = ? AND usuario_id = ?').get(m.id, yo.id);
     if (!emoji || ya?.emoji === emoji) q('DELETE FROM reacciones WHERE mensaje_id = ? AND usuario_id = ?').run(m.id, yo.id);
     else q('INSERT OR REPLACE INTO reacciones (mensaje_id, usuario_id, emoji) VALUES (?,?,?)').run(m.id, yo.id, emoji);
