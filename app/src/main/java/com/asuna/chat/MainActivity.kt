@@ -629,6 +629,14 @@ class MainActivity : Activity() {
 
 
     // ---------- ✅ Seleccionar chats (mantener presionado) ----------
+    companion object {
+        private var permisoBoveda: Pair<Int, Int>? = null
+        internal fun consumirPermisoBoveda(chat: Int): Boolean {
+            val valido = permisoBoveda == (Api.miId to chat)
+            permisoBoveda = null
+            return valido && Api.yo.optBoolean("creador")
+        }
+    }
     private var toquesBoveda = 0
     private var inicioBoveda = 0L
     private fun claveBoveda() = "boveda:" + Api.miId
@@ -636,8 +644,8 @@ class MainActivity : Activity() {
     private fun toqueBoveda() {
         if (!Api.yo.optBoolean("creador")) return
         val ahora = android.os.SystemClock.elapsedRealtime()
-        if (ahora - inicioBoveda > 1800) { inicioBoveda = ahora; toquesBoveda = 0 }
-        if (++toquesBoveda != 4) return
+        if (ahora - inicioBoveda > 650) { inicioBoveda = ahora; toquesBoveda = 0 }
+        if (++toquesBoveda != 2) return
         toquesBoveda = 0
         val km = getSystemService(android.app.KeyguardManager::class.java)
         val intento = km.createConfirmDeviceCredentialIntent("Bóveda privada", "Introduce la clave del dispositivo")
@@ -646,7 +654,7 @@ class MainActivity : Activity() {
     }
     private fun mostrarBoveda() {
         if (!Api.yo.optBoolean("creador")) return
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 18), Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 18)); addView(Ui.texto(context, "🔒  Conversaciones privadas", 20f, Ui.TEXTO, true)); addView(Ui.texto(context, "Solo tú puedes acceder a esta sección", 13f, Ui.GRIS)) }
         val d = AlertDialog.Builder(this).setTitle("Bóveda privada").setView(ScrollView(this).apply { addView(col) }).setNegativeButton("Cerrar", null).create()
         val ocultos = chatsBoveda()
         if (ocultos.isEmpty()) col.addView(Ui.texto(this, "No hay chats ocultos", 16f))
@@ -656,7 +664,7 @@ class MainActivity : Activity() {
             if (id.toString() !in ocultos) continue
             col.addView(Ui.boton(this, c.optString("nombre"), false) {
                 d.dismiss()
-                if (Api.yo.optBoolean("creador")) startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id))
+                if (Api.yo.optBoolean("creador")) { permisoBoveda = Api.miId to id; startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id)) }
             })
             col.addView(Ui.boton(this, "Devolver a chats", false) {
                 prefs.edit().putStringSet(claveBoveda(), chatsBoveda() - id.toString()).apply()
