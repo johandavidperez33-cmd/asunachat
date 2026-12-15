@@ -805,6 +805,16 @@ open class ChatActivity : Activity() {
                 val i = sb.length; sb.append(marca)
                 sb.setSpan(android.text.style.ForegroundColorSpan(if (leido) ch.color else gris), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
                 sb.setSpan(android.text.style.RelativeSizeSpan(1f), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (marca == "✓✓") sb.setSpan(object : android.text.style.ReplacementSpan() {
+                    override fun getSize(paint: android.graphics.Paint, text: CharSequence, start: Int, end: Int, fm: android.graphics.Paint.FontMetricsInt?): Int = kotlin.math.ceil(paint.measureText("✓") * 1.48f).toInt()
+                    override fun draw(canvas: android.graphics.Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: android.graphics.Paint) {
+                        val anterior = paint.color
+                        paint.color = if (leido) ch.color else gris
+                        canvas.drawText("✓", x, y.toFloat(), paint)
+                        canvas.drawText("✓", x + paint.measureText("✓") * 0.48f, y.toFloat(), paint)
+                        paint.color = anterior
+                    }
+                }, i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             pie.setTextColor(gris)
         }
