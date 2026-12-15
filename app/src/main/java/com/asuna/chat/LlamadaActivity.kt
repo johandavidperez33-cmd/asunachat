@@ -201,6 +201,8 @@ class LlamadaActivity : Activity() {
 
     private fun ponerBotonesEnLlamada() {
         botones.removeAllViews()
+        val fila=LinearLayout(this).apply { gravity=Gravity.CENTER }
+        botones.addView(fila,LinearLayout.LayoutParams(-1,-2))
         altavoz = video
         fila.addView(boton(R.drawable.ic_sonido, "Altavoz", if (altavoz) Color.WHITE else 0x33FFFFFF, if (altavoz) Ui.NEGRO else Color.WHITE) { v ->
             altavoz = !altavoz; audio.isSpeakerphoneOn = altavoz; pintarBoton(v, altavoz) }, LinearLayout.LayoutParams(0, -2, 1f))
