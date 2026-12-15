@@ -789,7 +789,7 @@ class MainActivity : Activity() {
         })
         if (chats.isEmpty()) lista.addView(vacio(if (verArchivados) "No tienes chats archivados." else siVacio))
         for (c in chats) {
-            val u = c.optJSONObject("ultimo")
+            val u = c.optJSONObject("ultimo")?.takeIf { it.optInt("id") > AccionesChat.vaciadoHasta(this, c.optInt("id")) || AccionesChat.vaciadoHasta(this, c.optInt("id")) == 0 }
             val vista: CharSequence = if (u == null) "" else {
                 val mio = u.optJSONObject("de")?.optInt("id") == Api.miId
                 val marca = if (mio) (if (u.optInt("id") <= maxOf(c.optInt("leidoPorTodos"), c.optInt("entregadoPorTodos"))) "✓✓ " else "✓ ") else ""
@@ -802,7 +802,7 @@ class MainActivity : Activity() {
             val marcas = (if (id.toString() in fijados) "📌 " else "") + (if (id.toString() in callados) "🔕 " else "")
             val t = tarjeta(c.optString("nombre"), c.optString("foto").ifEmpty { null },
                 Ui.conInsignia(this, c.optString("nombre"), c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }, 15.5f), vista,
-                marcas + (u?.let { Ui.horaCorta(it.optLong("creado")) } ?: ""), c.optInt("sinLeer"),
+                marcas + (u?.let { Ui.horaCorta(it.optLong("creado")) } ?: ""), if (u == null && AccionesChat.vaciadoHasta(this, c.optInt("id")) > 0) 0 else c.optInt("sinLeer"),
                 c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }?.optBoolean("enLinea")) {
                 if (seleccion.isNotEmpty()) alternarSeleccion(id)
                 else startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id)) }
