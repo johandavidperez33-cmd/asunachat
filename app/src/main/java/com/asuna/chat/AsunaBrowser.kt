@@ -4,6 +4,12 @@ import java.net.URI
 import java.net.URLEncoder
 
 object AsunaBrowser {
+    private val publicidad = setOf("doubleclick.net", "googlesyndication.com", "googleadservices.com", "adnxs.com", "adsrvr.org", "criteo.com", "criteo.net", "taboola.com", "outbrain.com", "scorecardresearch.com", "google-analytics.com", "adform.net", "rubiconproject.com", "pubmatic.com", "openx.net")
+    fun bloqueada(host: String): Boolean {
+        val h = host.lowercase(java.util.Locale.ROOT).trimEnd('.')
+        return publicidad.any { h == it || h.endsWith(".$it") }
+    }
+
     fun segura(url: String): Boolean = runCatching {
         val u = URI(url)
         u.scheme.equals("https", true) && !u.host.isNullOrBlank() && u.rawUserInfo == null
