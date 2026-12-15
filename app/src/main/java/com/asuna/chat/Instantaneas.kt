@@ -188,6 +188,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
     }
 
     // ───────── 📸 Cámara estilo Instagram ─────────
+    private var videoCapture: androidx.camera.video.VideoCapture<androidx.camera.video.Recorder>? = null
     private var trasera = true
     private var flash = androidx.camera.core.ImageCapture.FLASH_MODE_OFF
     private var captura: androidx.camera.core.ImageCapture? = null
@@ -280,11 +281,16 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
             captura = androidx.camera.core.ImageCapture.Builder().setCaptureMode(androidx.camera.core.ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                 .setTargetAspectRatio(androidx.camera.core.AspectRatio.RATIO_16_9).setFlashMode(if (trasera) flash else androidx.camera.core.ImageCapture.FLASH_MODE_OFF).setJpegQuality(95).build()
             val sel = if (trasera) androidx.camera.core.CameraSelector.DEFAULT_BACK_CAMERA else androidx.camera.core.CameraSelector.DEFAULT_FRONT_CAMERA
-            try { prov.unbindAll(); prov.bindToLifecycle(this, sel, vista, captura) } catch (e: Exception) { Ui.aviso(this, "No pude abrir la cámara") }
+            try {
+                prov.unbindAll()
+                val video = androidx.camera.video.VideoCapture.withOutput(androidx.camera.video.Recorder.Builder().setQualitySelector(androidx.camera.video.QualitySelector.from(androidx.camera.video.Quality.SD)).build())
+                try { prov.bindToLifecycle(this, sel, vista, captura, video); videoCapture = video }
+                catch (_: Exception) { prov.unbindAll(); videoCapture = null; prov.bindToLifecycle(this, sel, vista, captura) }
+            } catch (e: Exception) { Ui.aviso(this, "No pude abrir la cámara") }
         }, androidx.core.content.ContextCompat.getMainExecutor(this))
     }
 
-    private fun apagarCamara() { try { androidx.camera.lifecycle.ProcessCameraProvider.getInstance(this).get().unbindAll() } catch (_: Exception) {} ; captura = null; visor = null }
+    private fun apagarCamara() { try { androidx.camera.lifecycle.ProcessCameraProvider.getInstance(this).get().unbindAll() } catch (_: Exception) {} ; captura = null; videoCapture = null; visor = null }
 
     private fun disparar(boton: View) {
         val c = captura ?: return
