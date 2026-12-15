@@ -253,11 +253,41 @@ open class ChatActivity : Activity() {
         if (Notificaciones.abrirBurbuja(this, chatId, nombre)) moveTaskToBack(true) else Ui.aviso(this, "No se pudo abrir la burbuja")
     }
 
-    private fun abrirMenuAsuna(url: String) {
+    private fun textoInteractivo(valor: String): CharSequence {
+        val sb = android.text.SpannableString(valor)
+        val azul = 0xFF4295FF.toInt()
+        val flags = android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        val links = android.util.Patterns.WEB_URL.matcher(valor)
+        val rangos = mutableListOf<IntRange>()
+        while (links.find()) {
+            val inicio = links.start()
+            val fin = links.end()
+            val raw = links.group() ?: continue
+            val url = if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) raw else "https://$raw"
+            rangos.add(inicio until fin)
+            sb.setSpan(object : android.text.style.ClickableSpan() {
+                override fun onClick(widget: View) { abrirMenuAsuna(url, navegador = true) }
+                override fun updateDrawState(ds: android.text.TextPaint) { ds.color = azul; ds.isUnderlineText = true }
+            }, inicio, fin, flags)
+        }
+        val menciones = Regex("(?<![\\p{L}\\p{N}_.@])@[a-zA-Z0-9_]+(?:\\.[a-zA-Z0-9_]+)*")
+        for (m in menciones.findAll(valor)) {
+            if (rangos.any { it.first <= m.range.last && m.range.first <= it.last }) continue
+            sb.setSpan(android.text.style.ForegroundColorSpan(azul), m.range.first, m.range.last + 1, flags)
+            sb.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), m.range.first, m.range.last + 1, flags)
+        }
+        return sb
+    }
+
+    private fun abrirMenuAsuna(url: String, navegador: Boolean = false) {
+        val inicial = android.net.Uri.parse(url)
+        if (inicial.scheme !in listOf("https", "http") || inicial.host.isNullOrBlank() || inicial.userInfo != null) return
+        if (!navegador && inicial.scheme != "https") return
         val web = runCatching { android.webkit.WebView(this) }.getOrNull()
             ?: return Ui.aviso(this, "Actualiza Android System WebView")
         web.settings.apply {
             javaScriptEnabled = true
+            if (navegador) { setSupportMultipleWindows(false); allowFileAccessFromFileURLs = false; allowUniversalAccessFromFileURLs = false }
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
@@ -267,6 +297,7 @@ open class ChatActivity : Activity() {
         web.webViewClient = object : android.webkit.WebViewClient() {
             override fun shouldOverrideUrlLoading(view: android.webkit.WebView, req: android.webkit.WebResourceRequest): Boolean {
                 val u = req.url
+                if (navegador) return u.scheme !in listOf("https", "http") || u.host.isNullOrBlank() || u.userInfo != null
                 return u.scheme != "https" || u.host != "asunabot.com" ||
                     u.port != -1 || u.userInfo != null || !(u.path ?: "").startsWith("/menu/")
             }
@@ -293,7 +324,8 @@ open class ChatActivity : Activity() {
         val header = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), 0, dp(12), 0)
-            addView(Ui.texto(context, "Menú de Asuna", 17f, Ui.TEXTO, true), LinearLayout.LayoutParams(0, -2, 1f))
+            if (navegador) addView(Ui.texto(context, "‹", 26f, Ui.TEXTO).apply { gravity = Gravity.CENTER; contentDescription = "Atrás"; setOnClickListener { if (web.canGoBack()) web.goBack() } }, LinearLayout.LayoutParams(dp(40), dp(44)))
+            addView(Ui.texto(context, if (navegador) inicial.host.orEmpty() else "Menú de Asuna", 17f, Ui.TEXTO, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(Ui.texto(context, "×", 26f, Ui.TEXTO).apply {
                 gravity = Gravity.CENTER
                 contentDescription = "Cerrar menú"
@@ -636,6 +668,9 @@ open class ChatActivity : Activity() {
             val textoVisible = cita?.second ?: m.optString("texto")
             if (cita?.third == true) caja.addView(Ui.texto(this, textoVisible, 34f, tinta).apply { setPadding(Ui.dp(context, 2), 0, 0, 0) })
             else if (textoVisible.isNotEmpty()) caja.addView(Ui.texto(this, textoVisible, tamLetra, tinta).apply { typeface = letra; tag = "texto"; setLineSpacing(0f, 1.05f)
+                text = textoInteractivo(textoVisible)
+                movementMethod = android.text.method.LinkMovementMethod.getInstance()
+                setOnLongClickListener { menuMensaje(m); true }
                 if (esMedia) { maxWidth = Ui.dp(context, 244); setPadding(Ui.dp(context, 6), Ui.dp(context, 5), Ui.dp(context, 6), 0) } })
             // Menú del bot: solo el catálogo HTTPS conocido, nunca HTML arbitrario del chat.
             val catalogo = "https://asunabot.com/menu/"
@@ -664,7 +699,7 @@ open class ChatActivity : Activity() {
             val idx = caja.indexOfChild(textoV); caja.removeView(textoV)
             val ch = Estilo.chulito(this)
             val relleno = estrella(m) + Ui.hora12(m.optLong("creado")) + (if (mio) "\u2009" + (if (ch.leido.length > ch.enviado.length) ch.leido else ch.enviado) else "")
-            textoV.text = android.text.SpannableStringBuilder(textoV.text.toString()).append("\u2004\u2004").append(relleno,
+            textoV.text = android.text.SpannableStringBuilder(textoV.text).append("\u2004\u2004").append(relleno,
                 android.text.style.ForegroundColorSpan(Color.TRANSPARENT), android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE).also {
                 if (mio && ch.leido.none { c -> c.isLetter() }) { val nCh = maxOf(ch.leido.length, ch.enviado.length); it.setSpan(Ui.Pegado(), it.length - nCh, it.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
                 it.setSpan(android.text.style.RelativeSizeSpan(11f / tamLetra), it.length - relleno.length, it.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
