@@ -501,6 +501,14 @@ ruta('GET', '/api/chats/(\\d+)/mensajes', ({ yo, params, url }) => {
     if (despues) filas = q('SELECT * FROM mensajes WHERE chat_id = ? AND id > ? ORDER BY id LIMIT 200').all(chat.id, despues);
     else filas = q(`SELECT * FROM mensajes WHERE chat_id = ? ${antes ? 'AND id < ?' : ''} ORDER BY id DESC LIMIT 50`)
         .all(...(antes ? [chat.id, antes] : [chat.id])).reverse();
+    // Los grupos también confirman la entrega al recuperar mensajes por HTTP,
+    // incluso si el canal de eventos se desconectó. No implica que se hayan leído.
+    if (chat.tipo === 'grupo' && !antes && filas.length) {
+        const hasta = Math.max(...filas.map(m => m.id));
+        const cambio = q('UPDATE miembros SET entregado = MAX(entregado, ?) WHERE chat_id = ? AND usuario_id = ? AND entregado < ?')
+            .run(hasta, chat.id, yo.id, hasta);
+        if (cambio.changes) avisarChat(chat.id, { tipo: 'entregado', chat: chat.id, usuario: yo.id, hasta });
+    }
     return { mensajes: filas.map(mensajeParaApp) };
 });
 
