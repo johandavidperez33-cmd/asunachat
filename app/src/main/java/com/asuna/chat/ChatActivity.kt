@@ -1849,12 +1849,16 @@ open class ChatActivity : Activity() {
     private fun enviarSticker(id: String) {
         val resp = respondeA; responder(null)
         enFondo({
-            val img = android.util.Base64.encodeToString(Stickers.bytes(this, id), android.util.Base64.NO_WRAP)
+            val img = Stickers.bytes(this, id)
             val nombre = id.removePrefix("local:")
             val sonido = java.io.File(java.io.File(filesDir, "stickers_audio"), nombre)
             val meta = if (id.startsWith("local:")) getSharedPreferences("biblioteca_guardada", MODE_PRIVATE).getString("stickers_guardados:$nombre:audio", null)?.let { JSONObject(it) } else null
-            if (meta != null) Api.post("/api/chats/$chatId/mensajes", "foto" to img, "sticker" to true, "responde_a" to (if (resp > 0) resp else null), "archivo" to android.util.Base64.encodeToString(guardarAudioSticker(meta, sonido).readBytes(), android.util.Base64.NO_WRAP), "tipo" to "audio", "nombre" to meta.optString("nombre", "audio.mp3"), "mime" to meta.optString("mime", "audio/mpeg"))
-            else Api.post("/api/chats/$chatId/mensajes", "foto" to img, "sticker" to true, "responde_a" to (if (resp > 0) resp else null))
+            val fotoId = Api.subir("foto", { img.inputStream() }, img.size.toLong(), "sticker.png", "image/png")
+            val audioId = meta?.let {
+                val f = guardarAudioSticker(it, sonido)
+                Api.subir("archivo", { f.inputStream() }, f.length(), it.optString("nombre", "audio.mp3"), it.optString("mime", "audio/mpeg"))
+            }
+            Api.post("/api/chats/$chatId/mensajes", "foto_subida" to fotoId, "archivo_subida" to audioId, "sticker" to true, "tipo" to "audio", "responde_a" to (if (resp > 0) resp else null))
         }) { r -> agregar(r.getJSONObject("mensaje")); bajar() }
     }
 
@@ -1883,6 +1887,7 @@ open class ChatActivity : Activity() {
             reproductor = mp
             fun finalizar(error: Boolean) {
                 if (reproductor !== mp) return
+                audioStickerActivo = false
                 reproductor = null
                 mp.release()
                 if (error) {
@@ -1904,6 +1909,7 @@ open class ChatActivity : Activity() {
     }
 
     private fun reproducir(a: JSONObject, icono: TextView) {
+        audioStickerActivo = false
         val actual = reproductor
         if (iconoSonando === icono && actual != null) {
             try {
