@@ -13,10 +13,11 @@ import java.nio.ByteBuffer
 class FiltroVideo : VideoProcessor {
     companion object {
         val NOMBRES = arrayOf("Normal", "Cálido", "Frío", "Blanco y negro", "Destello de luz", "Soñador", "Prisma", "Ojo de pez",
-            "TV antigua", "Vidrio esmerilado", "Duotono", "Retocar", "Poca luz", "Sepia", "Rosa", "Noche")
-        val EMOJIS = arrayOf("⭕", "🌅", "🧊", "⚫", "✨", "☁️", "🌈", "🐟", "📺", "❄️", "🎭", "💄", "🌙", "📜", "🌸", "🌌")
+            "TV antigua", "Vidrio esmerilado", "Duotono", "Retocar", "Poca luz", "Sepia", "Rosa", "Noche", "Cine", "Vívido", "Retro")
+        val EMOJIS = arrayOf("⭕", "🌅", "🧊", "⚫", "✨", "☁️", "🌈", "🐟", "📺", "❄️", "🎭", "💄", "🌙", "📜", "🌸", "🌌", "🎬", "☀️", "📷")
     }
     @Volatile var modo = 0
+    @Volatile var intensidad = 0.7f
     /** 🔍 Zoom digital (1x a 4x): recorta el centro de la imagen. */
     @Volatile var zoom = 1f
     private var salida: VideoSink? = null
@@ -40,11 +41,12 @@ class FiltroVideo : VideoProcessor {
 
     private fun procesar(f: VideoFrame) {
         val m = modo
-        if (m == 0) { salida?.onFrame(f); return }
+        val fuerza = intensidad.coerceIn(0f,1f)
+        if (m == 0 || fuerza == 0f) { salida?.onFrame(f); return }
         val src = f.buffer
         // ❄️ Vidrio esmerilado: se achica mucho y se vuelve a agrandar (queda borroso)
         if (m == 9) {
-            val chico = src.cropAndScale(0, 0, src.width, src.height, maxOf(16, src.width / 12) and 1.inv(), maxOf(16, src.height / 12) and 1.inv())
+            val chico = src.cropAndScale(0, 0, src.width, src.height, maxOf(16, src.width / (1+11*fuerza).toInt()) and 1.inv(), maxOf(16, src.height / (1+11*fuerza).toInt()) and 1.inv())
             val grande = chico.cropAndScale(0, 0, chico.width, chico.height, src.width, src.height); chico.release()
             enviar(grande, f); return
         }
@@ -65,9 +67,13 @@ class FiltroVideo : VideoProcessor {
                 11 -> (p + (255 - p) * 0.12f + 6).toInt()                               // piel más clara y pareja
                 12 -> (255 * Math.pow(p / 255.0, 0.55)).toInt()                         // aclara lo oscuro
                 15 -> (p * 0.6f).toInt()
+                16 -> ((p-128)*1.18f+118).toInt()
+                17 -> ((p-128)*1.12f+134).toInt()
+                18 -> (p*0.82f+28).toInt()
                 else -> p
             }
-            oy[k] = p.coerceIn(0, 255).toByte()
+            val original = y[k].toInt() and 255
+            oy[k] = (original+(p-original)*fuerza).toInt().coerceIn(0,255).toByte()
         }
         // Color
         for (j in 0 until ch) for (i in 0 until cw) {
@@ -89,8 +95,12 @@ class FiltroVideo : VideoProcessor {
                 13 -> { pu = 114; pv = 142 }
                 14 -> { pu += 8; pv += 18 }
                 15 -> { pu += 10; pv -= 4 }
+                16 -> { pu += 8; pv += 5 }
+                17 -> { pu = ((pu-128)*1.35f+128).toInt(); pv = ((pv-128)*1.35f+128).toInt() }
+                18 -> { pu -= 10; pv += 8 }
             }
-            ou[k] = pu.coerceIn(0, 255).toByte(); ov[k] = pv.coerceIn(0, 255).toByte()
+            val bu=u[k].toInt() and 255; val bv=v[k].toInt() and 255
+            ou[k]=(bu+(pu-bu)*fuerza).toInt().coerceIn(0,255).toByte(); ov[k]=(bv+(pv-bv)*fuerza).toInt().coerceIn(0,255).toByte()
         }
         val out = JavaI420Buffer.allocate(w, h)
         escribir(oy, out.dataY, out.strideY, w, h); escribir(ou, out.dataU, out.strideU, cw, ch); escribir(ov, out.dataV, out.strideV, cw, ch)
