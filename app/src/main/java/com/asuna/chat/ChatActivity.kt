@@ -2120,10 +2120,29 @@ private class BotonMenuFuego(ctx: android.content.Context) : android.widget.Text
         c.drawPath(p,brush)
     }
 
+    // El reloj se mantiene independiente de onDraw, incluso al volver al chat.
+    private val pulso = object : Runnable {
+        override fun run() {
+            if (!isAttachedToWindow || windowVisibility != View.VISIBLE || !isShown) return
+            val visible = getLocalVisibleRect(visibleArea)
+            if (visible) invalidate()
+            postOnAnimationDelayed(this, if (visible) 24L else 400L)
+        }
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        removeCallbacks(pulso)
+        if (isVisible) postOnAnimation(pulso)
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(pulso)
+        super.onDetachedFromWindow()
+    }
+
     override fun onDraw(c: android.graphics.Canvas) {
-        val animar = android.animation.ValueAnimator.areAnimatorsEnabled() && isShown &&
-            windowVisibility == View.VISIBLE && getLocalVisibleRect(visibleArea)
-        val frame = if (animar) android.os.SystemClock.uptimeMillis()/40L else 0L
+        val frame = android.os.SystemClock.uptimeMillis()/33L
         brush.style = android.graphics.Paint.Style.FILL
         brush.color = Color.WHITE
         brush.shader = fondo
@@ -2141,7 +2160,6 @@ private class BotonMenuFuego(ctx: android.content.Context) : android.widget.Text
         trazo(c,corners,2.6f,Color.RED)
         trazo(c,corners,if (isFocused) 2f else 1.2f,Color.WHITE)
         super.onDraw(c)
-        if (animar) postInvalidateDelayed(40L)
     }
 
     // Una textura compartida por todos los botones visibles, calculada solo al dibujar.
@@ -2171,16 +2189,16 @@ private class BotonMenuFuego(ctx: android.content.Context) : android.widget.Text
         fun fuego(frame: Long): android.graphics.Bitmap {
             if (frame == ultimo) return mapa
             ultimo = frame
-            val t = (frame % 4096L)/16f
+            val t = (frame % 5120L)/20f
             for (x in 0 until W) {
                 val borde = (1f-minOf(x,W-1-x)/57f).coerceAtLeast(0f)
-                val escala = 13f+29f*borde*borde
+                val escala = 16f+28f*borde*borde
                 val base = 0.63f+0.72f*ruido(x/13f,t)
                 for (y in 0 until H) {
                     val k = (H-1-y)*W+x
                     val z = y/escala
                     if (z > 1.55f) { pixels[k] = 0; continue }
-                    val v = y/13f+3*t
+                    val v = y/13f + 512f - 2f*t
                     val u = 16f+x/10f
                     val giro = ruido(u,v)-0.5f
                     val f = u+giro*(1.1f+z*2f)
