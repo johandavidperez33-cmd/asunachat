@@ -45,6 +45,23 @@ servidor.listen(0, async () => {
             const cambio = await api('POST', '/api/yo/telefono', { telefono: '+1 555 010 0001' }, c.token);
             revisar(cambio.yo?.telefono === '15550100001' && (await api('GET', '/api/yo', null, c.token)).yo.telefono === '15550100001', 'cambiar mi número');
         }
+        {
+        const g=(await api('POST','/api/grupos',{nombre:'Checks'},a.token)).chat;
+        const ruta='/api/chats/'+g.id;
+        const info=async()=> (await api('GET',ruta,null,a.token)).chat;
+        await api('POST',ruta+'/agregar',{usuario:'beto'},a.token);
+        const m=(await api('POST',ruta+'/mensajes',{texto:'hola'},a.token)).mensaje;
+        revisar(m._grupo && (await info()).leidoPorTodos<m.id,'grupo sin leer');
+        await api('POST',ruta+'/leido',{},b.token);
+        revisar((await info()).leidoPorTodos>=m.id,'grupo leído');
+        await api('POST',ruta+'/agregar',{usuario:'caro'},a.token);
+        revisar((await info()).leidoPorTodos>=m.id,'ingreso conserva lectura previa');
+        const n=(await api('POST',ruta+'/mensajes',{texto:'todos'},a.token)).mensaje;
+        await api('POST',ruta+'/leido',{},b.token);
+        revisar((await info()).leidoPorTodos<n.id,'falta uno');
+        await api('POST',ruta+'/leido',{},c.token);
+        revisar((await info()).leidoPorTodos>=n.id,'todos leyeron');
+        }
         // ⚙️ Ajustes de grupo como WhatsApp
         {
             const g = (await api('POST', '/api/grupos', { nombre: 'Ajustes' }, a.token)).chat;
@@ -190,6 +207,7 @@ servidor.listen(0, async () => {
         await api('POST', `/api/mensajes/${m1.id}/borrar`, {}, a.token);
         const tras = (await api('GET', `/api/chats/${p.chat.id}/mensajes`, null, b.token)).mensajes.find(x => x.id === m1.id);
         revisar(tras.borrado && tras.texto === '', 'borrar para todos');
+        await api('POST','/api/presencia',{activa:true},b.token);
         revisar((await api('GET', '/api/chats', null, a.token)).chats.find(x => x.id === p.chat.id).otro.enLinea === true, 'Beto sale "en línea"');
 
         // 😍 Reacciones

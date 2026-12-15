@@ -244,12 +244,11 @@ open class ChatActivity : Activity() {
         setContentView(raiz)
 
         Eventos.escuchar(oyente)
-        cargarInfo()
         cargarMensajes()
     }
 
     override fun onResume() {
-        super.onResume(); if (bovedaBloqueada || !::scroll.isInitialized) return; Eventos.chatAbierto = chatId; Eventos.iniciar(this); marcarLeido(); Notificaciones.limpiar(this, chatId)
+        super.onResume(); if (bovedaBloqueada || !::scroll.isInitialized) return; Eventos.chatAbierto = chatId; Eventos.iniciar(this); marcarLeido(); cargarInfo(); Notificaciones.limpiar(this, chatId)
         // Si cambió la personalización, se vuelve a dibujar todo
         val f = firmaEstilo()
         if (f != firma) { firma = f; leerEstilo(); Estilo.ponerFondo(scroll); mensajes.keys.toList().forEach { rehacer(it) } }
@@ -446,7 +445,7 @@ open class ChatActivity : Activity() {
         }
         AccionesChat.menu(this, ancla, ops)
     }
-    override fun onPause() { super.onPause(); if (Eventos.chatAbierto == chatId) Eventos.chatAbierto = 0 }
+    override fun onPause() { super.onPause(); turnoAudio++; if (Eventos.chatAbierto == chatId) Eventos.chatAbierto = 0 }
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente); reproductor?.release() }
 
     private var barraEscribir: View? = null
@@ -603,7 +602,12 @@ open class ChatActivity : Activity() {
                 if (a != null) {
                     val parlante = Ui.texto(this, "🔊", 14f).apply { background = Ui.fondo(0xAA000000.toInt(), Ui.dp(context, 12).toFloat()); setPadding(Ui.dp(context, 5), Ui.dp(context, 2), Ui.dp(context, 5), Ui.dp(context, 2)) }
                     marco.addView(parlante, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END))
-                    marco.setOnClickListener { sonarSticker(a) }
+                    // Los hijos también reciben pulsación larga para las reacciones.
+                    // Atender el toque corto donde lo consume Android.
+                    val escuchar = View.OnClickListener { sonarSticker(a) }
+                    marco.setOnClickListener(escuchar)
+                    marco.getChildAt(0).setOnClickListener(escuchar)
+                    parlante.setOnClickListener(escuchar)
                 }
                 caja.addView(marco)
             } else if (foto != null && m.optBoolean("unaVez")) {
@@ -1757,11 +1761,44 @@ open class ChatActivity : Activity() {
         }) { r -> agregar(r.getJSONObject("mensaje")); pintarChecks(); bajar() }
     }
 
+    private var turnoAudio = 0
     private fun sonarSticker(a: JSONObject) {
-        reproductor?.release(); reproductor = null; iconoSonando?.text = "▶️"; iconoSonando = null
-        enFondo({ bajar(a) }) { f ->
-            try { reproductor = android.media.MediaPlayer().apply { setDataSource(f.absolutePath); prepare(); start(); setOnCompletionListener { release(); reproductor = null } } }
-            catch (e: Exception) { Ui.aviso(this, "No pude reproducir el audio") }
+        val turno = ++turnoAudio
+        reproductor?.release(); reproductor = null
+        vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
+        iconoSonando?.text = "▶️"; iconoSonando = null
+        enFondo({
+            val archivo = archivoLocal(a)
+            val tam = a.optLong("tam")
+            if (archivo.length() == 0L || (tam > 0 && archivo.length() != tam)) {
+                val datos = Api.bytes("/archivos/" + a.getString("url"))
+                if (datos.isEmpty() || (tam > 0 && datos.size.toLong() != tam)) throw Api.Error(0, "Audio incompleto")
+                archivo.writeBytes(datos)
+            }
+            archivo
+        }) { f ->
+            if (turno != turnoAudio || isFinishing || isDestroyed || reproductor != null) return@enFondo
+            val mp = android.media.MediaPlayer()
+            reproductor = mp
+            fun finalizar(error: Boolean) {
+                if (reproductor !== mp) return
+                reproductor = null
+                mp.release()
+                if (error) {
+                    f.delete()
+                    Ui.aviso(this, "No se pudo reproducir el sticker. Toca para volver a descargar el sonido.")
+                }
+            }
+            try {
+                mp.setAudioAttributes(android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                mp.setOnCompletionListener { finalizar(false) }
+                mp.setOnErrorListener { _, _, _ -> finalizar(true); true }
+                mp.setOnPreparedListener { if (reproductor === it) it.start() }
+                java.io.FileInputStream(f).use { mp.setDataSource(it.fd) }
+                mp.prepareAsync()
+            } catch (_: Exception) { finalizar(true) }
         }
     }
 
@@ -1782,9 +1819,15 @@ open class ChatActivity : Activity() {
 
     private fun marcarLeido() = Thread { try { Api.post("/api/chats/$chatId/leido") } catch (_: Exception) {} }.start()
 
+    private var checksPendientes = false
+    private val refrescarChecks = Runnable {
+        checksPendientes = false
+        if (!isDestroyed && !isFinishing && Eventos.chatAbierto == chatId) cargarInfo()
+    }
+
     private fun alEvento(e: JSONObject) {
         when (e.optString("tipo")) {
-            "hola" -> { cargarMensajes(); return }   // se reconectó: trae lo que llegó mientras tanto
+            "hola" -> { cargarMensajes(); cargarInfo(); if (Eventos.chatAbierto == chatId) marcarLeido(); return }   // se reconectó: trae lo que llegó mientras tanto
             "mensaje" -> {
                 val m = e.getJSONObject("mensaje")
                 if (m.optInt("chat") != chatId) return
@@ -1793,10 +1836,12 @@ open class ChatActivity : Activity() {
                 agregar(m); pintarChecks()
                 if (abajo || m.optJSONObject("de")?.optInt("id") == Api.miId) bajar()
                 subtitulo.text = subtituloBase
-                if (m.optJSONObject("de")?.optInt("id") != Api.miId) marcarLeido()
+                if (Eventos.chatAbierto == chatId && m.optJSONObject("de")?.optInt("id") != Api.miId) marcarLeido()
             }
             "adjunto_listo" -> if (e.optInt("chat") == chatId) rehacer(e.optInt("id"))
-            "leido", "entregado" -> if (e.optInt("chat") == chatId && e.optInt("usuario") != Api.miId) cargarInfo()
+            "leido", "entregado" -> if (e.optInt("chat") == chatId && e.optInt("usuario") != Api.miId) {
+                if (!checksPendientes) { checksPendientes = true; scroll.postDelayed(refrescarChecks, 100L) }
+            }
             "borrado" -> if (e.optInt("chat") == chatId) actualizarMensaje(e.optInt("id"), null)
             "editado" -> if (e.optInt("chat") == chatId) {
                 val nuevo = e.getJSONObject("mensaje")
