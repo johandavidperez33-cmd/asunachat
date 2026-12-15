@@ -730,15 +730,14 @@ open class ChatActivity : Activity() {
         if (soloTexto && textoV != null) {
             val idx = caja.indexOfChild(textoV); caja.removeView(textoV)
             val ch = Estilo.chulito(this)
-            val relleno = estrella(m) + Ui.hora12(m.optLong("creado")) + (if (mio) "\u2009" + (if (ch.leido.length > ch.enviado.length) ch.leido else ch.enviado) else "")
+            val relleno = estrella(m) + Ui.hora12(m.optLong("creado")) + (if (mio) "\u2002" + (if (ch.leido.length > ch.enviado.length) ch.leido else ch.enviado) else "")
             textoV.text = android.text.SpannableStringBuilder(textoV.text).append("\u2004\u2004").append(relleno,
                 android.text.style.ForegroundColorSpan(Color.TRANSPARENT), android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE).also {
-                if (mio && ch.leido.none { c -> c.isLetter() }) { val nCh = maxOf(ch.leido.length, ch.enviado.length); it.setSpan(Ui.Pegado(), it.length - nCh, it.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
                 it.setSpan(android.text.style.RelativeSizeSpan(11f / tamLetra), it.length - relleno.length, it.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
             textoV.maxWidth = (resources.displayMetrics.widthPixels * 0.72f).toInt()
             caja.addView(FrameLayout(this).apply {
                 addView(textoV, FrameLayout.LayoutParams(-2, -2))
-                addView(pie, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { bottomMargin = -Ui.dp(this@ChatActivity, 1) })
+                addView(pie, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { bottomMargin = 0 })
             }, idx)
         } else if (esMedia && m.optString("texto").isEmpty() && caja.findViewWithTag<FrameLayout>("medio") != null) {
             // Hora y chulitos encima de la foto, abajo a la derecha (con sombra suave), como WhatsApp
@@ -803,11 +802,11 @@ open class ChatActivity : Activity() {
             // Como WhatsApp: la hora en gris y los chulitos pegaditos, de color solo si ya se leyó
             val gris = if (pie.currentTextColor == Color.WHITE) Color.WHITE else (estiloMio.texto and 0x00FFFFFF) or 0x99000000.toInt()
             val marca = if (leido || id <= llego) ch.leido else ch.enviado
-            pie.text = android.text.SpannableStringBuilder(estrella(m) + Ui.hora12(m.optLong("creado")) + "\u2009").also { sb ->
+            pie.text = android.text.SpannableStringBuilder(estrella(m) + Ui.hora12(m.optLong("creado")) + "\u2002").also { sb ->
                 val i = sb.length; sb.append(marca)
                 sb.setSpan(android.text.style.ForegroundColorSpan(if (leido) ch.color else gris), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                sb.setSpan(android.text.style.RelativeSizeSpan(1.12f), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                if (marca.none { c -> c.isLetter() }) sb.setSpan(Ui.Pegado(), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }   // ✓✓ montados, como WhatsApp
+                sb.setSpan(android.text.style.RelativeSizeSpan(1f), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
             pie.setTextColor(gris)
         }
     }
