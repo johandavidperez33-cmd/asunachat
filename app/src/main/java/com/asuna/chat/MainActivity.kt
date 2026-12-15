@@ -1188,25 +1188,91 @@ class MainActivity : Activity() {
 
     private fun solicitarMensaje(u: org.json.JSONObject) {
         val campo = Ui.campo(this, "Escribe tu mensaje")
-        val col = Ui.columna(this)
+        val col = Ui.columna(this, 0)
         col.addView(campo)
-        val voz = Ui.texto(this, "🎙 Grabar nota de voz", 16f, Color.WHITE, true)
-        col.addView(voz)
+        val panel = Ui.columna(this, 10).apply {
+            background = Ui.fondo(0x332D2348, Ui.dp(context, 20).toFloat())
+        }
+        col.addView(panel, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 12) })
+        val estado = Ui.texto(this, "Nota de voz", 14f, Color.WHITE, true)
+        panel.addView(estado)
+        fun control(t: String, color: Int, alto: Int = 48) = Ui.texto(this, t, 15f, Color.WHITE, true).apply {
+            gravity = android.view.Gravity.CENTER
+            minimumHeight = Ui.dp(context, alto)
+            setPadding(Ui.dp(context, 10), 0, Ui.dp(context, 10), 0)
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x44FFFFFF),
+                Ui.fondo(color, Ui.dp(context, 26).toFloat()), null)
+        }
+        val voz = control("🎙  Grabar nota de voz", 0xFF8654DF.toInt(), 56)
+        panel.addView(voz, android.widget.LinearLayout.LayoutParams(-1, -2))
+        val previa = Ui.fila(this)
+        val play = control("▶", 0xFF8654DF.toInt())
+        val borrar = control("Eliminar", 0xFF79394C.toInt())
+        val progreso = android.widget.SeekBar(this)
+        previa.addView(play, android.widget.LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
+        previa.addView(progreso, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+        previa.addView(borrar, android.widget.LinearLayout.LayoutParams(-2, Ui.dp(this, 48)))
+        panel.addView(previa)
+        previa.visibility = View.GONE
+        val enviar = control("Enviar solicitud", 0xFF8654DF.toInt(), 52)
+        col.addView(enviar, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 12) })
         var grabador: android.media.MediaRecorder? = null
+        var reproductor: android.media.MediaPlayer? = null
         var archivo: java.io.File? = null
-        var audio: String? = null
+        var inicio = 0L
+        var duracion = 0L
+        var dialogo: android.app.Dialog? = null
+        val reloj = android.os.Handler(android.os.Looper.getMainLooper())
+        fun tiempo(ms: Long): String {
+            val s = ms / 1000
+            return "${s / 60}:${"%02d".format(s % 60)}"
+        }
+        fun limpiar() {
+            reproductor?.release(); reproductor = null
+            archivo?.delete(); archivo = null
+            duracion = 0
+            previa.visibility = View.GONE
+            voz.visibility = View.VISIBLE
+            voz.text = "🎙  Grabar nota de voz"
+            estado.text = "Nota de voz"
+            play.text = "▶"
+            progreso.progress = 0
+        }
+        val tic = object : Runnable {
+            override fun run() {
+                if (grabador != null) estado.text = "● Grabando  " + tiempo(android.os.SystemClock.elapsedRealtime() - inicio)
+                reproductor?.let { p ->
+                    if (p.isPlaying) {
+                        progreso.progress = p.currentPosition
+                        estado.text = tiempo(p.currentPosition.toLong()) + " / " + tiempo(duracion)
+                    }
+                }
+                reloj.postDelayed(this, 150)
+            }
+        }
         fun detener() {
             val g = grabador ?: return
             grabador = null
+            val ok = runCatching { g.stop() }.isSuccess
+            g.release()
+            val f = archivo
+            if (!ok || f == null || f.length() !in 1L..2000000L) {
+                limpiar(); Ui.aviso(this, "No se pudo guardar la nota de voz"); return
+            }
             try {
-                g.stop()
-                val f = archivo
-                if (f != null && f.length() in 1L..2000000L) {
-                    audio = android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP)
-                    voz.text = "✓ Nota de voz lista · volver a grabar"
-                } else { audio = null; voz.text = "🎙 Grabar nota de voz" }
-            } catch (_: Exception) { audio = null; voz.text = "🎙 Grabar nota de voz" }
-            finally { g.release(); archivo?.delete(); archivo = null }
+                val p = android.media.MediaPlayer()
+                reproductor = p
+                p.setDataSource(f.absolutePath); p.prepare()
+                duracion = p.duration.toLong()
+                progreso.max = p.duration
+                p.setOnCompletionListener {
+                    play.text = "▶"; progreso.progress = 0; it.seekTo(0)
+                    estado.text = "Nota de voz · " + tiempo(duracion)
+                }
+                estado.text = "Nota de voz · " + tiempo(duracion)
+                voz.visibility = View.GONE
+                previa.visibility = View.VISIBLE
+            } catch (_: Exception) { limpiar(); Ui.aviso(this, "No se pudo preparar el audio") }
         }
         voz.setOnClickListener {
             if (grabador != null) { detener(); return@setOnClickListener }
@@ -1214,7 +1280,7 @@ class MainActivity : Activity() {
                 requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 83)
                 return@setOnClickListener
             }
-            audio = null
+            limpiar()
             try {
                 val f = java.io.File.createTempFile("solicitud_", ".m4a", cacheDir)
                 archivo = f
@@ -1228,17 +1294,44 @@ class MainActivity : Activity() {
                 g.setMaxDuration(60000)
                 g.setOnInfoListener { _, what, _ -> if (what == android.media.MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) detener() }
                 g.prepare(); g.start()
-                voz.text = "■ Detener grabación"
-            } catch (_: Exception) { grabador?.release(); grabador = null; archivo?.delete(); voz.text = "🎙 Grabar nota de voz"; Ui.aviso(this, "No se pudo grabar") }
+                inicio = android.os.SystemClock.elapsedRealtime()
+                voz.text = "■  Detener grabación"
+            } catch (_: Exception) {
+                grabador?.release(); grabador = null; limpiar(); Ui.aviso(this, "No se pudo grabar")
+            }
         }
-        val d = Ui.dialogo(this, "Solicitud para " + u.optString("nombre"), col, "Enviar", "Cancelar", alPrimario = {
-            detener()
-            val nota = audio
-            enFondo({ Api.post("/api/solicitudes-mensaje", "para" to u.optInt("id"), "texto" to campo.text.toString(), "audio" to nota) }) {
+        play.setOnClickListener {
+            reproductor?.let { p ->
+                if (p.isPlaying) { p.pause(); play.text = "▶" }
+                else { p.start(); play.text = "Ⅱ" }
+            }
+        }
+        progreso.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: android.widget.SeekBar?, value: Int, fromUser: Boolean) {
+                if (fromUser) reproductor?.seekTo(value)
+            }
+            override fun onStartTrackingTouch(bar: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(bar: android.widget.SeekBar?) {}
+        })
+        borrar.setOnClickListener { limpiar() }
+        enviar.setOnClickListener {
+            if (grabador != null) { detener(); return@setOnClickListener }
+            val mensaje = campo.text.toString()
+            val nota = try { archivo?.let { android.util.Base64.encodeToString(it.readBytes(), android.util.Base64.NO_WRAP) } }
+                catch (_: Exception) { Ui.aviso(this, "No se pudo leer el audio"); return@setOnClickListener }
+            if (mensaje.isBlank() && nota == null) { Ui.aviso(this, "Escribe un mensaje o graba una nota"); return@setOnClickListener }
+            dialogo?.dismiss()
+            enFondo({ Api.post("/api/solicitudes-mensaje", "para" to u.optInt("id"), "texto" to mensaje, "audio" to nota) }) {
                 Ui.aviso(this, "Solicitud enviada")
             }
-        })
-        d.setOnDismissListener { grabador?.let { runCatching { it.stop() }; it.release() }; grabador = null; archivo?.delete() }
+        }
+        dialogo = Ui.dialogo(this, "Solicitud para " + u.optString("nombre"), col, null, "Cancelar")
+        dialogo.setOnDismissListener {
+            reloj.removeCallbacks(tic)
+            grabador?.let { runCatching { it.stop() }; it.release() }; grabador = null
+            limpiar()
+        }
+        reloj.post(tic)
     }
 
     private fun solicitudesMensajes() {
