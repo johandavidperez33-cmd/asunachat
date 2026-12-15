@@ -441,22 +441,68 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
                     val reacciones = (0 until vistos.length()).count { k -> !vistos.getJSONObject(k).isNull("reaccion") && vistos.getJSONObject(k).optString("reaccion").isNotEmpty() }
                     addView(Ui.texto(context, "♥ $reacciones", 12f, Color.WHITE, true).apply { setShadowLayer(4f,0f,1f,Color.BLACK); setPadding(d(6),d(6),d(6),0) }, FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END))
                     setOnClickListener {
-                        val detalle = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-                        detalle.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER; Imagenes.poner(this,m.optString("foto"),1600) }, LinearLayout.LayoutParams(-1,d(320)))
-                        detalle.addView(Ui.texto(context,"Vistas: ${vistos.length()}",15f,Color.WHITE,true))
-                        for (k in 0 until vistos.length()) {
-                            val v = vistos.getJSONObject(k)
-                            detalle.addView(Ui.texto(context,(v.optJSONObject("usuario")?.optString("nombre") ?: "") + "  " + v.optString("reaccion").takeUnless { it == "null" }.orEmpty(),14f,Color.WHITE))
-                        }
-                        android.app.AlertDialog.Builder(this@InstantaneasActivity).setView(android.widget.ScrollView(context).apply { addView(detalle) }).setPositiveButton("Cerrar",null).setNeutralButton("Deshacer") { _, _ ->
-                            enFondo({ Api.post("/api/instantaneas/${m.optInt("id")}/borrar") }) { enFondo({ Api.get("/api/instantaneas") }) { res -> mias = res.optJSONArray("mias") ?: JSONArray(); mias() } }
-                        }.show()
+                        verMia(i)
                     }
                 }
                 fila.addView(tile, LinearLayout.LayoutParams(ancho,ancho).apply { setMargins(0,0,d(8),d(8)) })
             }
         }
         raiz.addView(android.widget.ScrollView(this).apply { addView(col) }, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun verMia(indice: Int) {
+        val m = mias.optJSONObject(indice) ?: return
+        val vistos = m.optJSONArray("vistos") ?: JSONArray()
+        raiz.removeAllViews(); raiz.setBackgroundColor(Color.BLACK)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(d(16),d(36),d(16),d(20)) }
+        raiz.addView(col, FrameLayout.LayoutParams(-1,-1))
+        val fecha = m.optLong("creado")
+        col.addView(barraArriba(java.text.SimpleDateFormat("dd MMM · HH:mm",java.util.Locale.getDefault()).format(java.util.Date(fecha)), "Tu instantánea").apply {
+            getChildAt(0).setOnClickListener { mias() }
+        })
+        val marco = FrameLayout(this).apply { background = Ui.fondo(0xFF222225.toInt(),d(48).toFloat()); redondo(this,48) }
+        col.addView(marco,LinearLayout.LayoutParams(-1,0,1f).apply { setMargins(0,d(12),0,d(12)) })
+        marco.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; Imagenes.poner(this,m.optString("foto"),1600) },FrameLayout.LayoutParams(-1,-1))
+        if (!m.isNull("video") && m.optString("video").isNotEmpty()) {
+            enFondo({
+                val f = java.io.File.createTempFile("inst_mia_",".mp4",cacheDir)
+                try { Api.descargar(m.getString("video"),f) {}; f } catch(e:Exception) { f.delete(); throw e }
+            }) { f ->
+                if (!marco.isAttachedToWindow) f.delete()
+                else {
+                    val v = android.widget.VideoView(this)
+                    marco.addView(v,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
+                    v.addOnAttachStateChangeListener(object: View.OnAttachStateChangeListener {
+                        override fun onViewAttachedToWindow(view:View) {}
+                        override fun onViewDetachedFromWindow(view:View) { v.stopPlayback(); f.delete() }
+                    })
+                    v.setVideoURI(android.net.Uri.fromFile(f)); v.setOnPreparedListener { it.isLooping = true; v.start() }
+                }
+            }
+        }
+        col.addView(Ui.texto(this,"Vistas: ${vistos.length()}",16f,Color.WHITE,true))
+        val personas = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for(k in 0 until vistos.length()) {
+            val v = vistos.getJSONObject(k)
+            personas.addView(Ui.texto(this,(v.optJSONObject("usuario")?.optString("nombre") ?: "")+"  "+v.optString("reaccion").takeUnless { it == "null" }.orEmpty(),14f,Color.WHITE))
+        }
+        col.addView(android.widget.ScrollView(this).apply { addView(personas) },LinearLayout.LayoutParams(-1,d(100)))
+        val tira = Ui.fila(this)
+        for(k in 0 until mias.length()) {
+            val item = mias.getJSONObject(k)
+            tira.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP; background = Ui.fondo(if(k==indice) Color.WHITE else 0xFF222225.toInt(),d(12).toFloat()); redondo(this,12)
+                setPadding(if(k==indice)d(3) else 0,if(k==indice)d(3) else 0,if(k==indice)d(3) else 0,if(k==indice)d(3) else 0)
+                Imagenes.poner(this,item.optString("foto"),240); setOnClickListener { verMia(k) }
+            },LinearLayout.LayoutParams(d(56),d(56)).apply { marginEnd=d(6) })
+        }
+        col.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled=false; addView(tira) })
+        col.addView(Ui.texto(this,"Eliminar instantánea",14f,0xFFFF7777.toInt()).apply {
+            gravity=Gravity.CENTER; setPadding(0,d(12),0,0)
+            setOnClickListener { android.app.AlertDialog.Builder(this@InstantaneasActivity).setMessage("¿Eliminar esta instantánea?").setNegativeButton("Cancelar",null).setPositiveButton("Eliminar") { _,_ ->
+                enFondo({ Api.post("/api/instantaneas/${m.optInt("id")}/borrar") }) { enFondo({ Api.get("/api/instantaneas") }) { res -> mias=res.optJSONArray("mias") ?: JSONArray(); mias() } }
+            }.show() }
+        })
     }
 
     private fun tomar() { startActivityForResult(Intent(this, CamaraActivity::class.java), 40) }
