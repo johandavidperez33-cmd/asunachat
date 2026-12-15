@@ -298,6 +298,42 @@ object Ui {
             background = fondo(colorDe(nombre), px / 2f); layoutParams = LinearLayout.LayoutParams(px, px)
         }
     }
+    // Avatar protegido: SurfaceView segura, sin guardar la imagen en la caché habitual.
+    fun avatarProtegido(c: Context, tam: Int, nombre: String, ruta: String): View {
+        val px = dp(c, tam)
+        if (ruta.isBlank() || ruta == "null") return avatar(c, tam, nombre, null)
+        return android.view.SurfaceView(c).apply {
+            layoutParams = LinearLayout.LayoutParams(px, px)
+            setSecure(true)
+            setZOrderMediaOverlay(true)
+            holder.addCallback(object : android.view.SurfaceHolder.Callback {
+                override fun surfaceCreated(h: android.view.SurfaceHolder) {
+                    Thread {
+                        val bmp = runCatching {
+                            val bytes = Api.bytes(ruta)
+                            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        }.getOrNull()
+                        if (bmp != null) post {
+                            if (h.surface.isValid) runCatching {
+                                val canvas = h.lockCanvas() ?: return@runCatching
+                                try {
+                                    canvas.drawColor(android.graphics.Color.BLACK)
+                                    val lado = minOf(bmp.width, bmp.height)
+                                    val x = (bmp.width-lado)/2
+                                    val y = (bmp.height-lado)/2
+                                    canvas.drawBitmap(bmp, android.graphics.Rect(x,y,x+lado,y+lado),
+                                        android.graphics.Rect(0,0,canvas.width,canvas.height), android.graphics.Paint(3))
+                                } finally { h.unlockCanvasAndPost(canvas) }
+                            }
+                            bmp.recycle()
+                        }
+                    }.start()
+                }
+                override fun surfaceChanged(h: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {}
+                override fun surfaceDestroyed(h: android.view.SurfaceHolder) {}
+            })
+        }
+    }
     private val paleta = intArrayOf(0xFF3A3A3A.toInt(), 0xFF4A4A4A.toInt(), 0xFF2C2C2C.toInt(), 0xFF555555.toInt(), 0xFF333333.toInt(), 0xFF444444.toInt())
     fun colorDe(s: String) = paleta[Math.abs(s.hashCode()) % paleta.size]
     private val grises = intArrayOf(0xFFFFFFFF.toInt(), 0xFFD6D6D6.toInt(), 0xFFBDBDBD.toInt(), 0xFFE8E8E8.toInt(), 0xFFC8C8C8.toInt())
