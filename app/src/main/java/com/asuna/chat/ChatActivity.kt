@@ -656,7 +656,17 @@ open class ChatActivity : Activity() {
                     val listo = destino?.exists() == true
                     boton.visibility = if (!video && listo) View.GONE else View.VISIBLE
                     icono.setImageResource(if (video && listo) R.drawable.ic_play else R.drawable.ic_descargar)
-                    if (video || listo) Imagenes.poner(img, foto, 900)
+                    if (video) Imagenes.poner(img, foto, 900)
+                    else Imagenes.cargar(foto, 1600) { bm ->
+                        if (bm != null) {
+                            val ancho = Ui.dp(this, 250)
+                            val alto = (ancho.toDouble() * bm.height / bm.width.coerceAtLeast(1)).toInt().coerceIn(1, Ui.dp(this, 420))
+                            val anchoReal = minOf(ancho, (alto.toDouble() * bm.width / bm.height.coerceAtLeast(1)).toInt().coerceAtLeast(1))
+                            marco.layoutParams = marco.layoutParams.apply { width = anchoReal; height = alto }
+                            img.setImageBitmap(bm)
+                            boton.visibility = View.GONE
+                        }
+                    }
                     if (android.os.Build.VERSION.SDK_INT >= 31) img.setRenderEffect(
                         if (video && !listo) android.graphics.RenderEffect.createBlurEffect(12f, 12f, android.graphics.Shader.TileMode.CLAMP) else null)
                 }
