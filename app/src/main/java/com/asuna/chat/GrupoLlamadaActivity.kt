@@ -58,12 +58,12 @@ class GrupoLlamadaActivity : Activity() {
         root.addView(status)
         people=TextView(this).apply { text="◉"; textSize=72f; gravity=Gravity.CENTER; setTextColor(Ui.TEXTO); setPadding(0,32,0,24) }
         root.addView(people)
-        quality=TextView(this).apply { text="Calidad de vídeo  ·  HD  ›"; background=Ui.fondo(Ui.PANEL2,Ui.dp(context,16).toFloat()); gravity=Gravity.CENTER; setTextColor(Ui.GRIS); setPadding(0,8,0,16) }
-        root.addView(quality)
+        quality=TextView(this).apply { text="Calidad de vídeo · HD / 4K  ›"; background=Ui.fondo(Ui.PANEL2,Ui.dp(context,16).toFloat()); gravity=Gravity.CENTER; setTextColor(Ui.GRIS); setPadding(0,8,0,16) }
+        if(video) root.addView(quality,LinearLayout.LayoutParams(-1,Ui.dp(this,48)).apply { bottomMargin=Ui.dp(this@GrupoLlamadaActivity,12) })
         grid = GridLayout(this).apply { columnCount = 2 }
         val scroll = ScrollView(this).apply { addView(grid) }
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        val controls = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0,16,0,24) }
+        val controls = LinearLayout(this).apply { gravity = Gravity.CENTER; background=Ui.fondo(Ui.PANEL,Ui.dp(context,24).toFloat()); setPadding(0,Ui.dp(context,12),0,Ui.dp(context,12)) }
         fun button(label: String, icon: Int, tint: Int = Ui.PANEL2, action: (View)->Unit) {
             val col = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER }
             val circle = android.widget.FrameLayout(this).apply {
@@ -85,9 +85,9 @@ class GrupoLlamadaActivity : Activity() {
         val hang=LinearLayout(this).apply { gravity=Gravity.CENTER; setPadding(0,8,0,16) }
         hang.addView(Ui.icono(this,R.drawable.ic_llamada,-1,30).apply { background=Ui.fondo(Ui.ROJO,Ui.dp(this@GrupoLlamadaActivity,32).toFloat()); setPadding(18,18,18,18); contentDescription="Colgar"; setOnClickListener { finish() } },LinearLayout.LayoutParams(Ui.dp(this,64),Ui.dp(this,64)))
         root.addView(hang); setContentView(root)
-        quality.setOnClickListener { if(video && camera!=null) CalidadLlamada.elegir(this,captureHeight) { h -> cambiarCalidad(if(h==2160) 3840 else if(h==1080) 1920 else 1280,h) } }
+        quality.setOnClickListener { if(video) CalidadLlamada.elegir(this,captureHeight) { h -> cambiarCalidad(if(h==2160) 3840 else if(h==1080) 1920 else 1280,h) } }
         Eventos.escuchar(listener)
-        val permissions = listOf(Manifest.permission.RECORD_AUDIO,Manifest.permission.CAMERA).filter { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }
+        val permissions = (if(video) listOf(Manifest.permission.RECORD_AUDIO,Manifest.permission.CAMERA) else listOf(Manifest.permission.RECORD_AUDIO)).filter { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }
         if(permissions.isEmpty()) join() else requestPermissions(permissions.toTypedArray(),91)
     }
     override fun onRequestPermissionsResult(r:Int,p:Array<String>,g:IntArray) {
@@ -130,7 +130,7 @@ class GrupoLlamadaActivity : Activity() {
         rtc=GrupoRTC(f,cfg,audioTrack!!,videoTrack,{ id,d -> val room=sala; Api.enFondoSimple { Api.post("/api/grupollamada/senal","chat" to chat,"id" to room,"para" to id,"datos" to d) } },{ id,t -> tile(id,t) },{ action -> h.post { if(!closed) action() } })
     }
     private fun cambiarCalidad(w:Int,h:Int) {
-        val cam=camera ?: return
+        val cam=camera ?: run { Ui.aviso(this,"Espera a que se inicie la cámara"); return }
         val en=Camera2Enumerator(this)
         val name=en.deviceNames.firstOrNull { en.isFrontFacing(it) } ?: en.deviceNames.firstOrNull() ?: return
         val formats=en.getSupportedFormats(name).orEmpty()
@@ -140,8 +140,8 @@ class GrupoLlamadaActivity : Activity() {
     private fun tile(id:Int,t:VideoTrack) {
         removeTile(id)
         val v=SurfaceViewRenderer(this).apply { init(egl!!.eglBaseContext,null); setMirror(id==Api.miId); setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT) }
-        val w=(resources.displayMetrics.widthPixels-40)/2
-        grid.addView(v,GridLayout.LayoutParams().apply { width=w-Ui.dp(this@GrupoLlamadaActivity,20); height=w; setMargins(4,4,4,4) })
+        val w=(resources.displayMetrics.widthPixels-Ui.dp(this,48))/2
+        grid.addView(v,GridLayout.LayoutParams().apply { width=w; height=w; setMargins(4,4,4,4) })
         people.visibility=View.GONE
         tiles[id]=v; tracks[id]=t; t.addSink(v)
     }
