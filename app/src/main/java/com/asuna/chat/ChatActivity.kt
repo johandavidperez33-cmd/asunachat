@@ -933,9 +933,26 @@ open class ChatActivity : Activity() {
             prefs.edit().putStringSet("destacados", n).apply(); rehacer(m.optInt("id"))
             Ui.aviso(this, if (ya) "Ya no está destacado" else "★ Destacado")
         }
-        pila.addView(carrusel().apply {
-            addView(acciones)
-        }, LinearLayout.LayoutParams(-2, -2))
+        // Acciones completas en filas adaptables: ningún círculo queda cortado.
+        val accionesPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            visibility = View.GONE
+            setPadding(Ui.dp(context, 8), Ui.dp(context, 10), Ui.dp(context, 8), Ui.dp(context, 8))
+        }
+        val porFila = ((resources.displayMetrics.widthPixels - Ui.dp(this, 64)) / Ui.dp(this, 66)).coerceIn(2, 5)
+        while (acciones.childCount > 0) {
+            val fila = Ui.fila(this).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, Ui.dp(context, 8)) }
+            repeat(porFila) {
+                if (acciones.childCount > 0) {
+                    val v = acciones.getChildAt(0)
+                    acciones.removeViewAt(0)
+                    fila.addView(v, LinearLayout.LayoutParams(Ui.dp(this, 66), -2))
+                }
+            }
+            accionesPanel.addView(fila, LinearLayout.LayoutParams(-1, -2))
+        }
+        pila.addView(accionesPanel, LinearLayout.LayoutParams(-1, -2))
 
         capa.addView(pila, FrameLayout.LayoutParams(-2, -2, lado or Gravity.TOP).apply { leftMargin = Ui.dp(this@ChatActivity, 8); rightMargin = Ui.dp(this@ChatActivity, 8) })
         raiz.addView(capa, FrameLayout.LayoutParams(-1, -1))
@@ -950,7 +967,7 @@ open class ChatActivity : Activity() {
         }
         acomodar()
         mas.setOnClickListener {
-            mas.visibility = View.GONE; emojis.visibility = View.VISIBLE; stickersReac.visibility = View.VISIBLE; acciones.visibility = View.VISIBLE
+            mas.visibility = View.GONE; emojis.visibility = View.VISIBLE; stickersReac.visibility = View.VISIBLE; accionesPanel.visibility = View.VISIBLE
             for (v in listOf(emojis, stickersReac)) { v.alpha = 0f; v.scaleX = 0.85f; v.scaleY = 0.85f; v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start() }
             acomodar()
         }
