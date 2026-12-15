@@ -190,10 +190,6 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         }
         buscar.doAfterTextChanged { actualizar() }
         addView(buscar)
-        addView(Ui.fila(a).apply {
-            addView(accion("YouTube") { seleccionar("YouTube") })
-            addView(accion("TikTok") { seleccionar("TikTok") })
-        })
         addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(filtros) })
         scroll.addHeaderView(resultados, null, false)
         scroll.divider = null
@@ -219,7 +215,32 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     mediaPlaybackRequiresUserGesture = true
                 }
+                val limpiarPagina = """
+                    (() => {
+                        if (window.__asunaClean) return;
+                        window.__asunaClean = true;
+                        const limpiar = () => {
+                            const selectors = ${if (tiktok) "'[data-e2e=app-download-banner], [data-e2e=bottom-banner]'" else "'ytm-app-promo, ytm-companion-ad-renderer, ytm-promoted-sparkles-web-renderer, ytm-display-ad-renderer, ytm-in-feed-ad-layout-renderer'"};
+                            document.querySelectorAll(selectors).forEach(e => e.style.setProperty('display','none','important'));
+                            if ($tiktok) {
+                                document.querySelectorAll('[role=dialog], [aria-modal=true]').forEach(d => {
+                                    const t = (d.innerText || '').toLowerCase();
+                                    if (/abrir tiktok|open tiktok|disfruta de una experiencia completa/.test(t)) {
+                                        const close = d.querySelector('button[aria-label*="Close"], button[aria-label*="Cerrar"], [data-e2e*="close"]');
+                                        if (close) close.click();
+                                    }
+                                });
+                            }
+                        };
+                        limpiar();
+                        new MutationObserver(limpiar).observe(document.documentElement, {childList:true, subtree:true});
+                    })();
+                """.trimIndent()
                 web.webViewClient = object : android.webkit.WebViewClient() {
+                    override fun onPageFinished(v: android.webkit.WebView, url: String) {
+                        super.onPageFinished(v, url)
+                        if (android.net.Uri.parse(url).host in hosts) v.evaluateJavascript(limpiarPagina, null)
+                    }
                     override fun shouldOverrideUrlLoading(v: android.webkit.WebView, req: android.webkit.WebResourceRequest): Boolean {
                         val u = req.url
                         return u.scheme != "https" || (req.isForMainFrame && u.host !in hosts)
