@@ -465,12 +465,15 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(d(16),d(36),d(16),d(20)) }
         raiz.addView(col, FrameLayout.LayoutParams(-1,-1))
         val fecha = m.optLong("creado")
-        col.addView(barraArriba(java.text.SimpleDateFormat("dd MMM · HH:mm",java.util.Locale.getDefault()).format(java.util.Date(fecha)), "Tu instantánea").apply {
-            (this as? android.view.ViewGroup)?.getChildAt(0)?.setOnClickListener { mias() }
-        })
+        val cab = FrameLayout(this)
+        col.addView(cab,LinearLayout.LayoutParams(-1,d(54)))
+        cab.addView(Ui.texto(this,"×",32f,Color.WHITE).apply { gravity=Gravity.CENTER; setOnClickListener { mias() } },FrameLayout.LayoutParams(d(48),-1,Gravity.START))
+        cab.addView(Ui.texto(this,java.text.SimpleDateFormat("dd MMM\\nHH:mm",java.util.Locale.getDefault()).format(java.util.Date(fecha)),14f,Color.WHITE,true).apply { gravity=Gravity.CENTER },FrameLayout.LayoutParams(-2,-1,Gravity.CENTER))
+        cab.addView(Ui.texto(this,"↓",28f,Color.WHITE,true).apply { gravity=Gravity.CENTER; contentDescription="Descargar instantánea"; setOnClickListener { descargarMia(m) } },FrameLayout.LayoutParams(d(48),-1,Gravity.END))
         val marco = FrameLayout(this).apply { background = Ui.fondo(0xFF222225.toInt(),d(48).toFloat()); redondo(this,48) }
-        col.addView(marco,LinearLayout.LayoutParams(-1,0,1f).apply { setMargins(0,d(12),0,d(12)) })
-        marco.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; Imagenes.poner(this,m.optString("foto"),1600) },FrameLayout.LayoutParams(-1,-1))
+        val lado = minOf(resources.displayMetrics.widthPixels-d(40), (resources.displayMetrics.heightPixels*0.43f).toInt())
+        col.addView(marco,LinearLayout.LayoutParams(lado,lado).apply { gravity=Gravity.CENTER_HORIZONTAL; setMargins(0,d(12),0,d(12)) })
+        marco.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this,m.optString("foto"),1600) },FrameLayout.LayoutParams(-1,-1))
         if (!m.isNull("video") && m.optString("video").isNotEmpty()) {
             enFondo({
                 val f = java.io.File.createTempFile("inst_mia_",".mp4",cacheDir)
@@ -488,13 +491,21 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
                 }
             }
         }
-        col.addView(Ui.texto(this,"Vistas: ${vistos.length()}",16f,Color.WHITE,true))
-        val personas = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val personas = Ui.fila(this)
         for(k in 0 until vistos.length()) {
-            val v = vistos.getJSONObject(k)
-            personas.addView(Ui.texto(this,(v.optJSONObject("usuario")?.optString("nombre") ?: "")+"  "+v.optString("reaccion").takeUnless { it == "null" }.orEmpty(),14f,Color.WHITE))
+            val visto = vistos.getJSONObject(k)
+            val u = visto.optJSONObject("usuario")
+            val item = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER }
+            val avatar = FrameLayout(this)
+            avatar.addView(ImageView(this).apply { scaleType=ImageView.ScaleType.CENTER_CROP; background=Ui.fondo(0xFF333333.toInt(),d(22).toFloat()); redondo(this,22); Imagenes.poner(this,u?.optString("foto").orEmpty(),120) },FrameLayout.LayoutParams(d(42),d(42)))
+            avatar.addView(Ui.texto(this,visto.optString("reaccion").takeUnless { it=="null" }.orEmpty(),14f,Color.WHITE),FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.END))
+            item.addView(avatar,LinearLayout.LayoutParams(d(48),d(48)))
+            item.addView(Ui.texto(this,u?.optString("nombre").orEmpty(),10f,Color.WHITE).apply { maxLines=1; gravity=Gravity.CENTER },LinearLayout.LayoutParams(d(74),-2))
+            personas.addView(item)
         }
-        col.addView(android.widget.ScrollView(this).apply { addView(personas) },LinearLayout.LayoutParams(-1,d(100)))
+        col.addView(Ui.texto(this,"${vistos.length()} vistas",12f,0xFFBBBBBB.toInt()))
+        col.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled=false; addView(personas) })
+        col.addView(View(this),LinearLayout.LayoutParams(1,0,1f))
         val tira = Ui.fila(this)
         for(k in 0 until mias.length()) {
             val item = mias.getJSONObject(k)
@@ -502,7 +513,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
                 scaleType = ImageView.ScaleType.CENTER_CROP; background = Ui.fondo(if(k==indice) Color.WHITE else 0xFF222225.toInt(),d(12).toFloat()); redondo(this,12)
                 setPadding(if(k==indice)d(3) else 0,if(k==indice)d(3) else 0,if(k==indice)d(3) else 0,if(k==indice)d(3) else 0)
                 Imagenes.poner(this,item.optString("foto"),240); setOnClickListener { verMia(k) }
-            },LinearLayout.LayoutParams(d(56),d(56)).apply { marginEnd=d(6) })
+            },LinearLayout.LayoutParams(d(34),d(34)).apply { marginEnd=d(3) })
         }
         col.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled=false; addView(tira) })
         col.addView(Ui.texto(this,"Eliminar instantánea",14f,0xFFFF7777.toInt()).apply {
@@ -511,6 +522,26 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
                 enFondo({ Api.post("/api/instantaneas/${m.optInt("id")}/borrar") }) { enFondo({ Api.get("/api/instantaneas") }) { res -> mias=res.optJSONArray("mias") ?: JSONArray(); mias() } }
             }.show() }
         })
+    }
+
+    private fun descargarMia(m: org.json.JSONObject) {
+        enFondo({
+            val video = !m.isNull("video") && m.optString("video").isNotEmpty()
+            val ruta = if(video) m.getString("video") else "/fotos/" + m.getString("foto").substringAfterLast("/")
+            val archivo = java.io.File.createTempFile("inst_guardar_",if(video) ".mp4" else ".jpg",cacheDir)
+            try {
+                Api.descargar(ruta,archivo) {}
+                val valores = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"Asuna_${System.currentTimeMillis()}" + if(video) ".mp4" else ".jpg")
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE,if(video) "video/mp4" else "image/jpeg")
+                    if(android.os.Build.VERSION.SDK_INT>=29) put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,if(video) "Movies/Asuna" else "Pictures/Asuna")
+                }
+                val coleccion = if(video) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                val uri = contentResolver.insert(coleccion,valores) ?: throw java.io.IOException("No se pudo guardar")
+                try { archivo.inputStream().use { entrada -> (contentResolver.openOutputStream(uri) ?: throw java.io.IOException("No se pudo abrir")).use { entrada.copyTo(it) } } }
+                catch(e:Exception) { contentResolver.delete(uri,null,null); throw e }
+            } finally { archivo.delete() }
+        }) { Ui.aviso(this,"Guardada en tu galería") }
     }
 
     private fun tomar() { startActivityForResult(Intent(this, CamaraActivity::class.java), 40) }
