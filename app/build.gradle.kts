@@ -46,6 +46,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.work:work-runtime:2.9.1")
     testImplementation("org.robolectric:robolectric:4.13")
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
