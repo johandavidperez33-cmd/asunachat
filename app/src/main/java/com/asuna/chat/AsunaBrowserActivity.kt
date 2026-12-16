@@ -115,7 +115,7 @@ class AsunaBrowserActivity : Activity() {
         }
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
-                if (escudo && !req.isForMainFrame && AsunaBrowser.bloqueada(req.url.host.orEmpty()))
+                if (escudo && !req.isForMainFrame && AsunaBrowser.bloqueadaUrl(req.url.toString()))
                     return WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
                 return null
             }
