@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.widget.*
 import org.json.JSONObject
 
@@ -49,7 +50,7 @@ class EspaciosActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(Ui.FONDO)
                 addView(Ui.barra(this@EspaciosActivity, if (soloAvisos) "Avisos" else tipo).first)
-                addView(ScrollView(context).apply { addView(col) }, LinearLayout.LayoutParams(-1, 0, 1f))
+                addView(ScrollView(context).apply { addView(col); if (tipo == "Difusión" && intent.getIntExtra("id", 0) != 0) Estilo.ponerFondo(this) }, LinearLayout.LayoutParams(-1, 0, 1f))
                 addView(pie)
             }
         )
@@ -135,6 +136,50 @@ class EspaciosActivity : Activity() {
         setContentView(raiz)
     }
 
+    /** 📣 Cabecera como los canales de WhatsApp: foto redonda, nombre, seguidores, botones y descripción. */
+    private fun cabeceraCanal(e: JSONObject) {
+        val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER_HORIZONTAL; setPadding(0, Ui.dp(context, 12), 0, Ui.dp(context, 8)) }
+        val nombre = e.getString("nombre")
+        c.addView(Ui.avatar(this, 96, nombre, e.optString("foto").takeIf { it.isNotBlank() && it != "null" }), LinearLayout.LayoutParams(Ui.dp(this, 96), Ui.dp(this, 96)))
+        c.addView(Ui.texto(this, nombre, 22f, Ui.TEXTO, true).apply { gravity = android.view.Gravity.CENTER; setPadding(0, Ui.dp(context, 12), 0, 0) })
+        c.addView(Ui.texto(this, "Canal · " + e.getInt("total") + if (e.getInt("total") == 1) " seguidor" else " seguidores", 14f, Ui.GRIS).apply { gravity = android.view.Gravity.CENTER })
+        val sigo = !e.isNull("admin"); val dueno = e.optInt("propietario") == Api.miId; val admin = e.optInt("admin") == 1
+        val botones = Ui.fila(this).apply { gravity = android.view.Gravity.CENTER; setPadding(0, Ui.dp(context, 14), 0, Ui.dp(context, 4)) }
+        fun accion(icono: String, texto: String, activo: Boolean, hacer: (View) -> Unit) = botones.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER
+            background = Ui.fondo(if (activo) Ui.VERDE else Ui.PANEL, Ui.dp(context, 14f))
+            setPadding(Ui.dp(context, 8), Ui.dp(context, 10), Ui.dp(context, 8), Ui.dp(context, 8)); isClickable = true
+            addView(Ui.texto(context, icono, 18f, if (activo) Ui.NEGRO else Ui.TEXTO).apply { gravity = android.view.Gravity.CENTER })
+            addView(Ui.texto(context, texto, 12f, if (activo) Ui.NEGRO else Ui.TEXTO, true).apply { gravity = android.view.Gravity.CENTER })
+            setOnClickListener { hacer(this) }
+        }, LinearLayout.LayoutParams(Ui.dp(this, 96), -2).apply { setMargins(Ui.dp(this@EspaciosActivity, 5), 0, Ui.dp(this@EspaciosActivity, 5), 0) })
+        if (!sigo) accion("＋", "Seguir", true) { ejecutar("seguir") }
+        else if (!dueno) accion("✓", "Siguiendo", false) {
+            Ui.confirmar(this, "Dejar de seguir", "Ya no verás las publicaciones de $nombre.", "Dejar de seguir") { ejecutar("salir") } }
+        accion("↗", "Compartir", false) {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "$nombre · Canal de Asuna Chat #$id"), "Compartir canal"))
+        }
+        if (admin || dueno) accion("⋮", "Más", false) { v ->
+            PopupMenu(this, v).apply {
+                if (admin) menu.add("Editar descripción").setOnMenuItemClickListener {
+                    Ui.pedirTexto(this@EspaciosActivity, "Descripción del canal", "Descripción") { ejecutar("perfil", "descripcion" to it) }; true }
+                if (dueno) menu.add("Administrar permisos").setOnMenuItemClickListener {
+                    enFondo({ pedir("ver") }) { r ->
+                        val personas = r.filas("personas")
+                        if (personas.isEmpty()) Ui.aviso(this@EspaciosActivity, "Todavía no hay otros seguidores")
+                        else Ui.elegir(this@EspaciosActivity, "Cambiar rol", personas.map { it.getString("nombre") to if (it.optInt("admin") == 1) "Retirar administrador" else "Hacer administrador" }, -1) { i ->
+                            ejecutar("admin", "uid" to personas[i].getInt("id"), "admin" to (personas[i].optInt("admin") == 0)) }
+                    }; true }
+                show()
+            }
+        }
+        c.addView(botones)
+        e.optString("descripcion").takeIf { it.isNotBlank() && it != "null" }?.let {
+            c.addView(Ui.texto(this, it, 14f, Ui.TEXTO).apply { gravity = android.view.Gravity.CENTER; setPadding(Ui.dp(context, 12), Ui.dp(context, 10), Ui.dp(context, 12), 0) })
+        }
+        col.addView(c, LinearLayout.LayoutParams(-1, -2))
+    }
+
     private fun titulo(t: String) {
         col.addView(
             Ui.texto(this, t, 19f, Ui.TEXTO, true).apply {
@@ -214,22 +259,17 @@ class EspaciosActivity : Activity() {
                         )
                     }
                     if (tipo == "Red") filaRed(R.drawable.ic_grupo, e.getString("nombre"), e.getInt("total").toString() + " miembros · " + if (e.isNull("admin")) "Explorar" else "Mi comunidad", accion = abrir)
-                    else boton(e.getString("nombre") + " · " + e.getInt("total"), false, abrir)
+                    else filaRed(R.drawable.ic_avisos_red, e.getString("nombre"), e.getInt("total").toString() + " seguidores" + if (e.isNull("admin")) "" else " · Siguiendo", e.optString("foto").takeIf { it.isNotBlank() && it != "null" }, accion = abrir)
                 }
             } else
                 lista
                     .find { it.optInt("id") == id }
                     ?.let { e ->
                         if (tipo == "Red" && !soloAvisos) { /* La cabecera se construye con los grupos reales. */ }
-                        else if (tipo != "Red") {
-                            filaRed(R.drawable.ic_avisos_red, e.getString("nombre"), e.getInt("total").toString() + " seguidores", e.optString("foto").takeIf { it.isNotBlank() && it != "null" }) {
-                                Ui.aviso(this, e.optString("descripcion").ifBlank { "Canal público de Asuna" })
-                            }
+                        else if (tipo != "Red") cabeceraCanal(e)
+                        if (e.isNull("admin")) {
+                            if (tipo == "Red") boton("Unirme", true) { ejecutar("seguir") }
                         }
-                        if (e.isNull("admin"))
-                            boton(if (tipo == "Red") "Unirme" else "Seguir", true) {
-                                ejecutar("seguir")
-                            }
                         else detalle(e, n)
                     } ?: titulo("Este espacio ya no está disponible")
         }
@@ -265,46 +305,6 @@ class EspaciosActivity : Activity() {
                         }
                         show()
                     }
-                }
-            } else if (tipo != "Red") {
-            val opcionesCanal = Ui.texto(this, "⋮", 26f, Ui.TEXTO, true).apply { gravity = android.view.Gravity.END }
-            col.addView(opcionesCanal)
-            opcionesCanal.setOnClickListener {
-                PopupMenu(this, opcionesCanal).apply {
-                    menu.add("Compartir canal").setOnMenuItemClickListener {
-                        val texto = e.getString("nombre") + " · Canal de Asuna Chat #" + id
-                        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, texto), "Compartir canal"))
-                        true
-                    }
-                    if (admin) menu.add("Editar descripción").setOnMenuItemClickListener {
-                        Ui.pedirTexto(this@EspaciosActivity, "Descripción del canal", "Descripción") { ejecutar("perfil", "descripcion" to it) }
-                        true
-                    }
-                    show()
-                }
-            }
-            if (e.optInt("propietario") != Api.miId) boton(if (tipo == "Red") "Salir de la comunidad" else "Dejar de seguir") { ejecutar("salir") }
-            else
-                boton("Administrar permisos") {
-                    val personas = r.filas("personas")
-                    if (personas.isEmpty()) Ui.aviso(this, "Todavía no hay otros miembros")
-                    else
-                        Ui.elegir(
-                            this,
-                            "Cambiar rol",
-                            personas.map {
-                                it.getString("nombre") to
-                                    (if (it.optInt("admin") == 1) "Retirar administrador"
-                                    else "Hacer administrador")
-                            },
-                            -1,
-                        ) { i ->
-                            ejecutar(
-                                "admin",
-                                "uid" to personas[i].getInt("id"),
-                                "admin" to (personas[i].optInt("admin") == 0),
-                            )
-                        }
                 }
             }
             if (tipo == "Red" && !soloAvisos) {
@@ -360,9 +360,10 @@ class EspaciosActivity : Activity() {
                 return@enFondo
             }
             if (tipo == "Difusión") {
-                val aviso = Ui.texto(this, "Este canal es público. Solo los administradores pueden publicar.", 13f, Ui.GRIS)
-                aviso.gravity = android.view.Gravity.CENTER
-                col.addView(aviso)
+                val aviso = Ui.texto(this, "🔒 Solo los administradores pueden publicar en este canal", 12f, Ui.GRIS).apply {
+                    gravity = android.view.Gravity.CENTER; background = Ui.fondo(Ui.PANEL, Ui.dp(context, 10f))
+                    setPadding(Ui.dp(context, 12), Ui.dp(context, 6), Ui.dp(context, 12), Ui.dp(context, 6)) }
+                col.addView(aviso, LinearLayout.LayoutParams(-2, -2).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL; topMargin = Ui.dp(this@EspaciosActivity, 14) })
                 if (admin && r.filas("posts").isEmpty()) {
                     val bienvenida = Ui.columna(this).apply { background = Ui.fondo(Ui.PANEL, Ui.dp(context, 18f)) }
                     bienvenida.addView(Ui.texto(this, "Aumenta los seguidores de " + e.getString("nombre"), 17f, Ui.TEXTO, true))
@@ -398,30 +399,46 @@ class EspaciosActivity : Activity() {
     private fun publicaciones(r: JSONObject, n: Int) {
         val posts = r.filas("posts")
         posts.forEach { p ->
-            val tarjeta =
-                Ui.columna(this).apply { background = Ui.fondo(Ui.PANEL, Ui.dp(context, 20f)) }
-            col.addView(tarjeta)
-            Ui.margen(tarjeta, this, arriba = 16)
-            tarjeta.addView(Ui.texto(this, Ui.haceCuanto(p.getLong("creado")), 12f, Ui.GRIS))
-            tarjeta.addView(Ui.texto(this, p.getString("texto"), 17f))
+            // 💬 Cada publicación es una burbuja como en los canales de WhatsApp (hora abajo a la derecha, reacciones debajo)
+            val r14 = Ui.dp(this, 14).toFloat(); val r4 = Ui.dp(this, 4).toFloat()
+            val tarjeta = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = android.graphics.drawable.GradientDrawable().apply { setColor(Ui.PANEL); cornerRadii = floatArrayOf(r4, r4, r14, r14, r14, r14, r14, r14) }
+                setPadding(Ui.dp(context, 12), Ui.dp(context, 8), Ui.dp(context, 12), Ui.dp(context, 6))
+                isLongClickable = true
+            }
+            col.addView(tarjeta, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@EspaciosActivity, 12); rightMargin = Ui.dp(this@EspaciosActivity, 36) })
+            if (p.getString("texto").isNotBlank()) tarjeta.addView(Ui.texto(this, p.getString("texto"), 16f, Ui.TEXTO).apply { setLineSpacing(0f, 1.1f) })
             p.optJSONObject("encuesta")?.let { encuesta ->
                 val opciones = encuesta.getJSONArray("opciones")
                 val votos = encuesta.filas("votos")
                 val total = votos.sumOf { it.optInt("n") }
                 val mia = encuesta.optInt("mia", -1)
                 val quiz = encuesta.optBoolean("cuestionario")
-                tarjeta.addView(Ui.texto(this, if (quiz) "Cuestionario" else "Encuesta", 13f, Ui.ROSA, true))
+                tarjeta.addView(Ui.texto(this, if (quiz) "📝 Cuestionario · elige una opción" else "📊 Encuesta · elige una opción", 12f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 4), 0, Ui.dp(context, 6)) })
                 for (i in 0 until opciones.length()) {
                     val cantidad = votos.find { it.optInt("opcion") == i }?.optInt("n") ?: 0
                     val porcentaje = if (total == 0) 0 else cantidad * 100 / total
-                    val marca = if (mia == i) "● " else "○ "
-                    val acierto = if (quiz && encuesta.optInt("correcta", -1) == i) " ✓" else ""
-                    tarjeta.addView(Ui.boton(this, marca + opciones.getString(i) + acierto + " · " + porcentaje + "%", false) {
-                        if (!quiz || mia < 0) ejecutar("votarCanal", "post" to p.getInt("id"), "opcion" to i)
+                    val acierto = quiz && mia >= 0 && encuesta.optInt("correcta", -1) == i
+                    val fila = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL; setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 6)); isClickable = true
+                        setOnClickListener { if (!quiz || mia < 0) ejecutar("votarCanal", "post" to p.getInt("id"), "opcion" to i) }
+                    }
+                    fila.addView(Ui.fila(this).apply {
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                        addView(View(context).apply { background = Ui.fondo(if (mia == i) Ui.VERDE else 0, Ui.dp(context, 10f)).apply { setStroke(Ui.dp(context, 2), if (mia == i) Ui.VERDE else Ui.GRIS) } },
+                            LinearLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20)).apply { rightMargin = Ui.dp(context, 10) })
+                        addView(Ui.texto(context, opciones.getString(i) + if (acierto) "  ✓" else "", 15f, Ui.TEXTO), LinearLayout.LayoutParams(0, -2, 1f))
+                        addView(Ui.texto(context, cantidad.toString(), 14f, Ui.GRIS))
                     })
-                    tarjeta.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; progress = porcentaje })
+                    fila.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                        max = 100; progress = porcentaje
+                        progressTintList = android.content.res.ColorStateList.valueOf(Ui.VERDE)
+                        progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x33FFFFFF)
+                    }, LinearLayout.LayoutParams(-1, Ui.dp(this, 5)).apply { leftMargin = Ui.dp(this@EspaciosActivity, 30); topMargin = Ui.dp(this@EspaciosActivity, 6) })
+                    tarjeta.addView(fila)
                 }
-                tarjeta.addView(Ui.texto(this, "$total votos", 12f, Ui.GRIS))
+                tarjeta.addView(Ui.texto(this, "$total votos", 12f, Ui.GRIS).apply { gravity = android.view.Gravity.CENTER; setPadding(0, Ui.dp(context, 4), 0, 0) }, LinearLayout.LayoutParams(-1, -2))
             }
             if (p.optBoolean("pregunta")) {
                 tarjeta.addView(Ui.texto(this, "Pregunta del canal", 13f, Ui.ROSA, true))
@@ -470,27 +487,20 @@ class EspaciosActivity : Activity() {
                         }
                     )
             }
-            val conteo =
-                p.filas("reacciones").joinToString("  ") {
-                    it.getString("emoji") + " " + it.getInt("n")
+            tarjeta.addView(Ui.texto(this, Ui.horaCorta(p.getLong("creado")), 11f, Ui.GRIS).apply { gravity = android.view.Gravity.END }, LinearLayout.LayoutParams(-1, -2))
+            val reaccionar = {
+                val opciones = listOf("❤️", "👍", "😂", "🔥", "😮", "🙏", "Quitar reacción")
+                Ui.elegir(this, "Reacción", opciones.map { it to null }, opciones.indexOf(p.optString("mia"))) {
+                    ejecutar("reaccion", "post" to p.getInt("id"), "emoji" to if (it == opciones.size - 1) "" else opciones[it])
                 }
-            tarjeta.addView(
-                Ui.boton(this, conteo.ifEmpty { "Reaccionar" }, false) {
-                    val opciones = listOf("❤️", "👍", "😂", "🔥", "😮", "Quitar reacción")
-                    Ui.elegir(
-                        this,
-                        "Reacción",
-                        opciones.map { it to null },
-                        opciones.indexOf(p.optString("mia")),
-                    ) {
-                        ejecutar(
-                            "reaccion",
-                            "post" to p.getInt("id"),
-                            "emoji" to if (it == 5) "" else opciones[it],
-                        )
-                    }
-                }
-            )
+            }
+            tarjeta.setOnLongClickListener { reaccionar(); true }
+            val conteo = p.filas("reacciones").joinToString(" ") { it.getString("emoji") + " " + it.getInt("n") }
+            col.addView(Ui.texto(this, conteo.ifEmpty { "☺ +" }, 13f, Ui.TEXTO).apply {
+                background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 14f)).apply { setStroke(Ui.dp(context, 1), Ui.FONDO) }
+                setPadding(Ui.dp(context, 10), Ui.dp(context, 3), Ui.dp(context, 10), Ui.dp(context, 3))
+                setOnClickListener { reaccionar() }
+            }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = Ui.dp(this@EspaciosActivity, 10); topMargin = -Ui.dp(this@EspaciosActivity, 6) })
         }
         if (posts.size == 30) {
             val mas =

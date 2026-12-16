@@ -84,6 +84,8 @@ object Eventos {
 
     private val descargas = java.util.concurrent.Executors.newFixedThreadPool(3)
     private val pendientes = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** ⬇️ ¿Este adjunto se está bajando solo ahora mismo? (para mostrar la barrita en vez del botón) */
+    fun bajando(nombre: String) = pendientes.contains(nombre)
 
     fun descargarAdjunto(c: Context, m: JSONObject) {
         if (m.optBoolean("borrado") || m.optBoolean("unaVez") || m.optJSONObject("de")?.optInt("id") == Api.miId) return
@@ -101,7 +103,7 @@ object Eventos {
         val usuario = Api.miId
         descargas.execute {
             try {
-                for (intento in 0..2) {
+                for (intento in 0..5) {
                     if (Api.miId != usuario || !Api.hayCuenta()) break
                     try {
                         if (!destino.exists()) Api.descargar("/archivos/" + nombre, destino) { }
@@ -112,7 +114,7 @@ object Eventos {
                             }
                         }
                         break
-                    } catch (_: Exception) { if (intento < 2) Thread.sleep(500L * (intento + 1)) }
+                    } catch (_: Exception) { if (intento < 5) Thread.sleep(minOf(15000L, 1000L shl intento)) }
                 }
             } finally { pendientes.remove(nombre) }
         }
