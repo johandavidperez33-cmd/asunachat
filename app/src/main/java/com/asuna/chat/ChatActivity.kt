@@ -551,7 +551,11 @@ open class ChatActivity : Activity() {
         Eventos.descargarAdjunto(this, m)
         val v = burbuja(m)
         vistas[id] = v
-        if (alInicio) lista.addView(v, 0) else if (m.optJSONObject("de")?.optBoolean("bot") == true) {
+        if (alInicio) {
+            lista.addView(v, 0)
+            // El mensaje que seguía ya no es el primero de su racha: se redibuja sin nombre ni foto
+            mensajes.keys.filter { it > id }.minOrNull()?.let { rehacer(it) }
+        } else if (m.optJSONObject("de")?.optBoolean("bot") == true) {
             lista.addView(v) // Respuestas del bot visibles desde el primer fotograma.
         } else {
             lista.addView(v)
@@ -611,7 +615,7 @@ open class ChatActivity : Activity() {
             background = if (wa) Estilo.whatsapp(context, est, mio, conCola) else Estilo.dibujo(context, est, mio)
             val h = if (est.forma in listOf(1, 4)) 14 else 9
             val t = if (wa) Estilo.cola(context) else 0
-            setPadding(Ui.dp(context, h) + (if (mio) 0 else t), Ui.dp(context, 6), Ui.dp(context, h) + (if (mio) t else 0), Ui.dp(context, 5))
+            setPadding(Ui.dp(context, h + 2) + (if (mio) 0 else t), Ui.dp(context, 7), Ui.dp(context, h + 2) + (if (mio) t else 0), Ui.dp(context, 6))
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { if (mio) leftMargin = Ui.dp(context, 50) else rightMargin = Ui.dp(context, 50) }
         }
         if (m.optBoolean("sticker")) caja.apply { background = null; setPadding(0, 0, 0, 0) }
@@ -621,7 +625,7 @@ open class ChatActivity : Activity() {
         if (esMedia) { val t = if (wa) Estilo.cola(this) else 0; val b = Ui.dp(this, 3)
             caja.setPadding(b + (if (mio) 0 else t), b, b + (if (mio) t else 0), b) }
         val tinta = (if (mio) estiloMio else estiloOtro).texto
-        if (!mio && chat.optString("tipo") == "grupo" && de != null) caja.addView(Ui.texto(this, "", 13f, Ui.colorNombre(de.optString("nombre")), true).apply {
+        if (!mio && conCola && chat.optString("tipo") == "grupo" && de != null) caja.addView(Ui.texto(this, "", 13f, Ui.colorNombre(de.optString("nombre")), true).apply {
             text = Ui.conInsignia(context, de.optString("nombre"), de, 13f).let { n -> if (de.optBoolean("creador")) android.text.SpannableStringBuilder(n).append(" · 👑 Creador") else n } })
         if (Menciones.paraMi(m)) caja.addView(Ui.texto(this, "@ Te mencionaron", 13f, tinta, true))
         if (!m.optBoolean("borrado")) m.optJSONObject("responde")?.let { r ->
@@ -813,9 +817,11 @@ open class ChatActivity : Activity() {
         } else caja.addView(pie, LinearLayout.LayoutParams(-1, -2).apply { if (esMedia) { rightMargin = Ui.dp(this@ChatActivity, 6); bottomMargin = Ui.dp(this@ChatActivity, 2) } })
         val cuerpo = if (m.optBoolean("sticker") || m.optBoolean("borrado")) caja else Estilo.conDeco(caja, if (mio) estiloMio else estiloOtro, mio)
         if (!mio && de != null) envoltura.addView(Ui.fila(this).apply {
-            gravity = Gravity.BOTTOM
-            addView(Ui.avatar(context, 30, de.optString("nombre"), de.optString("foto").ifEmpty { null }).apply {
-                layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 30), Ui.dp(context, 30)).apply { rightMargin = Ui.dp(context, 6); bottomMargin = Ui.dp(context, 2) } })
+            gravity = Gravity.TOP
+            // Como WhatsApp: la foto solo en el primer mensaje de la racha; los demás dejan el mismo espacio
+            val lp = LinearLayout.LayoutParams(Ui.dp(context, 30), Ui.dp(context, 30)).apply { rightMargin = Ui.dp(context, 6) }
+            addView(if (conCola) Ui.avatar(context, 30, de.optString("nombre"), de.optString("foto").ifEmpty { null }).apply { layoutParams = lp }
+                    else View(context).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 30), 1).apply { rightMargin = Ui.dp(context, 6) } })
             addView(cuerpo)
         }) else envoltura.addView(cuerpo)
         caja.setOnLongClickListener { menuMensaje(m); true }

@@ -86,15 +86,17 @@ object Estilo {
         val relleno = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         val borde = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = Ui.dp(ctx, 2).toFloat() }
         override fun draw(c: android.graphics.Canvas) {
-            val w = bounds.width().toFloat(); val h = bounds.height().toFloat(); val t = cola(ctx).toFloat(); val r = Ui.dp(ctx, 8).toFloat()
+            val w = bounds.width().toFloat(); val h = bounds.height().toFloat(); val t = cola(ctx).toFloat(); val r = Ui.dp(ctx, 12).toFloat()
             val L = if (mio) 0f else t; val R = if (mio) w - t else w
             val ra = floatArrayOf(r, r, r, r, r, r, r, r)
             if (conCola) { if (mio) { ra[2] = 0f; ra[3] = 0f } else { ra[0] = 0f; ra[1] = 0f } }
             val p = android.graphics.Path().apply { addRoundRect(android.graphics.RectF(L, 0f, R, h), ra, android.graphics.Path.Direction.CW) }
             if (conCola) {
                 val cp = android.graphics.Path()
-                if (mio) { cp.moveTo(R - 1, 0f); cp.lineTo(w - Ui.dp(ctx, 2), 0f); cp.quadTo(w, 0f, w - Ui.dp(ctx, 1.5f), Ui.dp(ctx, 2f)); cp.lineTo(R - 1, t * 1.6f) }
-                else { cp.moveTo(L + 1, 0f); cp.lineTo(Ui.dp(ctx, 2f), 0f); cp.quadTo(0f, 0f, Ui.dp(ctx, 1.5f), Ui.dp(ctx, 2f)); cp.lineTo(L + 1, t * 1.6f) }
+                // Colita curva y corta como la de WhatsApp (sale de la esquina de arriba)
+                val alto = t * 1.4f; val pr = Ui.dp(ctx, 2f).toFloat()
+                if (mio) { cp.moveTo(R - 1, 0f); cp.lineTo(w - pr, 0f); cp.quadTo(w, 0f, w - pr * 0.6f, pr * 0.9f); cp.quadTo(R + t * 0.35f, alto * 0.55f, R - 1, alto) }
+                else { cp.moveTo(L + 1, 0f); cp.lineTo(pr, 0f); cp.quadTo(0f, 0f, pr * 0.6f, pr * 0.9f); cp.quadTo(L - t * 0.35f, alto * 0.55f, L + 1, alto) }
                 cp.close(); p.op(cp, android.graphics.Path.Op.UNION)
             }
             when (b.tipo) {
