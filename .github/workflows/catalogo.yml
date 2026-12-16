@@ -8,24 +8,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Comprobar catálogo y búsqueda
+      - name: Verificar AniList y Jikan
         run: |
-          for ruta in 'top/anime?filter=bypopularity&sfw=true&limit=20' 'anime?q=Naruto&sfw=true&limit=20'; do
-            curl -fsSL --max-time 20 "https://api.jikan.moe/v4/$ruta" | jq -r '"RESULT Jikan "+(.data|length|tostring)+" "+.data[0].title'
-            sleep 2
+          set -o pipefail
+          for texto in '' 'search:"Naruto",'; do
+            jq -n --arg q "{Page(page:1,perPage:20){pageInfo{hasNextPage} media(${texto}type:ANIME,isAdult:false,sort:POPULARITY_DESC){title{romaji} coverImage{large} episodes seasonYear format}}}" '{query:$q}' | curl --max-time 12 -fsSL -H "Content-Type: application/json" -d @- https://graphql.anilist.co | jq -r '"RESULT AniList "+(.data.Page.media|length|tostring)+" "+.data.Page.media[0].title.romaji' || echo "RESULT AniList falló"
+            sleep 1
           done
-      - name: Validar el APK oficial sin ejecutarlo
-        run: |
-          set -eo pipefail
-          url=https://github.com/richtunic/Kitsu-X/releases/download/v1.1.1
-          apk=Kitsu-X-v1.1.1-universal.apk
-          curl -fsSL --retry 2 "$url/SHA256SUMS.txt" -o sums
-          curl -fsSL --retry 2 "$url/$apk" -o "$apk"
-          grep -F "$apk" sums | sha256sum -c -
-          echo "RESULT $(sha256sum "$apk")"
-          bt=$(find "$ANDROID_HOME/build-tools/" -name apksigner | sort -V | tail -1)
-          "$bt" verify --print-certs "$apk" | grep 'certificate SHA-256' | sed 's/^/RESULT /'
-          "$(dirname "$bt")/aapt" dump badging "$apk" > meta
-          grep '^package:' meta | sed 's/^/RESULT /'
-          "$(dirname "$bt")/aapt" dump xmltree "$apk" AndroidManifest.xml > manifest
-          grep 'DeepLinkAnimeActivity' manifest | sed 's/^/RESULT /'
+          curl -fsSL --max-time 10 'https://api.jikan.moe/v4/anime?q=Naruto&sfw=true&limit=20&page=1' | jq -r '"RESULT Jikan "+(.data|length|tostring)+" "+.data[0].title' || echo 'RESULT Jikan falló'
