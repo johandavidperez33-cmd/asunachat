@@ -15,6 +15,8 @@ class EspaciosActivity : Activity() {
     private val tipo by lazy { intent.getStringExtra("tipo") ?: "Difusión" }
     private val id by lazy { intent.getIntExtra("id", 0) }
     private val col by lazy { Ui.columna(this) }
+    private val soloAvisos by lazy { intent.getBooleanExtra("avisos", false) }
+    private val pie by lazy { Ui.columna(this) }
     private var revision = 0
     private var adjunto: Uri? = null
     private val campo by lazy { Ui.campo(this, "Escribe una publicación") }
@@ -46,8 +48,9 @@ class EspaciosActivity : Activity() {
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(Ui.FONDO)
-                addView(Ui.barra(this@EspaciosActivity, tipo).first)
-                addView(ScrollView(context).apply { addView(col) })
+                addView(Ui.barra(this@EspaciosActivity, if (soloAvisos) "Avisos" else tipo).first)
+                addView(ScrollView(context).apply { addView(col) }, LinearLayout.LayoutParams(-1, 0, 1f))
+                addView(pie)
             }
         )
     }
@@ -83,8 +86,8 @@ class EspaciosActivity : Activity() {
     private fun filaRed(icono: Int, nombre: String, subtitulo: String, accion: () -> Unit) {
         val fila = Ui.fila(this).apply {
             gravity = android.view.Gravity.CENTER_VERTICAL
-            background = Ui.fondo(Ui.PANEL, Ui.dp(context, 18f))
-            setPadding(Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12))
+            background = Ui.fondo(Ui.FONDO, 0)
+            setPadding(Ui.dp(context, 4), Ui.dp(context, 7), Ui.dp(context, 4), Ui.dp(context, 7))
             isClickable = true
             setOnClickListener { accion() }
         }
@@ -100,7 +103,7 @@ class EspaciosActivity : Activity() {
             addView(Ui.texto(context, subtitulo, 13f, Ui.GRIS))
         }
         fila.addView(textos, LinearLayout.LayoutParams(0, -2, 1f))
-        fila.addView(Ui.texto(this, "›", 24f, Ui.GRIS))
+
         col.addView(fila)
         Ui.margen(fila, this, arriba = 8)
         fila.alpha = 0f
@@ -155,6 +158,7 @@ class EspaciosActivity : Activity() {
         }) { lista ->
             if (n != revision || lista == null || isDestroyed) return@enFondo
             col.removeAllViews()
+            pie.removeAllViews()
             if (id == 0) {
                 val crear = {
                     Ui.pedirTexto(this, "Nuevo espacio público", "Nombre") {
@@ -192,8 +196,8 @@ class EspaciosActivity : Activity() {
                 lista
                     .find { it.optInt("id") == id }
                     ?.let { e ->
-                        if (tipo == "Red") filaRed(R.drawable.ic_grupo, e.getString("nombre"), e.getInt("total").toString() + " miembros", { Ui.aviso(this, if (e.optInt("propietario") == Api.miId) "Eres el creador de esta comunidad" else "Comunidad Asuna Red") })
-                        else titulo(e.getString("nombre") + "  ·  " + e.getInt("total"))
+                        if (tipo == "Red" && !soloAvisos) titulo(e.getString("nombre"))
+                        else if (tipo != "Red") titulo(e.getString("nombre") + "  ·  " + e.getInt("total"))
                         if (e.isNull("admin"))
                             boton(if (tipo == "Red") "Unirme" else "Seguir", true) {
                                 ejecutar("seguir")
@@ -208,6 +212,28 @@ class EspaciosActivity : Activity() {
             if (n != revision) return@enFondo
             getSystemService(android.app.NotificationManager::class.java).cancel("espacio", id)
             val admin = e.optInt("admin") == 1
+            if (tipo == "Red" && !soloAvisos) {
+                col.addView(Ui.texto(this, "Comunidad · " + r.filas("grupos").size + " grupos", 15f, Ui.GRIS))
+                val opciones = Ui.texto(this, "⋮", 26f, Ui.TEXTO, true)
+                col.addView(opciones)
+                opciones.gravity = android.view.Gravity.END
+                opciones.setOnClickListener {
+                    PopupMenu(this, opciones).apply {
+                        if (e.optInt("propietario") == Api.miId) menu.add("Administrar permisos").setOnMenuItemClickListener {
+                            val personas = r.filas("personas")
+                            if (personas.isEmpty()) Ui.aviso(this@EspaciosActivity, "Todavía no hay otros miembros")
+                            else Ui.elegir(this@EspaciosActivity, "Cambiar rol", personas.map { it.getString("nombre") to if (it.optInt("admin") == 1) "Retirar administrador" else "Hacer administrador" }, -1) { i ->
+                                ejecutar("admin", "uid" to personas[i].getInt("id"), "admin" to (personas[i].optInt("admin") == 0))
+                            }
+                            true
+                        } else menu.add("Salir de la comunidad").setOnMenuItemClickListener { ejecutar("salir"); true }
+                        if (admin) r.filas("grupos").forEach { g ->
+                            menu.add("Desvincular " + g.getString("nombre")).setOnMenuItemClickListener { ejecutar("quitar", "chat" to g.getInt("id")); true }
+                        }
+                        show()
+                    }
+                }
+            } else if (tipo != "Red") {
             if (e.optInt("propietario") != Api.miId) boton(if (tipo == "Red") "Salir de la comunidad" else "Dejar de seguir") { ejecutar("salir") }
             else
                 boton("Administrar permisos") {
@@ -231,12 +257,13 @@ class EspaciosActivity : Activity() {
                             )
                         }
                 }
-            if (tipo == "Red") {
+            }
+            if (tipo == "Red" && !soloAvisos) {
+                titulo("Tus grupos")
                 filaRed(R.drawable.ic_chatburbuja, "Avisos oficiales", r.filas("posts").firstOrNull()?.optString("texto")?.take(80)?.ifBlank { "Publicación multimedia" } ?: "Todavía no hay avisos") {
-                    val destino = col.findViewWithTag<android.view.View>("avisos-red")
-                    (col.parent as? ScrollView)?.smoothScrollTo(0, destino?.top ?: 0)
+                    startActivity(Intent(this, javaClass).putExtra("tipo", tipo).putExtra("id", id).putExtra("avisos", true))
                 }
-                titulo("Grupos vinculados")
+
                 if (r.filas("grupos").isEmpty()) col.addView(Ui.texto(this, "Todavía no hay grupos vinculados", 14f, Ui.GRIS))
                 r.filas("grupos").forEach { g ->
                     val chat = g.getInt("id")
@@ -256,13 +283,10 @@ class EspaciosActivity : Activity() {
                                 cargar()
                             }
                     }
-                    if (admin)
-                        boton("Desvincular " + g.getString("nombre")) {
-                            ejecutar("quitar", "chat" to chat)
-                        }
+
                 }
                 if (admin)
-                    filaRed(R.drawable.ic_link, "Añadir grupo", "Vincular un grupo que administras") {
+                    pie.addView(Ui.boton(this, "+ Añadir grupo", true) {
                         enFondo({
                             Api.get("/api/chats").filas("chats").filter {
                                 it.optString("tipo") == "grupo" && it.optString("rol") == "admin"
@@ -279,7 +303,8 @@ class EspaciosActivity : Activity() {
                                     ejecutar("vincular", "chat" to grupos[it].getInt("id"))
                                 }
                         }
-                    }
+                    })
+                return@enFondo
             }
             titulo(if (tipo == "Red") "Avisos oficiales" else "Publicaciones")
             if (tipo == "Red") col.getChildAt(col.childCount - 1).tag = "avisos-red"
