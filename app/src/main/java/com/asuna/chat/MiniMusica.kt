@@ -71,7 +71,7 @@ class MiniMusica(private val a: Activity, abrir: (() -> Unit)? = null) :
     private val play =
         control("Pausa", "Ⅱ") {
             player?.let {
-                if (it.playWhenReady && it.playbackState != Player.STATE_ENDED && it.playbackState != Player.STATE_IDLE) it.pause()
+                if (it.playWhenReady && it.playbackState != Player.STATE_ENDED && (it.playbackState != Player.STATE_IDLE || ServicioMusica.recuperando!=null)) it.pause()
                 else {
                     if (it.playbackState == Player.STATE_ENDED) it.seekToDefaultPosition(0)
                     if (it.playbackState == Player.STATE_IDLE) it.prepare()
@@ -245,19 +245,32 @@ class MiniMusica(private val a: Activity, abrir: (() -> Unit)? = null) :
     override fun onEvents(player: Player, events: Player.Events) = actualizar()
 
     override fun onPlayerError(error: PlaybackException) {
+        if (ServicioMusica.recuperando!=null) { actualizar(); return }
         if (a.hasWindowFocus())
             Ui.aviso(a, if(player?.currentMediaItem?.mediaId?.startsWith("asuna-music:")==true)
                 "Audio no disponible (${error.errorCode}). Usa ⋯ para ver el video."
                 else "No se pudo reproducir el archivo.")
     }
 
+    private var ultimaPortada:ByteArray?=null
     private fun actualizar() {
         val p = player ?: return
         visibility = if (p.currentMediaItem == null) GONE else VISIBLE
         val m = p.mediaMetadata
-        nombre.text = "${m.title}\n${m.artist}"
-        art.setImageBitmap(m.artworkData?.let { BitmapFactory.decodeByteArray(it, 0, it.size) })
-        val activo = p.playWhenReady && p.playbackState != Player.STATE_ENDED && p.playbackState != Player.STATE_IDLE
+        val espera=ServicioMusica.recuperando!=null && ServicioMusica.recuperando==p.currentMediaItem?.mediaId
+        val detalle=when {
+            espera -> "Reconectando…"
+            p.playbackState==Player.STATE_BUFFERING -> "Cargando…"
+            p.playerError!=null -> "Pulsa ▶ para reintentar"
+            else -> m.artist.orEmpty()
+        }
+        nombre.text = "${m.title.orEmpty()}\n$detalle"
+        val bytes=m.artworkData
+        if(!bytes.contentEquals(ultimaPortada)){
+            ultimaPortada=bytes
+            art.setImageBitmap(bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) })
+        }
+        val activo = p.playWhenReady && p.playbackState != Player.STATE_ENDED && (p.playbackState != Player.STATE_IDLE || espera)
         onda.activa = p.isPlaying
         onda.invalidate()
         play.text = if (activo) "Ⅱ" else "▶"
