@@ -89,6 +89,7 @@ object Actualizador {
                             check(tmp.renameTo(f)) { "No se pudo guardar la actualización" }
                         } finally { tmp.delete(); descargando.set(false) }
                     }
+                    if (versionApk(c, f) >= version && intentarAutomatica(c, f, version)) return@Thread
                     if (versionApk(c, f) >= version && act == null) avisarLista(c)
                     if (versionApk(c, f) >= version) act?.runOnUiThread {
                         if (act != null && !act.isFinishing && !act.isDestroyed) preguntar(act, remota.optString("nombre", version.toString()), version)
@@ -102,7 +103,35 @@ object Actualizador {
         }.start()
     }
 
-    private fun avisarLista(c: android.content.Context) {
+    private fun intentarAutomatica(c: android.content.Context, f: File, version: Int): Boolean {
+        if (Build.VERSION.SDK_INT < 31 || !c.packageManager.canRequestPackageInstalls()) return false
+        val prefs = c.getSharedPreferences("actualizador", android.content.Context.MODE_PRIVATE)
+        if (prefs.getInt("intentoAutomatico", 0) >= version) return false
+        val pi = c.packageManager.packageInstaller
+        var id = -1
+        return try {
+            val params = android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            params.setAppPackageName(c.packageName)
+            params.setSize(f.length())
+            params.setRequireUserAction(android.content.pm.PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            id = pi.createSession(params)
+            pi.openSession(id).use { session ->
+                session.openWrite("asunachat.apk", 0, f.length()).use { out ->
+                    f.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                val intent = Intent(c, InstaladorReceiver::class.java).putExtra("automatica", true)
+                session.commit(android.app.PendingIntent.getBroadcast(c, id, intent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE).intentSender)
+            }
+            prefs.edit().putInt("intentoAutomatico", version).apply()
+            true
+        } catch (_: Exception) {
+            if (id >= 0) try { pi.abandonSession(id) } catch (_: Exception) {}
+            false
+        }
+    }
+
+    internal fun avisarLista(c: android.content.Context) {
         val nm = c.getSystemService(android.app.NotificationManager::class.java)
         nm.createNotificationChannel(android.app.NotificationChannel("actualizaciones", "Actualizaciones de AsunaChat", android.app.NotificationManager.IMPORTANCE_DEFAULT))
         val abrir = android.app.PendingIntent.getActivity(c, 8201, Intent(c, MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
@@ -208,10 +237,10 @@ class InstaladorReceiver : android.content.BroadcastReceiver() {
             android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirmar = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
-                c.startActivity(confirmar.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (i.getBooleanExtra("automatica", false)) Actualizador.avisarLista(c) else c.startActivity(confirmar.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
             android.content.pm.PackageInstaller.STATUS_SUCCESS -> {}
-            else -> Toast.makeText(c, "No se pudo instalar: " + (i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""), Toast.LENGTH_LONG).show()
+            else -> if (i.getBooleanExtra("automatica", false)) Actualizador.avisarLista(c) else Toast.makeText(c, "No se pudo instalar: " + (i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""), Toast.LENGTH_LONG).show()
         }
     }
 }
