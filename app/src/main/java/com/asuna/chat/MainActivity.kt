@@ -153,18 +153,11 @@ class MainActivity : Activity() {
         col.addView(musica, LinearLayout.LayoutParams(-1, 0, 1f))
         col.addView(secciones, LinearLayout.LayoutParams(-1, 0, 1f))
         raiz.addView(col,FrameLayout.LayoutParams(-1,-1).apply { bottomMargin=Ui.dp(this@MainActivity,84) })
-        // Desenfocar únicamente la capa de fondo, nunca los iconos ni las etiquetas.
-        if(android.os.Build.VERSION.SDK_INT>=31) raiz.addView(View(this).apply {
-            background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Ui.PANEL2,Ui.ROSA,Ui.PANEL))
-            alpha=0.45f
-            setRenderEffect(android.graphics.RenderEffect.createBlurEffect(14f,14f,android.graphics.Shader.TileMode.CLAMP))
-        },FrameLayout.LayoutParams(-1,Ui.dp(this,54),Gravity.BOTTOM).apply { setMargins(54,0,54,Ui.dp(this@MainActivity,19)) })
-
         // Barra inferior
         val dock = LinearLayout(this).apply {
             contentDescription="Navegación principal"
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false; clipToPadding = false
             background = Ui.fondo(androidx.core.graphics.ColorUtils.setAlphaComponent(Ui.PANEL2,255), Ui.dp(context, 30).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x35FFFFFF) }; elevation = Ui.dp(context, 14).toFloat()
             setPadding(Ui.dp(context, 6), Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 4))
         }
@@ -172,7 +165,8 @@ class MainActivity : Activity() {
             Triple(R.drawable.ic_estados, "Estados", 1), Triple(R.drawable.ic_llamada, "Llamadas", 2),
             Triple(R.drawable.ic_musica, "Música", 4),
             Triple(R.drawable.ic_red, "Red", 5), Triple(R.drawable.ic_difusion, "Difusión", 6))
-        for (n in nombres) {
+        for ((posicion, n) in nombres.withIndex()) {
+            if (posicion == 3) dock.addView(View(this), LinearLayout.LayoutParams(Ui.dp(this, 48), -1))
             val (ic, t, idx) = n
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
@@ -189,23 +183,23 @@ class MainActivity : Activity() {
                 contentDescription = t
                 setOnClickListener {
                     if (idx in orden) elegirPestana(idx)
-                    else startActivity(Intent(this@MainActivity, EspaciosActivity::class.java).putExtra("tipo",t))
+                    else { animate().scaleX(1.15f).scaleY(1.15f).setDuration(100).withEndAction { animate().scaleX(1f).scaleY(1f).setDuration(120).start() }.start(); startActivity(Intent(this@MainActivity, EspaciosActivity::class.java).putExtra("tipo",t)) }
                 }
             }
             if (idx in orden) pestanas.add(item)
-            dock.addView(item, LinearLayout.LayoutParams(0, -1, if(idx==5) 0.8f else if(idx==2 || idx==6) 1.2f else 1f))
+            dock.addView(item, LinearLayout.LayoutParams(0, -1, if(posicion < 3) 1f else 0.75f))
         }
         raiz.addView(dock, FrameLayout.LayoutParams(-1, Ui.dp(this, 60), Gravity.BOTTOM).apply {
             setMargins(Ui.dp(this@MainActivity, 14), 0, Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 16)) })
         // + grande en el medio, sobresale de la barra
         botonMas = FrameLayout(this).apply {
-            background = Ui.fondo(0xFFF7F7F7.toInt(), Ui.dp(context, 31).toFloat()); elevation = 14f
-            iconoMas = Ui.icono(context, R.drawable.ic_mas, Ui.NEGRO, 30)
+            background = Ui.fondo(0xFFF7F7F7.toInt(), Ui.dp(context, 22).toFloat()); elevation = Ui.dp(context, 20).toFloat()
+            iconoMas = Ui.icono(context, R.drawable.ic_mas, Ui.NEGRO, 24)
             addView(iconoMas, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             setOnClickListener { if (abanico == null) abrirAbanico() else cerrarAbanico() }
         }
-        raiz.addView(botonMas, FrameLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = Ui.dp(this@MainActivity, 80) })
+        raiz.addView(botonMas, FrameLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = Ui.dp(this@MainActivity, 24) })
         fun lateral(nombre: String, icono: Int, lado: Int, abrir: () -> Unit): BotonRGB {
             val boton = BotonRGB(this).apply {
                 contentDescription = nombre
@@ -429,12 +423,15 @@ class MainActivity : Activity() {
         musica.visibility = if (i == 4) View.VISIBLE else View.GONE
         if (i == 4) musica.abrir() else musica.cerrarVideo()
         secciones.visibility = if (i == 4) View.GONE else View.VISIBLE
-        botonMas.visibility = secciones.visibility
+        botonMas.visibility = View.VISIBLE
         botonIA.visibility = secciones.visibility
         botonSolicitudes.visibility = secciones.visibility
 
         pestanas.forEachIndexed { k, v ->
-            val color = if (orden[k] == i) Ui.ROSA else Ui.GRIS
+            val elegido = orden[k] == i
+            v.animate().cancel()
+            v.animate().scaleX(if (elegido) 1.15f else 1f).scaleY(if (elegido) 1.15f else 1f).setDuration(180).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            val color = if (elegido) Ui.ROSA else Ui.GRIS
             (v.getChildAt(0) as android.widget.ImageView).setColorFilter(color)
             (v.getChildAt(1) as TextView).apply { setTextColor(color); setTypeface(null, if (orden[k] == i) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL) }
         }
