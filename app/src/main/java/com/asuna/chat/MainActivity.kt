@@ -358,7 +358,7 @@ class MainActivity : Activity() {
             }.start()
         }).setCancelable(false)
     }
-    override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente) }
+    override fun onDestroy() { listaActiva = false; pausaRecarga.removeCallbacksAndMessages(null); reintento.removeCallbacksAndMessages(null); Eventos.dejar(oyente); super.onDestroy() }
 
     private fun cargar() {
         if (!Api.esLocal && !Api.hayRed()) { reintento.removeCallbacks(reintentar); reintento.postDelayed(reintentar, 3000); return }
@@ -368,9 +368,10 @@ class MainActivity : Activity() {
     private val cache get() = getSharedPreferences("asunachat_cache", MODE_PRIVATE)
     private var bandaCaida: TextView? = null
     private val reintento = android.os.Handler(android.os.Looper.getMainLooper())
-    private val reintentar = Runnable { if (Api.hayCuenta()) cargar() }
+    private val reintentar = Runnable { if (listaActiva && Api.hayCuenta()) cargar() }
 
     private fun servidorCaido() {
+        if (!listaActiva || isFinishing || isDestroyed) return
         if (bandaCaida == null) bandaCaida = TextView(this).apply {
             text = if (Api.hayRed()) "⟳  Reconectando con el servidor…" else "Sin conexión · Chats guardados"; setTextColor(0xFFFFFFFF.toInt()); textSize = 13f; gravity = android.view.Gravity.CENTER
             setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7), Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7))
@@ -401,14 +402,26 @@ class MainActivity : Activity() {
         if (cargandoChats) { otraVezChats = true; return }   // ya va una en camino: al terminar se hace otra
         cargandoChats = true
         enFondo({ try { Api.get("/api/chats").getJSONArray("chats") } finally { runOnUiThread { cargandoChats = false; if (otraVezChats) { otraVezChats = false; cargarChats() } } } }, ::servidorCaido) {
-            servidorVolvio(); cache.edit().putString("chats", it.toString()).apply()
-            ultimosChats = it; pintarLista(); pintarHistorias()
+            if (!listaActiva || isFinishing || isDestroyed) return@enFondo
+            servidorVolvio()
+            val datos = it.toString()
+            if (datos != ultimosChats.toString()) {
+                cache.edit().putString("chats", datos).apply()
+                ultimosChats = it
+                if (pestana == 0 || pestana == 3) pintarLista()
+                if (pestana == 0) pintarHistorias()
+            }
         }
     }
     private fun cargarHistorias(): Unit = enFondo({ Api.get("/api/estados").getJSONArray("estados") }, ::servidorCaido) {
-        servidorVolvio(); cache.edit().putString("estados", it.toString()).apply()
-        ultimasHistorias = it; pintarHistorias(it); if (pestana == 1) pintarLista()
-        CacheEstados.anticipar(applicationContext,it)
+        if (!listaActiva || isFinishing || isDestroyed) return@enFondo
+        servidorVolvio()
+        val datos = it.toString()
+        if (datos != ultimasHistorias.toString()) {
+            cache.edit().putString("estados", datos).apply()
+            ultimasHistorias = it; pintarHistorias(it); if (pestana == 1) pintarLista()
+            CacheEstados.anticipar(applicationContext,it)
+        }
     }
 
     /** Vidrio: blanco muy transparente con borde claro. */
@@ -452,9 +465,9 @@ class MainActivity : Activity() {
         // ✨ Las tarjetas entran una tras otra al cambiar de pestaña
         if (pestana != pestanaAnimada) {
             pestanaAnimada = pestana
-            for (i in 0 until lista.childCount) lista.getChildAt(i).apply {
+            for (i in 0 until minOf(lista.childCount, 8)) lista.getChildAt(i).apply {
                 alpha = 0f; translationY = Ui.dp(context, 14).toFloat()
-                animate().alpha(1f).translationY(0f).setStartDelay(minOf(i, 10) * 35L).setDuration(240).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+                animate().alpha(1f).translationY(0f).setStartDelay(i * 18L).setDuration(190).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
             }
         }
     }
@@ -791,7 +804,7 @@ class MainActivity : Activity() {
         for (i in 0 until raiz.childCount) {
             val v = raiz.getChildAt(i)
             if (v === botonMas || v === abanico || v === botonIA || v === botonSolicitudes) continue
-            if (android.os.Build.VERSION.SDK_INT >= 31)
+            if (android.os.Build.VERSION.SDK_INT >= 31 && !(getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice)
                 v.setRenderEffect(if (si) android.graphics.RenderEffect.createBlurEffect(22f, 22f, android.graphics.Shader.TileMode.CLAMP) else null)
             else v.animate().alpha(if (si) 0.15f else 1f).setDuration(150).start()
         }
