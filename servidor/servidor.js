@@ -785,7 +785,7 @@ const PROVEEDORES_IA = [
     // OpenAI (cuenta de pago en platform.openai.com). El modelo se cambia con OPENAI_MODELO.
     { clave: 'OPENAI_API_KEY', url: 'https://api.openai.com/v1/chat/completions', modelo: process.env.OPENAI_MODELO || 'gpt-4.1-mini', openai: true },
     { clave: 'GROQ_API_KEY', url: 'https://api.groq.com/openai/v1/chat/completions', modelo: process.env.GROQ_MODELO || 'llama-3.3-70b-versatile', lista: 'https://api.groq.com/openai/v1/models' },
-    { clave: 'GEMINI_API_KEY', gemini: true, modelo: 'gemini-2.0-flash' },
+    { clave: 'GEMINI_API_KEY', gemini: true, modelo: process.env.GEMINI_MODELO || 'gemini-2.5-flash' },
     { clave: 'OPENROUTER_API_KEY', url: 'https://openrouter.ai/api/v1/chat/completions', modelo: 'meta-llama/llama-3.3-70b-instruct:free' },
     { url: 'https://text.pollinations.ai/openai', modelo: 'openai' },
 ];
@@ -798,8 +798,21 @@ async function preguntarIA(historial) {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(espera),
                 body: JSON.stringify({ systemInstruction: { parts: [{ text: instruccionesIA() }] },
                     contents: historial.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })) }) });
-            const t = (await r.json())?.candidates?.[0]?.content?.parts?.map(x => x.text).join('').trim();
-            if (r.ok && t) return t; throw new Error('sin respuesta');
+            const j = await r.json().catch(() => null);
+            const t = j?.candidates?.[0]?.content?.parts?.map(x => x.text).join('').trim();
+            if (r.ok && t) return t;
+            // 🔁 Google retiró el modelo: se busca el "flash" más nuevo que siga existiendo
+            if (r.status === 404 && !p.probando) {
+                p.probando = true;
+                try {
+                    const ids = ((await (await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${clave}`, { signal: AbortSignal.timeout(8000) })).json())?.models || [])
+                        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace('models/', ''))
+                        .filter(i => /flash/.test(i) && !/image|tts|live|audio|thinking|exp/.test(i)).sort().reverse();
+                    for (const nuevo of ids) { try { const t2 = await uno({ ...p, modelo: nuevo }, clave, espera); console.log('Asuna IA: Gemini', p.modelo, '→', nuevo); p.modelo = nuevo; return t2; } catch { } }
+                } catch { } finally { p.probando = false; }
+            }
+            console.log('Asuna IA: Gemini', r.status, (j?.error?.message || '').slice(0, 120));
+            throw new Error('sin respuesta');
         }
         const r = await fetch(p.url, { method: 'POST', signal: AbortSignal.timeout(espera),
             headers: { 'Content-Type': 'application/json', ...(clave ? { Authorization: `Bearer ${clave}` } : {}) },
