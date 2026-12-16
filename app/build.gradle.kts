@@ -39,6 +39,7 @@ android {
         release { isMinifyEnabled = false }
     }
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true;
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -46,6 +47,8 @@ android {
 }
 
 dependencies {
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation("androidx.work:work-runtime:2.9.1")
     testImplementation("org.robolectric:robolectric:4.13")
     implementation("androidx.credentials:credentials:1.3.0")
