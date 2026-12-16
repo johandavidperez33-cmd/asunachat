@@ -16,6 +16,8 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
     CREATE TABLE IF NOT EXISTS aplausos(post INTEGER REFERENCES publicaciones ON DELETE CASCADE,
         uid INTEGER REFERENCES usuarios ON DELETE CASCADE, emoji TEXT, PRIMARY KEY(post,uid));`);
 
+    db.exec(`CREATE TABLE IF NOT EXISTS preguntas_canal(post INTEGER PRIMARY KEY REFERENCES publicaciones ON DELETE CASCADE);
+    CREATE TABLE IF NOT EXISTS respuestas_canal(post INTEGER REFERENCES preguntas_canal ON DELETE CASCADE, uid INTEGER REFERENCES usuarios ON DELETE CASCADE, texto TEXT NOT NULL, PRIMARY KEY(post,uid));`);
     const columnas = q('PRAGMA table_info(espacios)').all().map(c=>c.name);
     if(!columnas.includes('foto')) db.exec("ALTER TABLE espacios ADD COLUMN foto TEXT NOT NULL DEFAULT ''");
     if(!columnas.includes('descripcion')) db.exec("ALTER TABLE espacios ADD COLUMN descripcion TEXT NOT NULL DEFAULT ''");
@@ -48,6 +50,13 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
             const posts=q(`SELECT p.*, (SELECT emoji FROM aplausos WHERE post=p.id AND uid=?) AS mia
                 FROM publicaciones p WHERE espacio=? AND id<? ORDER BY id DESC LIMIT 30`).all(uid,id,antes);
             for(const p of posts) p.reacciones=q('SELECT emoji,count(*) n FROM aplausos WHERE post=? GROUP BY emoji').all(p.id);
+            for(const p of posts) {
+                p.pregunta=!!q('SELECT post FROM preguntas_canal WHERE post=?').get(p.id);
+                if(p.pregunta){
+                    p.miRespuesta=q('SELECT texto FROM respuestas_canal WHERE post=? AND uid=?').get(p.id,uid)?.texto||'';
+                    if(s.admin) p.respuestas=q('SELECT r.texto,u.nombre FROM respuestas_canal r JOIN usuarios u ON u.id=r.uid WHERE r.post=?').all(p.id);
+                }
+            }
             const grupos=q('SELECT c.id,c.nombre,c.invitacion FROM enlaces l JOIN chats c ON c.id=l.chat WHERE espacio=?').all(id)
                 .map(g=>({...g,dentro:!!miembro(g.id,uid)}));
             const personas=e.propietario===uid?q('SELECT u.id,u.nombre,s.admin FROM seguidores s JOIN usuarios u ON u.id=s.uid WHERE espacio=? AND uid!=?').all(id,uid):[];
@@ -58,6 +67,11 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
             if(!['','❤️','👍','😂','🔥','😮'].includes(b.emoji)) falla(400,'Reacción incorrecta');
             if(b.emoji) q('INSERT OR REPLACE INTO aplausos VALUES (?,?,?)').run(post,uid,b.emoji);
             else q('DELETE FROM aplausos WHERE post=? AND uid=?').run(post,uid);
+        } else if(op==='responderPregunta'){
+            const post=Number(b.post), texto=String(b.texto||'').trim();
+            if(!texto||texto.length>2000) falla(400,'Revisa la respuesta');
+            if(!q('SELECT p.id FROM publicaciones p JOIN preguntas_canal g ON g.post=p.id WHERE p.id=? AND p.espacio=?').get(post,id)) falla(404,'Pregunta inexistente');
+            q('INSERT OR REPLACE INTO respuestas_canal(post,uid,texto) VALUES (?,?,?)').run(post,uid,texto);
         } else if(!s.admin) falla(403,'Solo administradores');
         else if(op==='perfil') {
             const nombre=String(b.nombre??e.nombre).trim(), descripcion=String(b.descripcion??e.descripcion).trim();
@@ -77,6 +91,7 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
             if((!texto&&!medio)||texto.length>4000||!['','foto','video','audio'].includes(medio)) falla(400,'Revisa la publicación');
             const archivo=medio?tomarSubida(b.subida,yo,medio==='foto'?'foto':'archivo'):null;
             const post=q('INSERT INTO publicaciones(espacio,texto,medio,url,creado) VALUES (?,?,?,?,?)').run(id,texto,medio,archivo?.url||'',ahora()).lastInsertRowid;
+            if(b.pregunta===true && e.tipo==='Difusión' && texto && !medio) q('INSERT INTO preguntas_canal(post) VALUES (?)').run(post);
             q('INSERT OR REPLACE INTO avisos_espacio SELECT espacio,uid,? FROM seguidores WHERE espacio=? AND uid!=?').run(post,id,uid);
             for(const f of q('SELECT uid FROM seguidores WHERE espacio=? AND uid!=?').all(id,uid))
                 avisar(f.uid,{tipo:'publicacion',id,post,nombre:e.nombre,seccion:e.tipo});
