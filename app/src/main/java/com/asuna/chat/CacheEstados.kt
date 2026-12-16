@@ -67,6 +67,13 @@ object CacheEstados {
         }
     }
 
+    fun programar(c: Context) {
+        val tarea = androidx.work.PeriodicWorkRequest.Builder(LimpiezaEstados::class.java, 24, java.util.concurrent.TimeUnit.HOURS).build()
+        androidx.work.WorkManager.getInstance(c).enqueueUniquePeriodicWork("limpieza-estados", androidx.work.ExistingPeriodicWorkPolicy.KEEP, tarea)
+    }
+
+    fun limpiarCaducados(c: Context) { limpiar(c) }
+
     fun gestionar(c: Context, vaciar: Boolean, resultado: (Long) -> Unit) {
         cola.execute {
             if (vaciar)
@@ -79,4 +86,11 @@ object CacheEstados {
             android.os.Handler(android.os.Looper.getMainLooper()).post { resultado(bytes) }
         }
     }
+}
+
+class LimpiezaEstados(c: Context, p: androidx.work.WorkerParameters) : androidx.work.Worker(c,p) {
+    override fun doWork(): Result = try {
+        CacheEstados.limpiarCaducados(applicationContext)
+        Result.success()
+    } catch (_: Exception) { Result.retry() }
 }
