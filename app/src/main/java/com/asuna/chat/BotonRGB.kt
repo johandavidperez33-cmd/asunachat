@@ -9,10 +9,10 @@ import android.widget.FrameLayout
 /** Píldora con borde de colores (RGB) que gira y brilla. */
 class BotonRGB(c: Context) : FrameLayout(c) {
     private val colores = intArrayOf(0xFFFF3B6B.toInt(), 0xFFFFB020.toInt(), 0xFF3BFF8A.toInt(), 0xFF2FC8FF.toInt(), 0xFF9B5CFF.toInt(), 0xFFFF3B6B.toInt())
-    private val grosor = Ui.dp(c, 2).toFloat()
-    private val margen = Ui.dp(c, 7).toFloat()   // espacio para el brillo
+    private val grosor = Ui.dp(c, 1).toFloat()
+    private val margen = Ui.dp(c, 4).toFloat()   // espacio para el brillo
     private val borde = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = grosor }
-    private val brillo = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = grosor * 3; maskFilter = BlurMaskFilter(Ui.dp(c, 6).toFloat(), BlurMaskFilter.Blur.NORMAL) }
+    private val brillo = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = grosor * 2; maskFilter = BlurMaskFilter(Ui.dp(c, 3).toFloat(), BlurMaskFilter.Blur.NORMAL) }
     private val relleno = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6101014.toInt() }
     var colorRelleno: (() -> Int)? = null
     private val giro = Matrix()
@@ -36,8 +36,9 @@ class BotonRGB(c: Context) : FrameLayout(c) {
         val sweep = SweepGradient(width / 2f, height / 2f, colores, null)
         giro.setRotate(angulo, width / 2f, height / 2f); sweep.setLocalMatrix(giro)
         borde.shader = sweep; brillo.shader = sweep
+        brillo.alpha = 65
         canvas.drawRoundRect(r, radio, radio, brillo)
-        relleno.color = colorRelleno?.invoke() ?: 0xE6101014.toInt()
+        relleno.color = Ui.PANEL2
         canvas.drawRoundRect(r, radio, radio, relleno)
         canvas.drawRoundRect(r, radio, radio, borde)
         super.onDraw(canvas)
