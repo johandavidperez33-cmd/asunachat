@@ -784,7 +784,7 @@ const instruccionesIA = () => 'Eres "Asuna IA", la asistente de AsunaChat. Hoy e
 const PROVEEDORES_IA = [
     // OpenAI (cuenta de pago en platform.openai.com). El modelo se cambia con OPENAI_MODELO.
     { clave: 'OPENAI_API_KEY', url: 'https://api.openai.com/v1/chat/completions', modelo: process.env.OPENAI_MODELO || 'gpt-4.1-mini', openai: true },
-    { clave: 'GROQ_API_KEY', url: 'https://api.groq.com/openai/v1/chat/completions', modelo: 'llama-3.3-70b-versatile' },
+    { clave: 'GROQ_API_KEY', url: 'https://api.groq.com/openai/v1/chat/completions', modelo: process.env.GROQ_MODELO || 'llama-3.3-70b-versatile', lista: 'https://api.groq.com/openai/v1/models' },
     { clave: 'GEMINI_API_KEY', gemini: true, modelo: 'gemini-2.0-flash' },
     { clave: 'OPENROUTER_API_KEY', url: 'https://openrouter.ai/api/v1/chat/completions', modelo: 'meta-llama/llama-3.3-70b-instruct:free' },
     { url: 'https://text.pollinations.ai/openai', modelo: 'openai' },
@@ -804,8 +804,20 @@ async function preguntarIA(historial) {
         const r = await fetch(p.url, { method: 'POST', signal: AbortSignal.timeout(espera),
             headers: { 'Content-Type': 'application/json', ...(clave ? { Authorization: `Bearer ${clave}` } : {}) },
             body: JSON.stringify({ model: p.modelo, messages: mensajes, ...(p.openai ? { max_completion_tokens: 900 } : { max_tokens: 900 }) }) });
-        const t = (await r.json().catch(() => null))?.choices?.[0]?.message?.content?.trim();
-        if (r.ok && t) return t; throw new Error('sin respuesta');
+        const j = await r.json().catch(() => null);
+        const t = j?.choices?.[0]?.message?.content?.trim();
+        if (r.ok && t) return t;
+        // 🔁 El proveedor retiró el modelo: se busca otro que siga existiendo y se reintenta una vez
+        if (p.lista && !p.cambiado && /model/i.test(j?.error?.code || j?.error?.message || '')) {
+            p.cambiado = true;
+            try {
+                const ids = ((await (await fetch(p.lista, { headers: { Authorization: `Bearer ${clave}` }, signal: AbortSignal.timeout(8000) })).json())?.data || []).map(m => m.id);
+                const nuevo = ['llama-3.3', 'llama-4', 'gpt-oss-120b', 'qwen', 'llama'].map(k => ids.find(i => i.includes(k) && !/guard|whisper|tts/i.test(i))).find(Boolean);
+                if (nuevo) { console.log('Asuna IA: modelo', p.modelo, '→', nuevo); p.modelo = nuevo; return await uno(p, clave, espera); }
+            } catch { }
+        }
+        console.log('Asuna IA:', p.url, r.status, (j?.error?.message || '').slice(0, 120));
+        throw new Error('sin respuesta');
     };
     // ⚡ Todos los que tienen clave a la vez: gana el primero que conteste (antes iban de uno en uno)
     const conClave = PROVEEDORES_IA.filter(p => p.clave && process.env[p.clave]);
