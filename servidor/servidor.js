@@ -808,13 +808,20 @@ async function preguntarIA(historial) {
         const t = j?.choices?.[0]?.message?.content?.trim();
         if (r.ok && t) return t;
         // 🔁 El proveedor retiró el modelo: se busca otro que siga existiendo y se reintenta una vez
-        if (p.lista && !p.cambiado && /model/i.test(j?.error?.code || j?.error?.message || '')) {
-            p.cambiado = true;
+        // (o el modelo no sirve para chat): se prueba el siguiente de la lista de Groq
+        if (p.lista && (r.status === 404 || r.status === 400) && !p.probando) {
+            p.probando = true;
             try {
-                const ids = ((await (await fetch(p.lista, { headers: { Authorization: `Bearer ${clave}` }, signal: AbortSignal.timeout(8000) })).json())?.data || []).map(m => m.id);
-                const nuevo = ['llama-3.3', 'llama-4', 'gpt-oss-120b', 'qwen', 'llama'].map(k => ids.find(i => i.includes(k) && !/guard|whisper|tts/i.test(i))).find(Boolean);
-                if (nuevo) { console.log('Asuna IA: modelo', p.modelo, '→', nuevo); p.modelo = nuevo; return await uno(p, clave, espera); }
-            } catch { }
+                if (!p.candidatos) {
+                    const ids = ((await (await fetch(p.lista, { headers: { Authorization: `Bearer ${clave}` }, signal: AbortSignal.timeout(8000) })).json())?.data || []).map(m => m.id)
+                        .filter(i => !/guard|whisper|tts|orpheus|compound|prompt/i.test(i));
+                    p.candidatos = ['llama-4-maverick', 'llama-4-scout', 'llama-3.3', 'qwen3', 'kimi', 'llama-3.1-8b', 'gpt-oss-120b', 'gpt-oss']
+                        .map(k => ids.find(i => i.includes(k))).filter((v, i, a) => v && a.indexOf(v) === i);
+                }
+                for (const nuevo of p.candidatos.filter(c => c !== p.modelo)) {
+                    try { const t2 = await uno({ ...p, modelo: nuevo, lista: null }, clave, espera); console.log('Asuna IA: modelo', p.modelo, '→', nuevo); p.modelo = nuevo; return t2; } catch { }
+                }
+            } catch { } finally { p.probando = false; }
         }
         console.log('Asuna IA:', p.url, r.status, (j?.error?.message || '').slice(0, 120));
         throw new Error('sin respuesta');
@@ -824,7 +831,7 @@ async function preguntarIA(historial) {
     if (conClave.length) try { return await Promise.any(conClave.map(p => uno(p, process.env[p.clave], 25000))); } catch { /* todos fallaron */ }
     // Respaldo gratis sin clave: dos preguntas a la vez (gana la primera) y un reintento, sin esperas largas
     const gratis = PROVEEDORES_IA.find(p => !p.clave);
-    for (let i = 0; i < 2; i++) { try { return await Promise.any([uno(gratis, null, 20000), uno({ ...gratis, modelo: 'openai-fast' }, null, 20000)]); } catch { /* reintento */ } }
+    for (let i = 0; i < 2; i++) { try { return await uno(gratis, null, 20000); } catch { /* reintento */ } }
     return null;
 }
 
