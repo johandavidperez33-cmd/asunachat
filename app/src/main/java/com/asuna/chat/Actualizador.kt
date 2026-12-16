@@ -46,26 +46,46 @@ object Actualizador {
         throw IllegalStateException("demasiadas redirecciones")
     }
 
-    /** Llamar al abrir la app. avisarSiNoHay = true cuando el usuario lo pide a mano. */
+    private val revisando = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val descargando = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun archivoPendiente(c: android.content.Context) = File(c.filesDir, "actualizacion-pendiente.apk")
+
+    private fun versionApk(c: android.content.Context, f: File): Int {
+        @Suppress("DEPRECATION")
+        val info = c.packageManager.getPackageArchiveInfo(f.absolutePath, 0) ?: return 0
+        return if (info.packageName == c.packageName) info.versionCode else 0
+    }
+
+    /** Descarga la última APK completa sin bloquear la pantalla. */
     fun revisar(act: Activity, avisarSiNoHay: Boolean = false) {
+        if (!Api.hayRed() || !revisando.compareAndSet(false, true)) return
+        val c = act.applicationContext
         Thread {
-            // 🧹 Borra instaladores viejos (.apk) que hayan quedado guardados
-            try { listOfNotNull(act.cacheDir, act.externalCacheDir, act.getExternalFilesDir(null), act.filesDir).forEach { d ->
-                d.walkTopDown().filter { it.isFile && it.name.endsWith(".apk") }.forEach { it.delete() } } } catch (_: Exception) {}
             try {
-                val texto = descargar(BASE + "version.json?t=${System.currentTimeMillis()}").inputStream.bufferedReader().use { it.readText() }
-                val remota = JSONObject(texto)
+                val con = descargar(BASE + "version.json?t=${System.currentTimeMillis()}")
+                val remota = try { JSONObject(con.inputStream.bufferedReader().use { it.readText() }) } finally { con.disconnect() }
                 val version = remota.optInt("version", 0)
                 if (version > BuildConfig.VERSION_CODE) {
-                    act.runOnUiThread { preguntar(act, remota.optString("nombre", version.toString()), version) }
-                } else if (avisarSiNoHay) {
-                    act.runOnUiThread { Toast.makeText(act, "Ya tienes la última versión (${BuildConfig.VERSION_NAME})", Toast.LENGTH_SHORT).show() }
+                    val f = archivoPendiente(c)
+                    if (versionApk(c, f) < version && descargando.compareAndSet(false, true)) {
+                        val tmp = File(c.filesDir, "actualizacion-pendiente.tmp")
+                        try {
+                            val apk = descargar(BASE + "asunachat.apk?v=$version", 120000)
+                            try { apk.inputStream.use { entrada -> tmp.outputStream().use { entrada.copyTo(it) } } } finally { apk.disconnect() }
+                            check(versionApk(c, tmp) >= version) { "La publicación aún no está sincronizada" }
+                            check(tmp.renameTo(f)) { "No se pudo guardar la actualización" }
+                        } finally { tmp.delete(); descargando.set(false) }
+                    }
+                    if (versionApk(c, f) >= version) act.runOnUiThread {
+                        if (!act.isFinishing && !act.isDestroyed) preguntar(act, remota.optString("nombre", version.toString()), version)
+                    }
+                } else if (avisarSiNoHay) act.runOnUiThread {
+                    Toast.makeText(act, "Ya tienes la última versión", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
-                if (avisarSiNoHay) act.runOnUiThread {
-                    Toast.makeText(act, "No pude revisar actualizaciones: ${e.message}", Toast.LENGTH_LONG).show()
-                }
-            }
+                if (avisarSiNoHay) act.runOnUiThread { Toast.makeText(act, "No pude revisar actualizaciones: ${e.message}", Toast.LENGTH_LONG).show() }
+            } finally { revisando.set(false) }
         }.start()
     }
 
@@ -122,15 +142,16 @@ object Actualizador {
         }
         Thread {
             try {
-                val con = descargar(BASE + "asunachat.apk?v=$version", 120000)
-                val total = con.contentLengthLong
+                val archivo = archivoPendiente(act)
+                check(versionApk(act, archivo) >= version) { "La actualización aún no está lista" }
+                val total = archivo.length()
                 val pi = act.packageManager.packageInstaller
                 val params = android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 if (total > 0) params.setSize(total)
                 val id = pi.createSession(params)
                 pi.openSession(id).use { sesion ->
                     sesion.openWrite("asunachat.apk", 0, if (total > 0) total else -1).use { salida ->
-                        con.inputStream.use { entrada ->
+                        archivo.inputStream().use { entrada ->
                             val buf = ByteArray(64 * 1024); var leido = 0L; var ultimo = -1
                             while (true) {
                                 val n = entrada.read(buf); if (n < 0) break
