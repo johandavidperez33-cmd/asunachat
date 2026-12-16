@@ -274,6 +274,7 @@ class MainActivity : Activity() {
         Eventos.escuchar(oyente)
         CacheEstados.gestionar(applicationContext, false) {}
         Actualizador.revisar(this)
+        App.enviarFallo(this)
     }
 
     override fun onPause() { listaActiva = false; pausaRecarga.removeCallbacks(recargaChats); recargaProgramada = false; if (::musica.isInitialized) musica.cerrarVideo(); super.onPause(); reintento.removeCallbacks(reintentar) }

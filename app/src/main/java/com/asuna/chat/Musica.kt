@@ -87,7 +87,7 @@ object Musica {
     }
 
     // ---------- 🖼️ Portadas ----------
-    private val portadas = android.util.LruCache<String, Bitmap>(40)
+    private val portadas = object : android.util.LruCache<String, Bitmap>(6 shl 20) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
     fun portada(url: String?, v: ImageView) {
         if (url.isNullOrEmpty()) return
         portadas.get(url)?.let { v.setImageBitmap(it); return }

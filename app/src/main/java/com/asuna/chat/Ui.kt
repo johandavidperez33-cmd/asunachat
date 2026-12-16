@@ -355,7 +355,10 @@ object Ui {
 
 /** Descarga y guarda en memoria las fotos (perfil, chats, estados). */
 object Imagenes {
-    private val cache = object : LruCache<String, Bitmap>(32 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
+    // 🧠 Memoria para fotos: 1/8 de lo que Android le da a la app (entre 12 y 48 MB), así no se pasa en celulares chicos
+    private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt().coerceIn(12 shl 20, 48 shl 20)) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
+    /** Suelta las fotos guardadas en memoria (cuando Android pide memoria o la app se va al fondo). */
+    fun liberar(todo: Boolean) { if (todo) cache.evictAll() else cache.trimToSize(cache.maxSize() / 2) }
     private val hilos = Executors.newFixedThreadPool(3)
     private val principal = android.os.Handler(android.os.Looper.getMainLooper())
     private val esperando = mutableMapOf<String, MutableList<(Bitmap?) -> Unit>>()

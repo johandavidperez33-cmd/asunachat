@@ -93,6 +93,17 @@ class LlamadaActivity : Activity() {
     private var timbre: android.media.Ringtone? = null
     private var tono: ToneGenerator? = null
     private val audio by lazy { getSystemService(AUDIO_SERVICE) as AudioManager }
+    /** 🔊 Altavoz o auricular. En Android 12+ se elige el aparato de salida (la forma vieja falla en algunos celulares). */
+    @Suppress("DEPRECATION")
+    private fun ponerAltavoz(si: Boolean) {
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                if (si) audio.availableCommunicationDevices.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    ?.let { audio.setCommunicationDevice(it) } ?: run { audio.isSpeakerphoneOn = true }
+                else audio.clearCommunicationDevice()
+            } else audio.isSpeakerphoneOn = si
+        } catch (_: Exception) { }
+    }
     private var mudo = false
     private var altavoz = false
     private var camaraApagada = false
@@ -205,7 +216,7 @@ class LlamadaActivity : Activity() {
         botones.addView(fila,LinearLayout.LayoutParams(-1,-2))
         altavoz = video
         fila.addView(boton(R.drawable.ic_sonido, "Altavoz", if (altavoz) Color.WHITE else 0x33FFFFFF, if (altavoz) Ui.NEGRO else Color.WHITE) { v ->
-            altavoz = !altavoz; audio.isSpeakerphoneOn = altavoz; pintarBoton(v, altavoz) }, LinearLayout.LayoutParams(0, -2, 1f))
+            altavoz = !altavoz; ponerAltavoz(altavoz); pintarBoton(v, altavoz) }, LinearLayout.LayoutParams(0, -2, 1f))
         fila.addView(boton(R.drawable.ic_mic, "Silenciar", 0x33FFFFFF) { v ->
             mudo = !mudo; pistaAudio?.setEnabled(!mudo); pintarBoton(v, mudo) }, LinearLayout.LayoutParams(0, -2, 1f))
         if (video) {
@@ -392,7 +403,7 @@ class LlamadaActivity : Activity() {
 
     private fun prepararMedios(ice: JSONArray) {
         audio.mode = AudioManager.MODE_IN_COMMUNICATION
-        audio.isSpeakerphoneOn = video
+        ponerAltavoz(video)
         PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(applicationContext).createInitializationOptions())
         val ctx = egl!!.eglBaseContext
         val f = PeerConnectionFactory.builder()
@@ -498,7 +509,7 @@ class LlamadaActivity : Activity() {
         camara?.dispose(); ayudante?.dispose()
         pc?.close(); pc?.dispose(); fabrica?.dispose()
         lejos.release(); cerca.release(); egl?.release()
-        audio.mode = AudioManager.MODE_NORMAL; audio.isSpeakerphoneOn = false
+        ponerAltavoz(false); audio.mode = AudioManager.MODE_NORMAL
         ServicioMusica.enLlamada = false
         super.onDestroy()
     }

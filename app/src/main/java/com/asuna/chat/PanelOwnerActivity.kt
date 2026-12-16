@@ -65,6 +65,7 @@ class PanelOwnerActivity : Activity() {
             boton("📢 Anuncio") { anuncio() }
             boton("🤖 Bot") { bot() }
             col.addView(herr, LinearLayout.LayoutParams(-1, -2))
+            col.addView(botonPanel("🐞 Fallos de la app (${res.optInt("fallos")} en 7 días)") { fallos() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 8) })
 
             // 🚩 Reportes
             val cab = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 22), 0, Ui.dp(context, 8)) }
@@ -174,6 +175,16 @@ class PanelOwnerActivity : Activity() {
     }
 
     /** 🤖 Vincular el bot de WhatsApp (como «dispositivos vinculados»): código de 6 números que vence en 10 minutos. */
+    /** 🐞 Los cierres de golpe que tuvo la app en los celulares de la gente (para arreglarlos). */
+    private fun fallos() = enFondo({ Api.get("/api/owner/fallos").getJSONArray("fallos") }) { lista ->
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (lista.length() == 0) col.addView(Ui.texto(this, "✅ Ningún fallo. ¡Todo estable!", 14f, Ui.GRIS))
+        for (i in 0 until lista.length()) { val f = lista.getJSONObject(i)
+            col.addView(Ui.texto(this, "${Ui.haceCuanto(f.optLong("creado"))} · @${f.optString("usuario")}", 12.5f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 10), 0, 2) })
+            col.addView(Ui.texto(this, f.optString("texto").take(900), 11f, Color.WHITE).apply { setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE }) }
+        Ui.dialogo(this, "🐞 Fallos de la app", android.widget.ScrollView(this).apply { addView(col) }, null, "Cerrar", alto = 480)
+    }
+
     private fun bot(): Unit { enFondo({ Api.get("/api/owner/bot") }) { st ->
         val c = Ui.columna(this)
         val nombreActual = st.optString("nombre")

@@ -16,11 +16,14 @@ import java.util.concurrent.Executors
 class AsunaApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        App.iniciar(this)
         Api.iniciar(this)
         CacheEstados.programar(this)
         Acceso.iniciar()
         registerActivityLifecycleCallbacks(Acceso)
     }
+    override fun onTrimMemory(nivel: Int) { super.onTrimMemory(nivel); App.memoria(nivel) }
+    override fun onLowMemory() { super.onLowMemory(); Imagenes.liberar(true) }
 }
 
 object Acceso : Application.ActivityLifecycleCallbacks {

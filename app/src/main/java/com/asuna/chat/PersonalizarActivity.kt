@@ -175,7 +175,10 @@ class PersonalizarActivity : Activity() {
         if (req != 30 || res != RESULT_OK) return
         enFondo({
             val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
-            val bm = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: throw Api.Error(0, "No pude leer esa imagen")
+            // Se lee ya achicada (una foto de 50 MP entera gasta más de 150 MB de RAM)
+            val tam = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }
+            var m = 1; while (maxOf(tam.outWidth, tam.outHeight) / (m * 2) >= 1600) m *= 2
+            val bm = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = m }) ?: throw Api.Error(0, "No pude leer esa imagen")
             val esc = minOf(1f, 1600f / maxOf(bm.width, bm.height))
             val chica = android.graphics.Bitmap.createScaledBitmap(bm, (bm.width * esc).toInt(), (bm.height * esc).toInt(), true)
             Estilo.archivoFoto(this).outputStream().use { chica.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }

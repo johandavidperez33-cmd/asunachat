@@ -50,6 +50,9 @@ class PerfilActivity : Activity() {
         if (categoria == "APARIENCIA") {
         seccion("APARIENCIA")
         col.addView(tarjeta(R.drawable.ic_img, "Colores y temas", "Personaliza la apariencia de Asuna") { Paleta.editar(this) }, LinearLayout.LayoutParams(-1, -2))
+        // ✨ Selector premium del ícono de la app
+        val ico = tarjeta(R.drawable.ic_paleta, "Ícono de la app", "${ListaIconos.todos.size + 1} diseños · ahora: ${IconosActivity.nombreActual(this)}") { startActivity(Intent(this, IconosActivity::class.java)) }
+        col.addView(ico, LinearLayout.LayoutParams(-1, -2)); Ui.margen(ico, this, arriba = 10)
         }
         if (categoria == "PRIVACIDAD Y SEGURIDAD") {
         seccion("PRIVACIDAD Y SEGURIDAD")
