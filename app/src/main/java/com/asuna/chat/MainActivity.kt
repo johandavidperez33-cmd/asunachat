@@ -108,7 +108,7 @@ class MainActivity : Activity() {
             setOnClickListener { BuscarActivity.chats = ultimosChats; startActivity(Intent(this@MainActivity, BuscarActivity::class.java)) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
         val yo = Api.yo
-        // 👤 Mi foto arriba a la derecha, con el chulito azul de verificado en la esquina (si mi cuenta lo tiene)
+        // 👤 Mi foto arriba a la izquierda, con el chulito azul de verificado en la esquina (si mi cuenta lo tiene)
         barra.addView(FrameLayout(this).apply {
             clipChildren = false
             marcoAvatar = this
@@ -121,7 +121,7 @@ class MainActivity : Activity() {
             insigniaYo!!.background = Ui.fondo(0xFF141416.toInt(), Ui.dp(context, 11).toFloat())
             insigniaYo!!.setPadding(Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2))
             addView(insigniaYo, FrameLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22), Gravity.BOTTOM or Gravity.END))
-        }, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
+        }, 0, LinearLayout.LayoutParams(Ui.dp(this, 54), Ui.dp(this, 54)).apply { marginEnd = Ui.dp(this@MainActivity, 6) })
         col.addView(barra)
         barraNormal = barra
         barraSel = Ui.fila(this).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 8), Ui.dp(context, 8)); visibility = View.GONE }
@@ -217,6 +217,7 @@ class MainActivity : Activity() {
             bottomMargin = Ui.dp(this@MainActivity, 24) })
         fun lateral(nombre: String, icono: Int, lado: Int, abrir: () -> Unit): BotonRGB {
             val boton = BotonRGB(this).apply {
+                colorRelleno = { Ui.AZUL }
                 contentDescription = nombre
                 addView(Ui.fila(context).apply {
                     gravity = Gravity.CENTER
@@ -243,7 +244,7 @@ class MainActivity : Activity() {
             addView(Ui.icono(context, R.drawable.ic_chat, Ui.TEXTO, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             setOnClickListener { solicitudesMensajes() }
         }
-        barra.addView(botonSolicitudes, barra.indexOfChild(marcoAvatar), LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { marginEnd = Ui.dp(this@MainActivity, 6) })
+        barra.addView(botonSolicitudes, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { marginEnd = Ui.dp(this@MainActivity, 6) })
         contadorSolicitudes = Ui.texto(this,"",11f,Color.WHITE,true).apply {
             gravity = Gravity.CENTER
             background = Ui.fondo(Ui.TEXTO,Ui.dp(context,12f))
@@ -322,9 +323,9 @@ class MainActivity : Activity() {
         if (clave == claveAvatar) return
         if (claveAvatar.isNotEmpty()) marco.removeViewAt(0)
         claveAvatar = clave
-        marco.addView(Ui.avatar(this, 40, yo.optString("nombre"), yo.optString("foto").takeUnless { yo.isNull("foto") || it.isBlank() }).apply {
+        marco.addView(Ui.avatar(this, 50, yo.optString("nombre"), yo.optString("foto").takeUnless { yo.isNull("foto") || it.isBlank() }).apply {
             setOnClickListener { startActivity(Intent(this@MainActivity, PerfilActivity::class.java)) }
-        }, 0, FrameLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40), Gravity.TOP or Gravity.START))
+        }, 0, FrameLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 50), Gravity.TOP or Gravity.START))
     }
     private var insigniaYo: android.widget.ImageView? = null
     private var botonOwner: View? = null

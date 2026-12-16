@@ -14,6 +14,7 @@ class BotonRGB(c: Context) : FrameLayout(c) {
     private val borde = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = grosor }
     private val brillo = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = grosor * 3; maskFilter = BlurMaskFilter(Ui.dp(c, 6).toFloat(), BlurMaskFilter.Blur.NORMAL) }
     private val relleno = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6101014.toInt() }
+    var colorRelleno: (() -> Int)? = null
     private val giro = Matrix()
     private var angulo = 0f
     private val anim = ValueAnimator.ofFloat(0f, 360f).apply {
@@ -36,6 +37,7 @@ class BotonRGB(c: Context) : FrameLayout(c) {
         giro.setRotate(angulo, width / 2f, height / 2f); sweep.setLocalMatrix(giro)
         borde.shader = sweep; brillo.shader = sweep
         canvas.drawRoundRect(r, radio, radio, brillo)
+        relleno.color = colorRelleno?.invoke() ?: 0xE6101014.toInt()
         canvas.drawRoundRect(r, radio, radio, relleno)
         canvas.drawRoundRect(r, radio, radio, borde)
         super.onDraw(canvas)
