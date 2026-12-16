@@ -77,7 +77,7 @@ object Actualizador {
             .setPeriodic(15 * 60 * 1000L).setPersisted(true).build())
     }
 
-    /** 🔔 El servidor avisó que salió una versión: se baja ya y, si GitHub aún no terminó de subirla, se reintenta. */
+    /** 🔔 El servidor avisó que salió una versión: se baja ya y, si GitHub aún no terminó de subirla, se reintenta (cada 30 s). */
     fun revisarAvisada(c: android.content.Context, version: Int, intento: Int = 0) {
         val app = c.applicationContext
         revisarEnFondo(app) {
