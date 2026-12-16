@@ -77,6 +77,15 @@ object Actualizador {
             .setPeriodic(15 * 60 * 1000L).setPersisted(true).build())
     }
 
+    /** 🔔 El servidor avisó que salió una versión: se baja ya y, si GitHub aún no terminó de subirla, se reintenta. */
+    fun revisarAvisada(c: android.content.Context, version: Int, intento: Int = 0) {
+        val app = c.applicationContext
+        revisarEnFondo(app) {
+            if (BuildConfig.VERSION_CODE < version && versionApk(app, archivoPendiente(app)) < version && intento < 6)
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ revisarAvisada(app, version, intento + 1) }, 30_000L)
+        }
+    }
+
     fun revisarEnFondo(c: android.content.Context, act: Activity? = null, avisarSiNoHay: Boolean = false, terminado: () -> Unit = {}) {
         if (!Api.hayRed() || !revisando.compareAndSet(false, true)) { terminado(); return }
         Thread {
