@@ -112,7 +112,6 @@ open class ChatActivity : Activity() {
         Api.iniciar(this)
         chatId = intent.getIntExtra("chat", 0)
         if (chatId.toString() in getSharedPreferences("asunachat", MODE_PRIVATE).getStringSet("boveda:" + Api.miId, emptySet()).orEmpty()) {
-            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
             if (MainActivity.consumirPermisoBoveda(chatId)) { iniciarChat(); return }
             bovedaBloqueada = true
             val km = getSystemService(android.app.KeyguardManager::class.java)
@@ -2102,7 +2101,6 @@ class FotoActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Api.iniciar(this)
-        if (intent.getBooleanExtra("unaVez", false)) window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
         val foto = intent.getStringExtra("foto") ?: ""
         val raiz = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
