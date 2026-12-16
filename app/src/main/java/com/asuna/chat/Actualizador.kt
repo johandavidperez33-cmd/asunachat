@@ -59,8 +59,20 @@ object Actualizador {
 
     /** Descarga la última APK completa sin bloquear la pantalla. */
     fun revisar(act: Activity, avisarSiNoHay: Boolean = false) {
-        if (!Api.hayRed() || !revisando.compareAndSet(false, true)) return
-        val c = act.applicationContext
+        programar(act)
+        revisarEnFondo(act.applicationContext, act, avisarSiNoHay)
+    }
+
+    fun programar(c: android.content.Context) {
+        val scheduler = c.getSystemService(android.app.job.JobScheduler::class.java)
+        if (scheduler.getPendingJob(8201) != null) return
+        scheduler.schedule(android.app.job.JobInfo.Builder(8201, android.content.ComponentName(c, ActualizacionJob::class.java))
+            .setRequiredNetworkType(android.app.job.JobInfo.NETWORK_TYPE_ANY)
+            .setPeriodic(30 * 60 * 1000L).setPersisted(true).build())
+    }
+
+    fun revisarEnFondo(c: android.content.Context, act: Activity? = null, avisarSiNoHay: Boolean = false, terminado: () -> Unit = {}) {
+        if (!Api.hayRed() || !revisando.compareAndSet(false, true)) { terminado(); return }
         Thread {
             try {
                 val con = descargar(BASE + "version.json?t=${System.currentTimeMillis()}")
@@ -69,7 +81,7 @@ object Actualizador {
                 if (version > BuildConfig.VERSION_CODE) {
                     val f = archivoPendiente(c)
                     if (versionApk(c, f) < version && descargando.compareAndSet(false, true)) {
-                        val tmp = File(c.filesDir, "actualizacion-pendiente.tmp")
+                        val tmp = File(c.filesDir, "actualizacion-pendiente-temporal.apk")
                         try {
                             val apk = descargar(BASE + "asunachat.apk?v=$version", 120000)
                             try { apk.inputStream.use { entrada -> tmp.outputStream().use { entrada.copyTo(it) } } } finally { apk.disconnect() }
@@ -77,15 +89,15 @@ object Actualizador {
                             check(tmp.renameTo(f)) { "No se pudo guardar la actualización" }
                         } finally { tmp.delete(); descargando.set(false) }
                     }
-                    if (versionApk(c, f) >= version) act.runOnUiThread {
-                        if (!act.isFinishing && !act.isDestroyed) preguntar(act, remota.optString("nombre", version.toString()), version)
+                    if (versionApk(c, f) >= version) act?.runOnUiThread {
+                        if (act != null && !act.isFinishing && !act.isDestroyed) preguntar(act, remota.optString("nombre", version.toString()), version)
                     }
-                } else if (avisarSiNoHay) act.runOnUiThread {
-                    Toast.makeText(act, "Ya tienes la última versión", Toast.LENGTH_SHORT).show()
+                } else if (avisarSiNoHay) act?.runOnUiThread {
+                    Toast.makeText(c, "Ya tienes la última versión", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
-                if (avisarSiNoHay) act.runOnUiThread { Toast.makeText(act, "No pude revisar actualizaciones: ${e.message}", Toast.LENGTH_LONG).show() }
-            } finally { revisando.set(false) }
+                if (avisarSiNoHay) act?.runOnUiThread { Toast.makeText(c, "No pude revisar actualizaciones: ${e.message}", Toast.LENGTH_LONG).show() }
+            } finally { revisando.set(false); terminado() }
         }.start()
     }
 
@@ -189,4 +201,14 @@ class InstaladorReceiver : android.content.BroadcastReceiver() {
             else -> Toast.makeText(c, "No se pudo instalar: " + (i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""), Toast.LENGTH_LONG).show()
         }
     }
+}
+
+
+class ActualizacionJob : android.app.job.JobService() {
+    override fun onStartJob(params: android.app.job.JobParameters): Boolean {
+        Api.iniciar(this)
+        Actualizador.revisarEnFondo(applicationContext, terminado = { jobFinished(params, false) })
+        return true
+    }
+    override fun onStopJob(params: android.app.job.JobParameters): Boolean = true
 }
