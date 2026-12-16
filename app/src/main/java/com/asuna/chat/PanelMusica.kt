@@ -16,6 +16,8 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private val biblioteca = Pista.catalogo.toMutableList()
     private val buscar = Ui.campo(a, "Canción, artista o álbum")
     private val filtros = Ui.fila(a)
+    private val plataformas = Ui.fila(a)
+    private lateinit var filaFiltros: HorizontalScrollView
     private val resultados = Ui.columna(a, 0)
     private val scroll = ListView(a)
     private var lista = ""
@@ -192,7 +194,9 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         }
         buscar.doAfterTextChanged { actualizar() }
         addView(buscar)
-        addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(filtros) })
+        addView(plataformas, LayoutParams(-1, -2))
+        filaFiltros = HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(filtros) }
+        addView(filaFiltros)
         scroll.addHeaderView(resultados, null, false)
         scroll.divider = null
         addView(scroll, LayoutParams(-1, 0, 1f))
@@ -303,8 +307,25 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private fun seleccionar(key: String) {
         lista = key
         buscar.hint = if (key == Catalogos.RADIO) "Buscar emisora" else "Canción, artista o álbum"
+        plataformas.removeAllViews()
+        val web = key in listOf("TikTok", "YouTube")
+        for ((k, titulo) in listOf(Catalogos.AUDIUS to "♫ Música", "TikTok" to "♫ TikTok", "YouTube" to "▶ YouTube")) {
+            val elegido = if (k == Catalogos.AUDIUS) !web else key == k
+            val acento = when(k) { "TikTok" -> 0xFF25F4EE.toInt(); "YouTube" -> 0xFFFF4141.toInt(); else -> Ui.ROSA }
+            plataformas.addView(Ui.texto(a, titulo, 13f, if (elegido && k != Catalogos.AUDIUS) acento else Ui.TEXTO, true).apply {
+                gravity = Gravity.CENTER
+                setSingleLine()
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(if (elegido && k == "YouTube") 0xFF3B2026.toInt() else if (elegido && k == "TikTok") 0xFF183436.toInt() else Ui.PANEL2)
+                    cornerRadius = dp(14).toFloat()
+                    if (elegido) setStroke(dp(1), acento)
+                }
+                setOnClickListener { seleccionar(k) }
+            }, LayoutParams(0, dp(44), 1f).apply { setMargins(dp(2), dp(6), dp(2), dp(6)) })
+        }
+        filaFiltros.visibility = if (web) GONE else VISIBLE
         filtros.removeAllViews()
-        for (k in listOf(Catalogos.AUDIUS, "YouTube", "TikTok", "", "fav", "local", Catalogos.RADIO, Catalogos.LIBRE) + listas()) {
+        for (k in listOf("", "fav", "local", Catalogos.RADIO, Catalogos.LIBRE) + listas()) {
             val nombre = when (k) {
                 Catalogos.AUDIUS -> "Música"
                 "" -> "Explorar"
@@ -316,6 +337,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         }
         filtros.addView(accion("＋ Lista") { crear(null) })
         actualizar()
+        if (web) buscarYouTube()
     }
 
     private fun crear(p: Pista?) {
