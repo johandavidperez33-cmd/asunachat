@@ -172,4 +172,27 @@ object MotorCanciones {
         }
         return id?.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{11}")) }
     }
+
+    // Se llama desde el hilo de carga de Media3, también al avanzar con la pantalla apagada.
+    private val pistasResueltas=android.util.LruCache<String,Pair<Long,android.net.Uri>>(12)
+    fun olvidarAudio(ruta:String) { pistasResueltas.remove(ruta) }
+
+    @Throws(java.io.IOException::class)
+    fun audio(ruta:String):android.net.Uri {
+        pistasResueltas.get(ruta)?.let {
+            if(android.os.SystemClock.elapsedRealtime()<it.first) return it.second
+        }
+        try {
+            val id=identificar(ruta) ?: throw java.io.IOException("Sin coincidencia")
+            val info=org.schabi.newpipe.extractor.stream.StreamInfo.getInfo(yt,"https://www.youtube.com/watch?v=$id")
+            val fuente=info.audioStreams.asSequence()
+                .filter { it.isUrl && it.content.startsWith("https://") }
+                .maxByOrNull { it.averageBitrate } ?: throw java.io.IOException("Audio no disponible")
+            val uri=android.net.Uri.parse(fuente.content)
+            pistasResueltas.put(ruta,(android.os.SystemClock.elapsedRealtime()+180000L) to uri)
+            return uri
+        } catch(e:Exception) {
+            throw java.io.IOException("No se pudo obtener la pista",e)
+        }
+    }
 }
