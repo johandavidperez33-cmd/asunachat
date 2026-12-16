@@ -174,7 +174,8 @@ class MainActivity : Activity() {
         // Barra inferior
         val dock = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = vidrio(Ui.dp(context, 28).toFloat(), 0x2EFFFFFF); elevation = 6f
+            background = Ui.fondo(0xF2212128.toInt(), Ui.dp(context, 30).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x35FFFFFF) }; elevation = Ui.dp(context, 14).toFloat()
+            setPadding(Ui.dp(context, 6), Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 4))
         }
         val nombres = listOf(Triple(R.drawable.ic_chat, "Chats", 0), Triple(R.drawable.ic_grupo, "Grupos", 3),
             Triple(R.drawable.ic_estados, "Estados", 1), Triple(R.drawable.ic_llamada, "Llamadas", 2),
@@ -197,7 +198,7 @@ class MainActivity : Activity() {
             pestanas.add(item)
             dock.addView(item, LinearLayout.LayoutParams(0, -1, 1f))
         }
-        raiz.addView(dock, FrameLayout.LayoutParams(-1, Ui.dp(this, 56), Gravity.BOTTOM).apply {
+        raiz.addView(dock, FrameLayout.LayoutParams(-1, Ui.dp(this, 60), Gravity.BOTTOM).apply {
             setMargins(Ui.dp(this@MainActivity, 14), 0, Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 16)) })
         // + grande en el medio, sobresale de la barra
         botonMas = FrameLayout(this).apply {
