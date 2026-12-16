@@ -63,6 +63,7 @@ object Paleta {
         val valor = Ui.texto(a, "", 15f)
         val selector = Spinner(a)
         selector.adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, nombres)
+        col.addView(Ui.texto(a, "Personalización avanzada", 16f, Ui.TEXTO, true))
         col.addView(selector)
         col.addView(valor)
         val barras =
@@ -100,6 +101,22 @@ object Paleta {
                     pintar(i)
                 }
             }
+        val temas = listOf(
+            "Amatista" to listOf("171222","241B34","352847","C4A7FF","B69AF0","211631","F5EEFF","B7A8CC","9CB8FF","7CE0B0","FF879A"),
+            "Océano" to listOf("0C1822","132737","20394C","80D8F5","8ECDE4","102331","EFFAFF","A4BDCC","79BAFF","75D9AC","FF879A"),
+            "Marfil" to listOf("F6F1E8","FFFDF8","E9E1D4","805A36","805A36","FFFFFF","30271E","685C50","245FA4","237447","A52D40")
+        )
+        val filaTemas = Ui.fila(a)
+        temas.forEach { (nombre, colores) ->
+            filaTemas.addView(Ui.boton(a, nombre, false) {
+                colores.forEachIndexed { i, hex -> valores[i] = Color.parseColor("#" + hex) }
+                val i = selector.selectedItemPosition.coerceAtLeast(0)
+                barras.forEachIndexed { k, b -> b.progress = (valores[i] shr (16 - 8 * k)) and 255 }
+                pintar(i)
+            })
+        }
+        col.addView(Ui.texto(a, "Temas premium", 16f, Ui.TEXTO, true), 0)
+        col.addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(filaTemas) }, 1)
         barras.forEach { b ->
             b.setOnSeekBarChangeListener(
                 object : SeekBar.OnSeekBarChangeListener {
