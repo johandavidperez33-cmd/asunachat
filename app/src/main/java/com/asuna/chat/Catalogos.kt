@@ -137,6 +137,17 @@ object MotorCanciones {
         } finally { con.disconnect() }
     }
 
+    fun videos(texto: String): List<Pista> {
+        val consulta = texto.ifBlank { "videos musicales Colombia éxitos latinos" }
+        val buscador = yt.getSearchExtractor(consulta, listOf("videos"), "")
+        buscador.fetchPage()
+        return buscador.initialPage.items.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
+            .mapNotNull { item ->
+                val id = BusquedaYouTube.videoId(item.url) ?: return@mapNotNull null
+                Pista("https://www.youtube.com/watch?v=$id", item.name, item.uploaderName.orEmpty(), "YouTube")
+            }.distinctBy { it.url }.take(25)
+    }
+
     fun buscar(q: String, pagina: Int): List<Pista> {
         if (q.isNotBlank()) return canciones(q)
         val pais = listOf("co","mx","ar","cl","pe").getOrNull(pagina) ?: return emptyList()
