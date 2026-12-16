@@ -29,6 +29,12 @@ object ServidorLocal {
         carpetaFotos = File(c.filesDir, "fotos_prueba").apply { mkdirs() }
         d = try { JSONObject(archivo.readText()) } catch (e: Exception) { JSONObject() }
         if (!d.has("usuarios")) sembrar()
+        val antiguas=cada("usuarios").filter { it.has("clave") }
+        antiguas.forEach { u ->
+            if(!u.optBoolean("demo")) u.put("verificador",Verificador.crear(u.getString("clave")))
+            u.remove("clave")
+        }
+        if(antiguas.isNotEmpty()) guardar()
         // 💭 Notas de prueba (nunca vencen)
         mapOf("asuna" to "Maratón de anime 🍿", "kirito" to "Entrenando ⚔️").forEach { (u, n) -> usuarioPorNombre(u)?.let { if (!it.has("nota")) it.put("nota", n) } }
     }
@@ -53,7 +59,7 @@ object ServidorLocal {
     private fun esDemo(uid: Int) = usuario(uid)?.optBoolean("demo") == true
 
     private fun crearUsuario(u: String, nombre: String, clave: String, demo: Boolean = false): JSONObject {
-        val o = JSONObject().put("id", nuevoId()).put("usuario", u).put("nombre", nombre).put("clave", clave).put("info", if (demo) "Usuario de prueba 🧪" else "")
+        val o = JSONObject().put("id", nuevoId()).put("usuario", u).put("nombre", nombre).put("verificador", if(demo) "" else Verificador.crear(clave)).put("info", if (demo) "Usuario de prueba 🧪" else "")
             .put("demo", demo)
         lista("usuarios").put(o); return o
     }
@@ -160,6 +166,14 @@ object ServidorLocal {
         val n = codigo() + codigo() + ".jpg"
         File(carpetaFotos, n).writeBytes(bytes); return n
     }
+    fun guardarAdjuntoEspacio(uri: android.net.Uri, ext:String):String {
+        val nombre="local-${Api.miId}-${java.util.UUID.randomUUID()}."+ext
+        val destino=File(carpetaFotos,nombre)
+        try {
+            Api.contextoApp!!.contentResolver.openInputStream(uri)!!.use { input -> destino.outputStream().use { input.copyTo(it) } }
+            return nombre
+        } catch(e:Exception) { destino.delete(); throw e }
+    }
     fun foto(ruta: String): ByteArray = File(carpetaFotos, ruta.substringAfterLast('/')).takeIf { it.exists() }?.readBytes() ?: throw Api.Error(404, "No existe")
 
     /** 🤖 La gente de prueba lee, escribe "escribiendo…" y responde sola. */
@@ -214,7 +228,7 @@ object ServidorLocal {
             }
             camino == "/api/entrar" -> {
                 val yo = usuarioPorNombre(b.optString("usuario"))
-                if (yo == null || yo.optBoolean("demo") || yo.optString("clave") != b.optString("clave")) throw Api.Error(401, "Usuario o contraseña incorrectos")
+                if (yo == null || yo.optBoolean("demo") || !Verificador.valido(b.optString("clave"),yo.optString("verificador"))) throw Api.Error(401, "Usuario o contraseña incorrectos")
                 JSONObject().put("token", "local-" + yo.optInt("id")).put("yo", publico(yo))
             }
             else -> conSesion(metodo, camino, partes, b, ::param)
@@ -247,6 +261,7 @@ object ServidorLocal {
         }
         val ok = JSONObject().put("ok", true)
         return when {
+            camino == "/api/espacios" -> EspaciosLocales(lista("espacios"),::nuevoId,::usuario,::chat,::miembro).pedir(uid,metodo,b)
             camino == "/api/salir" -> ok
             camino == "/api/yo" && metodo == "GET" -> JSONObject().put("yo", publico(yo))
             camino == "/api/yo" -> { yo.put("nombre", b.optString("nombre").trim().ifEmpty { yo.optString("nombre") }); JSONObject().put("yo", publico(yo)) }
@@ -313,7 +328,9 @@ object ServidorLocal {
             }
             camino == "/api/estados" && metodo == "POST" -> {
                 if (b.optString("texto").isBlank() && !b.has("foto") && !b.has("musica")) throw Api.Error(400, "El estado está vacío")
-                val e = JSONObject().put("id", nuevoId()).put("usuario", uid).put("texto", b.optString("texto").take(300)).put("color", b.optString("color", "#1A1A1A"))
+                val texto=b.optString("texto")
+                if(texto.codePointCount(0,texto.length)>300) throw Api.Error(400,"Máximo 300 caracteres")
+                val e = JSONObject().put("id", nuevoId()).put("usuario", uid).put("texto", texto).put("color", b.optString("color", "#1A1A1A"))
                     .put("foto", if (b.has("foto")) guardarFoto(b.getString("foto")) else "").put("creado", ahora()).put("vistas", JSONArray())
                 e.put("musica", b.optJSONObject("musica"))
                 lista("estados").put(e)

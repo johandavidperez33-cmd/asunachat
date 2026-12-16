@@ -113,7 +113,7 @@ class BuscarActivity : Activity() {
         val us = ultimo.optJSONArray("usuarios")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty()
             .filter { it.optInt("id") !in conChat && (t in it.optString("nombre").lowercase() || t in it.optString("usuario").lowercase()) }
         val ms = ultimo.optJSONArray("mensajes")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty()
-            .filter { t in it.optString("texto").lowercase() }
+            .filter { !Acceso.protegido(it.optInt("chat")) && t in it.optString("texto").lowercase() }
         var algo = false
         if (filtro == 0 && privados.isNotEmpty()) { seccion("CHATS"); privados.forEach { filaChat(it) }; algo = true }
         if ((filtro == 0 || filtro == 2) && grupos.isNotEmpty()) { seccion("GRUPOS"); grupos.forEach { filaChat(it) }; algo = true }

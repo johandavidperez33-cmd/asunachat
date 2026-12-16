@@ -121,6 +121,13 @@ object Eventos {
     fun descargandoAdjunto(nombre: String) = pendientes.contains(nombre)
 
     private fun repartir(e: JSONObject) {
+        when(e.optString("tipo")) {
+            "publicacion" -> Notificaciones.publicacion(app,e)
+            "instantanea","estado","hola" -> if(Api.prefs.getBoolean("precargar",true)) Api.enFondoSimple {
+                CacheEstados.anticipar(app,Api.get("/api/estados").getJSONArray("estados"))
+                CacheEstados.anticipar(app,Api.get("/api/instantaneas").getJSONArray("recibidas"))
+            }
+        }
         if (e.optString("tipo") == "mensaje") e.optJSONObject("mensaje")?.let { descargarAdjunto(app, it) }
         oyentes.toList().forEach { it(e) }
         if (e.optString("tipo").let { it.startsWith("llamada") || it == "senal" }) Llamadas.evento(app, e)

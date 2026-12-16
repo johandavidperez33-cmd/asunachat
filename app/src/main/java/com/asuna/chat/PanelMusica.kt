@@ -16,6 +16,8 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private val biblioteca = Pista.catalogo.toMutableList()
     private val buscar = Ui.campo(a, "Canción, artista o álbum")
     private val filtros = Ui.fila(a)
+    private val plataformas = Ui.fila(a)
+    private lateinit var filaFiltros: HorizontalScrollView
     private val resultados = Ui.columna(a, 0)
     private val scroll = ListView(a)
     private var lista = ""
@@ -110,9 +112,10 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
 
     private var video: PanelYouTube? = null
     private var webMusica: android.webkit.WebView? = null
+    private var marcoWeb: LinearLayout? = null
 
     fun cerrarVideo(): Boolean {
-        webMusica?.let { web -> webMusica = null; web.stopLoading(); removeView(web); web.destroy(); scroll.visibility = VISIBLE; return true }
+        webMusica?.let { web -> webMusica = null; web.stopLoading(); marcoWeb?.let { removeView(it); it.removeAllViews() }; marcoWeb = null; web.destroy(); scroll.visibility = VISIBLE; return true }
         val panel = video ?: return false
         video = null
         panel.liberar()
@@ -158,10 +161,11 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
 
     init {
         orientation = VERTICAL
-        setPadding(dp(14), 0, dp(10), dp(80))
+        setPadding(dp(14), 0, dp(10), dp(8))
         prefs.all.filterKeys { it.startsWith("audio:") }.forEach { (key, value) ->
-            val datos = JSONArray(value.toString())
-            biblioteca.add(Pista(key.removePrefix("audio:"), datos.getString(0), datos.getString(1), datos.getString(2)))
+            val datos = runCatching { JSONArray(value.toString()) }.getOrNull() ?: return@forEach
+            if(datos.length()<3) return@forEach
+            biblioteca.add(Pista(key.removePrefix("audio:"), datos.optString(0), datos.optString(1), datos.optString(2)))
         }
         addView(Ui.fila(a).apply {
             addView(Ui.texto(a, "Asuna Music", 23f, Ui.TEXTO, true), LayoutParams(0, -2, 1f))
@@ -190,7 +194,9 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         }
         buscar.doAfterTextChanged { actualizar() }
         addView(buscar)
-        addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(filtros) })
+        addView(plataformas, LayoutParams(-1, -2))
+        filaFiltros = HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(filtros) }
+        addView(filaFiltros)
         scroll.addHeaderView(resultados, null, false)
         scroll.divider = null
         addView(scroll, LayoutParams(-1, 0, 1f))
@@ -215,20 +221,32 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     mediaPlaybackRequiresUserGesture = true
                     if (tiktok) {
-                        userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                        userAgentString = userAgentString.replace("; wv", "").replace("Version/4.0 ", "")
                         useWideViewPort = true
-                        loadWithOverviewMode = true
-                        builtInZoomControls = true
+                        loadWithOverviewMode = false
+                        builtInZoomControls = false
                         displayZoomControls = false
                     }
                 }
+                val escudoPrefs = a.getSharedPreferences("asuna_browser", 0)
+                val escudoActivo = escudoPrefs.getBoolean("escudo", true)
+                val bloqueos = java.util.concurrent.atomic.AtomicInteger(0)
                 val limpiarPagina = """
                     (() => {
                         if (window.__asunaClean) return;
                         window.__asunaClean = true;
                         const limpiar = () => {
-                            const selectors = ${if (tiktok) "'[data-e2e=app-download-banner], [data-e2e=bottom-banner]'" else "'ytm-app-promo, ytm-companion-ad-renderer, ytm-promoted-sparkles-web-renderer, ytm-display-ad-renderer, ytm-in-feed-ad-layout-renderer'"};
-                            document.querySelectorAll(selectors).forEach(e => e.style.setProperty('display','none','important'));
+                            const selectors = ${if (tiktok) "'[data-e2e=app-download-banner], [data-e2e=bottom-banner]'" else "'ytm-app-promo, ytm-companion-ad-renderer, ytm-promoted-sparkles-web-renderer, ytm-display-ad-renderer, ytm-in-feed-ad-layout-renderer, ytm-ad-slot-renderer, ytd-ad-slot-renderer, ytd-promoted-sparkles-web-renderer, ytd-display-ad-renderer, ytd-in-feed-ad-layout-renderer'"};
+                            if ($escudoActivo) {
+                                if (!document.getElementById('asuna-ad-css')) {
+                                    const css = document.createElement('style');
+                                    css.id = 'asuna-ad-css';
+                                    css.textContent = selectors + '{display:none!important}';
+                                    (document.head || document.documentElement).appendChild(css);
+                                }
+                                document.querySelectorAll(selectors).forEach(e => e.style.setProperty('display','none','important'));
+                                document.querySelectorAll('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button').forEach(b => { if (b.getClientRects().length && !b.disabled) b.click(); });
+                            }
                             if ($tiktok) {
                                 let viewport = document.querySelector('meta[name="viewport"]');
                                 if (!viewport) { viewport = document.createElement('meta'); viewport.name = 'viewport'; document.head.appendChild(viewport); }
@@ -250,10 +268,19 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                             }
                         };
                         limpiar();
-                        new MutationObserver(limpiar).observe(document.documentElement, {childList:true, subtree:true});
+                        let pendiente = false;
+                        new MutationObserver(() => { if (!pendiente) { pendiente = true; setTimeout(() => { pendiente = false; limpiar(); }, 250); } }).observe(document.documentElement, {childList:true, subtree:true});
                     })();
                 """.trimIndent()
+                android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, !escudoPrefs.getBoolean("escudo", true))
                 web.webViewClient = object : android.webkit.WebViewClient() {
+                    override fun shouldInterceptRequest(view: android.webkit.WebView, req: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
+                        if (escudoPrefs.getBoolean("escudo", true) && !req.isForMainFrame && AsunaBrowser.bloqueadaUrl(req.url.toString())) {
+                            bloqueos.incrementAndGet()
+                            return android.webkit.WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                        }
+                        return null
+                    }
                     override fun onPageFinished(v: android.webkit.WebView, url: String) {
                         super.onPageFinished(v, url)
                         if (android.net.Uri.parse(url).host in hosts) v.evaluateJavascript(limpiarPagina, null)
@@ -266,7 +293,37 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 web.webChromeClient = android.webkit.WebChromeClient()
         webMusica = web
         scroll.visibility = GONE
-        addView(web, LayoutParams(-1, 0, 1f))
+        val acento = if (tiktok) 0xFF25F4EE.toInt() else 0xFFFF0033.toInt()
+        val marco = LinearLayout(a).apply {
+            orientation = VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFF101014.toInt())
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), acento)
+            }
+            clipToOutline = true
+            setPadding(dp(3), dp(2), dp(3), dp(3))
+            addView(Ui.fila(a).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(Ui.texto(a, if (tiktok) "♫  TikTok" else "▶  YouTube", 18f, acento, true), LayoutParams(0, -2, 1f))
+                addView(accion(if (escudoPrefs.getBoolean("escudo", true)) "Escudo ✓" else "Escudo") {
+                    val activo = !escudoPrefs.getBoolean("escudo", true)
+                    escudoPrefs.edit().putBoolean("escudo", activo).apply()
+                    buscarYouTube()
+                })
+                addView(accion("Info") { Ui.aviso(a, "Solicitudes bloqueadas: " + bloqueos.get()) })
+                addView(accion("Cerrar") { cerrarVideo() })
+            })
+            addView(web, LayoutParams(-1, 0, 1f))
+            addView(View(a).apply {
+                background = android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                    if (tiktok) intArrayOf(acento, 0xFF29252F.toInt(), 0xFFFE2C55.toInt()) else intArrayOf(acento, 0xFF29252F.toInt(), acento)
+                )
+            }, LayoutParams(-1, dp(2)).apply { topMargin = dp(6) })
+        }
+        marcoWeb = marco
+        addView(marco, LayoutParams(-1, 0, 1f).apply { topMargin = dp(2); bottomMargin = dp(2) })
         web.loadUrl(if (tiktok) {
             if (consulta.isBlank()) "https://www.tiktok.com/" else "https://www.tiktok.com/search?q=" + android.net.Uri.encode(consulta)
         } else if (consulta.isBlank()) "https://m.youtube.com/" else "https://m.youtube.com/results?search_query=" + android.net.Uri.encode(consulta))
@@ -277,8 +334,26 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private fun seleccionar(key: String) {
         lista = key
         buscar.hint = if (key == Catalogos.RADIO) "Buscar emisora" else "Canción, artista o álbum"
+        plataformas.removeAllViews()
+        val web = key in listOf("TikTok", "YouTube")
+        for ((k, titulo) in listOf(Catalogos.AUDIUS to "♫ Música", "TikTok" to "♫ TikTok", "YouTube" to "▶ YouTube")) {
+            val elegido = if (k == Catalogos.AUDIUS) !web else key == k
+            val acento = when(k) { "TikTok" -> 0xFF25F4EE.toInt(); "YouTube" -> 0xFFFF4141.toInt(); else -> Ui.ROSA }
+            plataformas.addView(Ui.texto(a, titulo, 13f, if (elegido && k != Catalogos.AUDIUS) acento else Ui.TEXTO, true).apply {
+                gravity = Gravity.CENTER
+                setSingleLine()
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(if (elegido && k == "YouTube") 0xFF3B2026.toInt() else if (elegido && k == "TikTok") 0xFF183436.toInt() else Ui.PANEL2)
+                    cornerRadius = dp(14).toFloat()
+                    if (elegido) setStroke(dp(1), acento)
+                }
+                setOnClickListener { seleccionar(k) }
+            }, LayoutParams(0, dp(48), 1f).apply { setMargins(dp(2), dp(6), dp(2), dp(6)) })
+        }
+        setPadding(dp(if (web) 4 else 14), 0, dp(if (web) 4 else 10), dp(if (web) 2 else 8))
+        filaFiltros.visibility = if (web) GONE else VISIBLE
         filtros.removeAllViews()
-        for (k in listOf(Catalogos.AUDIUS, "YouTube", "TikTok", "", "fav", "local", Catalogos.RADIO, Catalogos.LIBRE) + listas()) {
+        for (k in listOf("", "fav", "local", Catalogos.RADIO, Catalogos.LIBRE) + listas()) {
             val nombre = when (k) {
                 Catalogos.AUDIUS -> "Música"
                 "" -> "Explorar"
@@ -290,6 +365,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         }
         filtros.addView(accion("＋ Lista") { crear(null) })
         actualizar()
+        if (web) buscarYouTube()
     }
 
     private fun crear(p: Pista?) {

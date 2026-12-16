@@ -112,7 +112,6 @@ open class ChatActivity : Activity() {
         Api.iniciar(this)
         chatId = intent.getIntExtra("chat", 0)
         if (chatId.toString() in getSharedPreferences("asunachat", MODE_PRIVATE).getStringSet("boveda:" + Api.miId, emptySet()).orEmpty()) {
-            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
             if (MainActivity.consumirPermisoBoveda(chatId)) { iniciarChat(); return }
             bovedaBloqueada = true
             val km = getSystemService(android.app.KeyguardManager::class.java)
@@ -120,7 +119,7 @@ open class ChatActivity : Activity() {
             if (clave == null) finish() else startActivityForResult(clave, 7320)
             return
         }
-        iniciarChat()
+        if(!Acceso.privado(chatId)) iniciarChat()
     }
     private fun iniciarChat() {
         leerEstilo(); firma = firmaEstilo()
@@ -248,7 +247,10 @@ open class ChatActivity : Activity() {
     }
 
     override fun onResume() {
-        super.onResume(); if (bovedaBloqueada || !::scroll.isInitialized) return; Eventos.chatAbierto = chatId; Eventos.iniciar(this); marcarLeido(); cargarInfo(); Notificaciones.limpiar(this, chatId)
+        super.onResume()
+        if (bovedaBloqueada || Acceso.bloqueada(this) || isFinishing) return
+        if (!::scroll.isInitialized) iniciarChat()
+         Eventos.chatAbierto = chatId; Eventos.iniciar(this); marcarLeido(); cargarInfo(); Notificaciones.limpiar(this, chatId)
         // Si cambió la personalización, se vuelve a dibujar todo
         val f = firmaEstilo()
         if (f != firma) { firma = f; leerEstilo(); Estilo.ponerFondo(scroll); mensajes.keys.toList().forEach { rehacer(it) } }
@@ -452,6 +454,7 @@ open class ChatActivity : Activity() {
         val ops = mutableListOf(
             AccionesChat.Op(R.drawable.ic_info, if (grupo) "Info del grupo" else "Ver contacto") { startActivity(Intent(this, InfoChatActivity::class.java).putExtra("chat", chatId)) },
             AccionesChat.Op(R.drawable.ic_chatburbuja, "Abrir en burbuja") { abrirEnBurbuja() },
+            AccionesChat.Op(R.drawable.ic_info, if(Acceso.protegido(chatId)) "Cambiar bloqueo del chat" else "Bloquear chat") { Acceso.configurar(this,chatId) },
             AccionesChat.Op(R.drawable.ic_paleta, "Personalizar chat") { startActivity(Intent(this, PersonalizarActivity::class.java)) },
             AccionesChat.Op(R.drawable.ic_silenciar, if (AccionesChat.esta(this, "silenciadosChats", chatId)) "Activar notificaciones" else "Silenciar") { AccionesChat.silenciar(this, chatId) },
             AccionesChat.Op(R.drawable.ic_archivo, if (AccionesChat.esta(this, "archivados", chatId)) "Desarchivar" else "Archivar") { AccionesChat.archivar(this, chatId) },
@@ -2098,7 +2101,6 @@ class FotoActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Api.iniciar(this)
-        if (intent.getBooleanExtra("unaVez", false)) window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
         val foto = intent.getStringExtra("foto") ?: ""
         val raiz = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }

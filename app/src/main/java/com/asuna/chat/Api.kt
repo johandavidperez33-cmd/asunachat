@@ -15,6 +15,7 @@ object Api {
     const val SERVIDOR_POR_DEFECTO = "https://chat.162-35-44-231.sslip.io"
     lateinit var prefs: SharedPreferences
     private var contexto: Context? = null
+    val contextoApp get() = contexto
 
     private var presenciaInstalada = false
     private val presenciaHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -203,7 +204,17 @@ object Api {
         return con to BufferedReader(InputStreamReader(con.inputStream))
     }
 
-    fun cerrarSesion() { ServicioMusica.vaciar(); prefs.edit().remove("token").remove("yo").remove("miTelefono").apply(); Eventos.parar(); contexto?.let { ServicioConexion.parar(it) } }
+    fun cerrarSesion() {
+        Acceso.cerrar()
+        contexto?.let { c ->
+            androidx.credentials.CredentialManager.create(c).clearCredentialStateAsync(
+                androidx.credentials.ClearCredentialStateRequest(), null, androidx.core.content.ContextCompat.getMainExecutor(c),
+                object: androidx.credentials.CredentialManagerCallback<Void?,androidx.credentials.exceptions.ClearCredentialException> {
+                    override fun onResult(result:Void?) {}
+                    override fun onError(e:androidx.credentials.exceptions.ClearCredentialException) {}
+                })
+        }
+        ServicioMusica.vaciar(); prefs.edit().remove("token").remove("yo").remove("miTelefono").apply(); Eventos.parar(); contexto?.let { ServicioConexion.parar(it) } }
 }
 
 /** Corre [trabajo] en otro hilo y entrega el resultado en la pantalla. Los errores salen como aviso. */

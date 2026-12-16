@@ -67,6 +67,9 @@ class EstadoActivity : Activity() {
     private lateinit var texto: android.widget.TextView
     private lateinit var pie: android.widget.TextView
     private lateinit var fondo: FrameLayout
+    private var clip:android.widget.VideoView?=null
+    private var activo=false
+    private var revision=0
     private lateinit var abajo: LinearLayout
     private lateinit var cargando: ProgressBar
     private lateinit var extra: View          // 👁 (mío) o reacciones + responder (de otros)
@@ -78,7 +81,13 @@ class EstadoActivity : Activity() {
 
     private val paso = object : Runnable {
         override fun run() {
-            if (!pausa && campoResp?.hasFocus() != true && campoResp?.text.isNullOrEmpty()) { progreso += if (musicaVista != null) 1 else 2; barras[indice].progress = progreso; if (progreso >= 100) { siguiente(); return } }
+            if(clip!=null) {
+                clip?.let { v ->
+                    if(pausa || !activo || campoResp?.hasFocus()==true) { if(v.isPlaying) v.pause() }
+                    else if(!v.isPlaying && v.duration>0) v.start()
+                }
+                clip?.let { if(it.duration>0) barras[indice].progress=(it.currentPosition*100L/it.duration).toInt() }
+            } else if (activo && !pausa && campoResp?.hasFocus() != true && campoResp?.text.isNullOrEmpty()) { progreso += if (musicaVista != null) 1 else 2; barras[indice].progress = progreso; if (progreso >= 100) { siguiente(); return } }
             reloj.postDelayed(this, 100)   // 5 segundos por estado
         }
     }
@@ -88,12 +97,17 @@ class EstadoActivity : Activity() {
         Api.iniciar(this)
         if (grupo == null) { finish(); return }
         fondo = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        foto = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-        foto.background = Ui.fondo(Color.BLACK, Ui.dp(this, 48).toFloat())
+        foto = ImageView(this).apply { scaleType = if (mio) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP }
+        foto.background = Ui.fondo(Color.BLACK, Ui.dp(this, if (mio) 48 else 18).toFloat())
         foto.clipToOutline = true
-        fondo.addView(foto, FrameLayout.LayoutParams(-1, -1).apply { if (!mio) { topMargin = Ui.dp(this@EstadoActivity, 64); bottomMargin = Ui.dp(this@EstadoActivity, 280); leftMargin = Ui.dp(this@EstadoActivity, 12); rightMargin = Ui.dp(this@EstadoActivity, 12) } })
+        fondo.addView(foto, FrameLayout.LayoutParams(-1, -1).apply { if (!mio) { topMargin = Ui.dp(this@EstadoActivity, 48); bottomMargin = Ui.dp(this@EstadoActivity, 154); leftMargin = Ui.dp(this@EstadoActivity, 0); rightMargin = Ui.dp(this@EstadoActivity, 0) } })
         texto = Ui.texto(this, "", 28f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 28), 0, Ui.dp(context, 28), 0) }
-        fondo.addView(texto, FrameLayout.LayoutParams(-1, -1))
+        texto.breakStrategy=android.text.Layout.BREAK_STRATEGY_BALANCED
+        texto.setLineSpacing(0f,1.1f)
+        fondo.addView(texto, FrameLayout.LayoutParams(-1, -1).apply {
+            topMargin=Ui.dp(this@EstadoActivity,72)
+            bottomMargin=Ui.dp(this@EstadoActivity,if(mio) 100 else 154)
+        })
         cargando = ProgressBar(this).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE); visibility = View.GONE }
         fondo.addView(cargando, FrameLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48), Gravity.CENTER))
 
@@ -115,7 +129,7 @@ class EstadoActivity : Activity() {
         quien.addView(nombres, LinearLayout.LayoutParams(0, -2, 1f))
         if (mio) quien.addView(Ui.texto(this, "🗑️", 20f).apply { setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), 0); setOnClickListener { borrar() } })
         quien.addView(Ui.texto(this, "✕", 22f, Color.WHITE).apply { setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 8), 0); setOnClickListener { finish() } })
-        if (mio) arriba.addView(quien) else { fondo.addView(quien, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@EstadoActivity, 218); leftMargin = Ui.dp(this@EstadoActivity, 16); rightMargin = Ui.dp(this@EstadoActivity, 16) }); arriba.addView(Ui.texto(this, "✕", 24f, Color.WHITE).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 8), 0, 0); setOnClickListener { finish() } }) }
+        if (mio) arriba.addView(quien) else { fondo.addView(quien, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@EstadoActivity, 106); leftMargin = Ui.dp(this@EstadoActivity, 16); rightMargin = Ui.dp(this@EstadoActivity, 16) }); arriba.addView(Ui.texto(this, "✕", 24f, Color.WHITE).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 8), 0, 0); setOnClickListener { finish() } }) }
         if (!mio) quien.addView(Ui.texto(this, "⋯", 24f, Color.WHITE).apply { setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0); setOnClickListener { val menu = android.widget.PopupMenu(this@EstadoActivity, this); for (i in 0 until abajo.childCount) { val item = abajo.getChildAt(i) as LinearLayout; menu.menu.add((item.getChildAt(1) as android.widget.TextView).text).setOnMenuItemClickListener { item.performClick(); true } }; menu.show() } })
         fondo.addView(arriba, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
@@ -154,41 +168,64 @@ class EstadoActivity : Activity() {
             fondo.addView(extra, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = Ui.dp(this@EstadoActivity, 86) })
         } else {
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), 0) }
-            val emojis = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
-            for (grupoEm in listOf(listOf("😂", "❤️", "+"), listOf("😍", "🦌"))) {
-                val filaEm = LinearLayout(this).apply { gravity = Gravity.CENTER }
-                for (em in grupoEm) filaEm.addView(Ui.texto(this, em, 25f, Color.WHITE).apply {
+            val emojis = LinearLayout(this).apply {
+                gravity = Gravity.CENTER
+                background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 28).toFloat()).apply { setStroke(Ui.dp(context, 1), Ui.GRIS) }
+                setPadding(Ui.dp(context, 4), Ui.dp(context, 3), Ui.dp(context, 4), Ui.dp(context, 3))
+            }
+            for (em in listOf("❤️", "😍", "😂", "😮", "😢", "🔥", "＋")) {
+                emojis.addView(Ui.texto(this, em, 22f, Color.WHITE).apply {
                     gravity = Gravity.CENTER
-                    background = Ui.fondo(0xFF29292F.toInt(), Ui.dp(context, 28).toFloat())
+                    contentDescription = if (em == "＋") "Más reacciones" else em
                     setOnClickListener { v ->
-                        if (em == "+") {
+                        if (em == "＋") {
                             pausa = true
-                            val opciones = arrayOf("❤️","😂","😍","😮","😢","🙏","👏","🔥","🥰","👍","💯","✨")
-                            android.app.AlertDialog.Builder(this@EstadoActivity).setItems(opciones) { _, i -> reaccionar(opciones[i]) }.setOnDismissListener { pausa = false }.show()
-                        } else { reaccionar(em); v.animate().scaleX(1.18f).scaleY(1.18f).setDuration(120).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(120).start() }.start() }
+                            val opciones = arrayOf("🥰","👏","💜","🫶","🥺","😎","💯","✨","🤣","🙌","😘","🤍")
+                            val cuadrilla = android.widget.GridLayout(this@EstadoActivity).apply { columnCount = 4 }
+                            val dialogo = AlertDialog.Builder(this@EstadoActivity).setTitle("Reaccionar").setView(cuadrilla).create()
+                            for (op in opciones) cuadrilla.addView(Ui.texto(this@EstadoActivity, op, 28f).apply {
+                                gravity = Gravity.CENTER
+                                setPadding(Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12))
+                                setOnClickListener { reaccionar(op); dialogo.dismiss() }
+                            }, android.widget.GridLayout.LayoutParams().apply { width = 0; columnSpec = android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f) })
+                            dialogo.setOnDismissListener { pausa = false }
+                            dialogo.show()
+                        } else {
+                            reaccionar(em)
+                            v.animate().scaleX(1.2f).scaleY(1.2f).setDuration(120).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(120).start() }.start()
+                        }
                     }
-                }, LinearLayout.LayoutParams(Ui.dp(this, 54), Ui.dp(this, 54)).apply { setMargins(Ui.dp(this@EstadoActivity, 6), Ui.dp(this@EstadoActivity, 4), Ui.dp(this@EstadoActivity, 6), Ui.dp(this@EstadoActivity, 4)) })
-                emojis.addView(filaEm)
+                }, LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f))
             }
             col.addView(emojis)
             val fila = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 6), 0, 0) }
             val campo = android.widget.EditText(this).apply {
-                hint = "Responde a ${u.optString("nombre")}…"; setHintTextColor(0xAAFFFFFF.toInt()); setTextColor(Color.WHITE); textSize = 15f; maxLines = 3
-                background = Ui.fondo(0x44000000, Ui.dp(context, 24).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x88FFFFFF.toInt()) }
+                hint = "Responder…"; setHintTextColor(0xAAFFFFFF.toInt()); setTextColor(Color.WHITE); textSize = 15f; maxLines = 3
+                background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 24).toFloat())
                 setPadding(Ui.dp(context, 18), Ui.dp(context, 10), Ui.dp(context, 18), Ui.dp(context, 10))
                 setOnFocusChangeListener { _, f -> pausa = f }
             }
+            fun botonEstado(icono: Int, nombre: String, accion: () -> Unit) {
+                fila.addView(FrameLayout(this).apply {
+                    contentDescription = nombre
+                    background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 22).toFloat())
+                    addView(Ui.icono(context, icono, Ui.ROSA, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                    setOnClickListener { accion() }
+                }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@EstadoActivity, 4) })
+            }
+            botonEstado(R.drawable.ic_descargar, "Descargar estado") { abajo.getChildAt(0).performClick() }
+            botonEstado(R.drawable.ic_reenviar, "Reenviar estado") { reenviar() }
             campoResp = campo
             fila.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
             fila.addView(FrameLayout(this).apply {
-                background = Ui.fondo(Color.WHITE, Ui.dp(context, 22).toFloat())
-                addView(Ui.icono(context, R.drawable.ic_enviar, Ui.NEGRO, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 22).toFloat())
+                addView(Ui.icono(context, R.drawable.ic_enviar, Ui.ROSA, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
                 setOnClickListener { val t = campo.text.toString().trim(); if (t.isNotEmpty()) { campo.setText(""); responder(t); campo.clearFocus()
                     (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(campo.windowToken, 0) } }
-            }, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply { leftMargin = Ui.dp(this@EstadoActivity, 8) })
+            }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { leftMargin = Ui.dp(this@EstadoActivity, 4) })
             col.addView(fila)
             extra = col
-            fondo.addView(extra, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@EstadoActivity, 16) })
+            fondo.addView(extra, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@EstadoActivity, 6) })
         }
 
         // Tocar a la izquierda = anterior, a la derecha = siguiente, mantener = pausa
@@ -229,27 +266,30 @@ class EstadoActivity : Activity() {
         mostrar()
     }
 
-    override fun onDestroy() { super.onDestroy(); reloj.removeCallbacksAndMessages(null); musicaVista?.parar() }
-    override fun onPause() { super.onPause(); musicaVista?.pausar(true) }
-    override fun onResume() { super.onResume(); musicaVista?.pausar(false) }
+    override fun onDestroy() { revision++; clip?.stopPlayback(); super.onDestroy(); reloj.removeCallbacksAndMessages(null); musicaVista?.parar() }
+    override fun onPause() { activo=false; clip?.pause(); super.onPause(); musicaVista?.pausar(true) }
+    override fun onResume() { activo=true; clip?.start(); super.onResume(); musicaVista?.pausar(false) }
     private var musicaVista: TarjetaMusica? = null
 
     private fun mostrar() {
+        val turno=++revision
+        clip?.let { it.stopPlayback(); fondo.removeView(it) }; clip=null
         reloj.removeCallbacks(paso)
         barras.forEachIndexed { i, b -> b.progress = if (i < indice) 100 else 0 }
         progreso = 0
         val e = estados.getJSONObject(indice)
         val f = e.optString("foto").takeIf { !e.isNull("foto") && it.isNotEmpty() }
         // ⬇️ Los que siguen se van bajando mientras ves este
-        for (k in indice + 1..minOf(indice + 2, estados.length() - 1)) estados.getJSONObject(k).let { n -> if (!n.isNull("foto")) Imagenes.precargar(n.optString("foto"), 1600) }
+        if(Api.prefs.getBoolean("precargar",true)) for (k in indice + 1..minOf(indice + 2, estados.length() - 1)) estados.getJSONObject(k).let { n -> if (!n.isNull("foto")) Imagenes.precargar(n.optString("foto"), 1600) }
         if (f != null) { foto.visibility = View.VISIBLE; foto.setImageDrawable(null); fondo.setBackgroundColor(Color.BLACK)
-            texto.textSize = 18f; texto.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; texto.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 20), Ui.dp(this, 110))
+            texto.textSize = 18f; texto.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; texto.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 20), Ui.dp(this, 8))
             texto.setShadowLayer(8f, 0f, 0f, Color.BLACK)
         } else { foto.visibility = View.GONE; foto.setImageDrawable(null)
             fondo.setBackgroundColor(try { Color.parseColor(e.optString("color", "#1A1A1A")) } catch (_: Exception) { Ui.PANEL })
             texto.textSize = 28f; texto.gravity = Gravity.CENTER; texto.setPadding(Ui.dp(this, 28), 0, Ui.dp(this, 28), 0)
         }
-        texto.text = e.optString("texto")
+        texto.setAutoSizeTextTypeUniformWithConfiguration(10,if(f==null) 32 else 20,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+        texto.text = e.optString("texto").replace(Regex("\n{3,}"),"\n\n")
         // 🎵 Si el estado tiene canción: suena y la letra avanza (dura 10 s en vez de 5)
         musicaVista?.let { it.parar(); fondo.removeView(it) }; musicaVista = null
         e.optJSONObject("musica")?.let { m ->
@@ -260,6 +300,31 @@ class EstadoActivity : Activity() {
         val vistas = e.optJSONArray("vistas")
         pie.text = Ui.haceCuanto(e.optLong("creado"))
         ojo?.text = (vistas?.length() ?: 0).let { n -> "👁  " + if (n == 1) "1 vista" else "$n vistas" }
+        val ruta=e.optString("video")
+        if(ruta.startsWith("/archivos/")) {
+            cargando.visibility=View.VISIBLE
+            val v=android.widget.VideoView(this)
+            clip=v
+            fondo.addView(v,0,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER).apply {
+                topMargin=Ui.dp(this@EstadoActivity,72); bottomMargin=Ui.dp(this@EstadoActivity,if(mio) 100 else 280)
+            })
+            v.setOnCompletionListener { if(turno==revision) siguiente() }
+            v.setOnErrorListener { _,_,_ -> if(turno==revision) { Ui.aviso(this,"Vídeo no compatible"); siguiente() }; true }
+            enFondo({ CacheEstados.obtener(this,ruta) }) { archivo ->
+                if(turno==revision) {
+                    v.setOnPreparedListener {
+                        if(turno==revision) {
+                            cargando.visibility=View.GONE
+                            ServicioMusica.interrumpir()
+                            if(activo) v.start()
+                            empezar(e)
+                        }
+                    }
+                    v.setVideoPath(archivo.path)
+                }
+            }
+            return
+        }
         if (f == null) { empezar(e); return }
         // Como WhatsApp: primero se descarga, y la barra solo avanza cuando la foto ya se ve
         cargando.visibility = View.VISIBLE
@@ -334,6 +399,26 @@ class EstadoActivity : Activity() {
     }
 
     private fun descargar() {
+        val ruta=estados.getJSONObject(indice).optString("video")
+        if(ruta.startsWith("/archivos/")) {
+            enFondo({
+                val origen=CacheEstados.obtener(this,ruta)
+                val nombre="AsunaChat_"+System.currentTimeMillis()+".mp4"
+                if(android.os.Build.VERSION.SDK_INT>=29) {
+                    val datos=android.content.ContentValues().apply {
+                        put("_display_name",nombre); put("mime_type","video/mp4"); put("relative_path","Movies/AsunaChat")
+                    }
+                    val destino=contentResolver.insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,datos) ?: error("No se pudo guardar")
+                    contentResolver.openOutputStream(destino)!!.use { out -> origen.inputStream().use { it.copyTo(out) } }
+                    "Vídeo guardado en Movies/AsunaChat"
+                } else {
+                    val destino=java.io.File(getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES),nombre)
+                    origen.copyTo(destino)
+                    "Guardado en "+destino.path
+                }
+            }) { Ui.aviso(this,it) }
+            return
+        }
         val bm = imagenActual() ?: run { Ui.aviso(this, "Espera a que cargue"); return }
         val nombre = "AsunaChat_${System.currentTimeMillis()}.jpg"
         enFondo({
@@ -368,7 +453,11 @@ class EstadoActivity : Activity() {
                     val t = e.optString("texto").let { if (it.isEmpty()) "📸 De $autor" else "📸 De $autor: $it" }
                     enFondo({
                         val b64 = bm?.let { val o = java.io.ByteArrayOutputStream(); it.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, o); android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP) }
-                        Api.post("/api/chats/${chat.optInt("id")}/mensajes", "texto" to t, "foto" to b64)
+                        val subida=e.optString("video").takeIf { it.startsWith("/archivos/") }?.let {
+                            val f=CacheEstados.obtener(this,it)
+                            Api.subir("archivo",{ f.inputStream() },f.length(),"estado.mp4","video/mp4")
+                        }
+                        Api.post("/api/chats/${chat.optInt("id")}/mensajes", "texto" to t, "foto" to b64,"archivo_subida" to subida,"tipo" to "video")
                     }) { Ui.aviso(this, "Enviado a ${chat.optString("nombre")}"); pausa = false }
                 }
                 .setOnCancelListener { pausa = false }.show()
@@ -395,6 +484,12 @@ class NuevoEstadoActivity : Activity() {
     private val colores = listOf("#1A1A1A", "#000000", "#2E2E2E", "#3F3F3F", "#545454", "#6B6B6B")
     private var color = 0
     private var fotoB64: String? = null
+    private var video:android.net.Uri?=null
+    private var previa:android.widget.VideoView?=null
+    private fun quitarVideo() {
+        previa?.let { it.stopPlayback(); lienzo.removeView(it) }
+        previa=null; video=null
+    }
     private var musica: JSONObject? = null           // 🎵 canción elegida
     private var tarjetaMusica: TarjetaMusica? = null
     private lateinit var lienzo: FrameLayout
@@ -411,7 +506,25 @@ class NuevoEstadoActivity : Activity() {
             background = null; gravity = Gravity.CENTER; textSize = 30f; setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
             typeface = android.graphics.Typeface.DEFAULT_BOLD; setShadowLayer(10f, 0f, 2f, 0x88000000.toInt())
         }
+        val cuenta=Ui.texto(this,"0 / 300",13f,Color.WHITE,true)
+        campo.filters=arrayOf(android.text.InputFilter { src,start,end,dst,a,b ->
+            val libres=300-Character.codePointCount(dst,0,a)-Character.codePointCount(dst,b,dst.length)
+            val parte=src.subSequence(start,end).toString()
+            if(parte.codePointCount(0,parte.length)<=libres) null else parte.substring(0,parte.offsetByCodePoints(0,maxOf(0,libres)))
+        })
+        campo.maxLines=10
+        campo.breakStrategy=android.text.Layout.BREAK_STRATEGY_BALANCED
+        campo.addTextChangedListener(object:android.text.TextWatcher {
+            override fun beforeTextChanged(s:CharSequence?,a:Int,b:Int,c:Int) {}
+            override fun onTextChanged(s:CharSequence?,a:Int,b:Int,c:Int) {}
+            override fun afterTextChanged(s:android.text.Editable) {
+                val n=Character.codePointCount(s,0,s.length)
+                cuenta.text="$n / 300"
+                campo.textSize=when { n>160 -> 16f; n>70 -> 21f; else -> 30f }
+            }
+        })
         lienzo.addView(campo, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        lienzo.addView(cuenta,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin=Ui.dp(this@NuevoEstadoActivity,142) })
         var arrastrandoTexto = false
         var inicioTextoX = 0f; var inicioTextoY = 0f
         var baseTextoX = 0f; var baseTextoY = 0f
@@ -466,11 +579,11 @@ class NuevoEstadoActivity : Activity() {
         val abajo = Ui.fila(this).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 30), Ui.dp(context, 14), Ui.dp(context, 24))
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xAA000000.toInt(), 0)) }
         abajo.addView(redondo(R.drawable.ic_paleta, "Color") {
-            color = (color + 1) % colores.size; fotoB64 = null; vistaFoto.visibility = View.GONE; lienzo.setBackgroundColor(Color.parseColor(colores[color])) })
+            quitarVideo(); color = (color + 1) % colores.size; fotoB64 = null; vistaFoto.visibility = View.GONE; lienzo.setBackgroundColor(Color.parseColor(colores[color])) })
         abajo.addView(redondo(R.drawable.ic_cam, "Cámara") { camara() })
         abajo.addView(redondo(R.drawable.ic_musica, "Música") { Musica.elegir(this) { m -> ponerMusica(m) } })
         abajo.addView(redondo(R.drawable.ic_img, "Galería") {
-            try { startActivityForResult(Intent(Intent.ACTION_PICK).setDataAndType(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*"), 8) }
+            try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("image/*","video/*")),8) }
             catch (_: Exception) { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 8) } })
         abajo.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         abajo.addView(Ui.fila(this).apply {
@@ -479,16 +592,25 @@ class NuevoEstadoActivity : Activity() {
             addView(Ui.icono(context, R.drawable.ic_enviar, Ui.NEGRO, 20), LinearLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20)).apply { leftMargin = Ui.dp(context, 8) })
             setOnClickListener {
                 val t = campo.text.toString().trim()
-                if (t.isEmpty() && fotoB64 == null && musica == null) { Ui.aviso(this@NuevoEstadoActivity, "Escribe algo, elige una foto o una canción"); return@setOnClickListener }
+                val uri=video
+                if (uri==null && t.isEmpty() && fotoB64 == null && musica == null) { Ui.aviso(this@NuevoEstadoActivity, "Escribe algo, elige una foto o una canción"); return@setOnClickListener }
                 isEnabled = false; alpha = 0.6f
+                val publicar=this
                 // La foto se publica tal como quedó acomodada en la pantalla (zoom y posición)
                 val recorte = if (fotoB64 != null) vistaFoto.recorte() else null
                 enFondo({
+                    try {
                     val f = recorte?.let { b -> java.io.ByteArrayOutputStream().also { o -> b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, o) }
                         .toByteArray().let { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) } } ?: fotoB64
-                    Api.post("/api/estados", "texto" to t, "color" to colores[color], "foto" to f, "musica" to musica) }) { Ui.aviso(this@NuevoEstadoActivity, "Publicado ✨"); finish() }
+                    val subida=uri?.let { u ->
+                        val tam=contentResolver.openAssetFileDescriptor(u,"r")?.use { it.length } ?: -1
+                        require(tam in 1L..100L*1024*1024) { "Elige un vídeo local de hasta 100 MB" }
+                        Api.subir("archivo",{ contentResolver.openInputStream(u)!! },tam,"estado.mp4",contentResolver.getType(u).orEmpty())
+                    }
+                    Api.post("/api/estados","video_subida" to subida, "texto" to t, "color" to colores[color], "foto" to f, "musica" to musica)
+                    } finally { runOnUiThread { publicar.isEnabled=true; publicar.alpha=1f } } }) { Ui.aviso(this@NuevoEstadoActivity, "Publicado ✨"); finish() }
             } }, LinearLayout.LayoutParams(-2, Ui.dp(this, 52)))
-        raiz.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        raiz.addView(android.widget.HorizontalScrollView(this).apply { isFillViewport=true; addView(abajo) }, FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
         setContentView(raiz)
         if (intent.getBooleanExtra("camara", false) && s == null) camara()
     }
@@ -515,6 +637,16 @@ class NuevoEstadoActivity : Activity() {
         if (res != RESULT_OK) return
         val uri = data?.data ?: (if (req == 9) fotoCamara else null) ?: return
         if (req != 8 && req != 9) return
+        quitarVideo()
+        if(contentResolver.getType(uri)?.startsWith("video/")==true) {
+            fotoB64=null; vistaFoto.visibility=View.GONE; video=uri
+            previa=android.widget.VideoView(this).also { v ->
+                lienzo.addView(v,0,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
+                v.setOnPreparedListener { it.isLooping=true; v.start() }
+                v.setVideoURI(uri)
+            }
+            return
+        }
         enFondo({ Ui.fotoEnBase64(this, uri) ?: throw Api.Error(0, "No pude leer esa foto") }) {
             fotoB64 = it
             val datos = android.util.Base64.decode(it, android.util.Base64.DEFAULT)

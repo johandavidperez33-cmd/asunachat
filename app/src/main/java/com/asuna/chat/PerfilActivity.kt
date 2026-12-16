@@ -11,12 +11,25 @@ import android.widget.ScrollView
 /** Mi perfil: foto, nombre, info, servidor, actualizar y cerrar sesión. */
 class PerfilActivity : Activity() {
     private lateinit var col: LinearLayout
+    private var categoria: String? = null
+    private val grupos = listOf(
+        Triple("APARIENCIA", R.drawable.ic_img, "Colores y temas"),
+        Triple("PRIVACIDAD Y SEGURIDAD", R.drawable.ic_bloquear, "Bloqueo y privacidad de estados"),
+        Triple("ALMACENAMIENTO", R.drawable.ic_borrar, "Descargas y caché"),
+        Triple("MI CUENTA", R.drawable.ic_info, "Perfil y datos personales"),
+        Triple("HERRAMIENTAS", R.drawable.ic_grupo, "Contactos guardados"),
+        Triple("SISTEMA", R.drawable.ic_refrescar, "Actualizaciones y notificaciones")
+    )
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (categoria != null) { categoria = null; pintar() } else super.onBackPressed()
+    }
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Api.iniciar(this)
-        val raiz = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        raiz.addView(Ui.barra(this, "Mi perfil").first)
+        val raiz = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.FONDO) }
+        raiz.addView(Ui.barra(this, "⚙  Ajustes").first)
         col = Ui.columna(this, 22).apply { gravity = Gravity.CENTER_HORIZONTAL }
         raiz.addView(ScrollView(this).apply { addView(col) }, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(raiz)
@@ -25,6 +38,41 @@ class PerfilActivity : Activity() {
 
     private fun pintar() {
         col.removeAllViews()
+        if (categoria == null) {
+            grupos.forEach { (titulo, icono, sub) ->
+                col.addView(tarjeta(icono, titulo.lowercase().replaceFirstChar { it.uppercase() }, sub) {
+                    categoria = titulo; pintar()
+                }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@PerfilActivity, 10) })
+            }
+            return
+        }
+        col.addView(Ui.boton(this, "‹ Todas las categorías", false) { categoria = null; pintar() })
+        if (categoria == "APARIENCIA") {
+        seccion("APARIENCIA")
+        col.addView(tarjeta(R.drawable.ic_img, "Colores y temas", "Personaliza la apariencia de Asuna") { Paleta.editar(this) }, LinearLayout.LayoutParams(-1, -2))
+        }
+        if (categoria == "PRIVACIDAD Y SEGURIDAD") {
+        seccion("PRIVACIDAD Y SEGURIDAD")
+        col.addView(tarjeta(R.drawable.ic_bloquear, "Bloqueo de la aplicación", "Protege el acceso a Asuna") { Acceso.configurar(this,0) }, LinearLayout.LayoutParams(-1, -2))
+        col.addView(tarjeta(R.drawable.ic_bloquear, "Privacidad de estados", "Quién puede ver tus estados") { privacidad() }, LinearLayout.LayoutParams(-1, -2))
+        }
+        if (categoria == "ALMACENAMIENTO") {
+        seccion("ALMACENAMIENTO")
+        col.addView(android.widget.CheckBox(this).apply {
+            text="Descargar estados automáticamente"; setTextColor(Ui.TEXTO)
+            isChecked=Api.prefs.getBoolean("precargar",true)
+            setOnCheckedChangeListener { _,si -> Api.prefs.edit().putBoolean("precargar",si).apply() }
+        })
+        val espacio=Ui.texto(this,"Estados y canales",13f,Ui.GRIS)
+        col.addView(espacio)
+        fun cache(vaciar:Boolean)=CacheEstados.gestionar(applicationContext,vaciar) { bytes ->
+            espacio.text="Estados y canales · "+android.text.format.Formatter.formatFileSize(this,bytes)
+        }
+        cache(false)
+        col.addView(Ui.boton(this,"Vaciar caché multimedia",false) { cache(true) })
+        }
+        if (categoria == "MI CUENTA") {
+        seccion("MI CUENTA")
         val yo = Api.yo
         val av = Ui.avatar(this, 120, yo.optString("nombre"), yo.optString("foto").ifEmpty { null })
         val miFoto = yo.optString("foto").takeIf { !yo.isNull("foto") && it.isNotEmpty() }
@@ -83,27 +131,27 @@ class PerfilActivity : Activity() {
             }
             col.addView(borrar); Ui.margen(borrar, this, arriba = 28)
         }
+        }
+        if (categoria == "HERRAMIENTAS") {
+        seccion("HERRAMIENTAS")
         val contactos = tarjeta(R.drawable.ic_grupo, "Contactos", "Tus contactos guardados en AsunaChat") { verContactos() }
         col.addView(contactos, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(contactos, this, arriba = 28)
-        val navegador = tarjeta(R.drawable.ic_link, "Asuna Browser", "Buscar y abrir páginas web") {
-            startActivity(Intent(this, AsunaBrowserActivity::class.java))
         }
-        col.addView(navegador, LinearLayout.LayoutParams(-1, -2)); Ui.margen(navegador, this, arriba = 10)
-        val priv = tarjeta(R.drawable.ic_bloquear, "Privacidad de estados", "Quién puede ver tus estados") { privacidad() }
-        col.addView(priv, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(priv, this, arriba = 10)
+        if (categoria == "SISTEMA") {
+        seccion("SISTEMA")
         // 🔄 Tarjeta moderna de actualización
         val act = Ui.fila(this).apply {
             gravity = android.view.Gravity.CENTER_VERTICAL; isClickable = true
             background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF),
-                Ui.fondo(0xFF1C1C1E.toInt(), Ui.dp(context, 18).toFloat()).apply { setStroke(1, 0x22FFFFFF) }, null)
+                Ui.fondo(Ui.PANEL, Ui.dp(context, 18).toFloat()).apply { setStroke(1, Ui.PANEL2) }, null)
             setPadding(Ui.dp(context, 16), Ui.dp(context, 14), Ui.dp(context, 16), Ui.dp(context, 14))
             addView(android.widget.FrameLayout(context).apply {
-                background = Ui.fondo(android.graphics.Color.WHITE, Ui.dp(context, 14).toFloat())
+                background = Ui.fondo(Ui.ROSA, Ui.dp(context, 14).toFloat())
                 addView(Ui.icono(context, R.drawable.ic_refrescar, Ui.NEGRO, 22), android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER))
             }, android.widget.LinearLayout.LayoutParams(Ui.dp(this@PerfilActivity, 44), Ui.dp(this@PerfilActivity, 44)))
             addView(Ui.columna(context, 0).apply {
                 setPadding(Ui.dp(context, 14), 0, 0, 0)
-                addView(Ui.texto(context, "Actualizaciones", 16f, android.graphics.Color.WHITE, true))
+                addView(Ui.texto(context, "Actualizaciones", 16f, Ui.TEXTO, true))
                 addView(Ui.texto(context, "Versión ${BuildConfig.VERSION_NAME} · toca para buscar", 13f, Ui.GRIS))
             }, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
             addView(Ui.texto(context, "›", 26f, Ui.GRIS))
@@ -120,6 +168,8 @@ class PerfilActivity : Activity() {
                 else -> { Ui.aviso(this, "✅ Todo listo: te llegan los mensajes con la app cerrada"); ServicioConexion.iniciar(this) }
             }
         }, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PerfilActivity, 10) })
+        }
+        if (categoria == "MI CUENTA") {
         val salir = Ui.boton(this, "Cerrar sesión", false) {
             AlertDialog.Builder(this).setMessage("¿Cerrar sesión en este celular?").setPositiveButton("Cerrar") { _, _ ->
                 Thread { try { Api.post("/api/salir") } catch (_: Exception) {} }.start()
@@ -129,21 +179,28 @@ class PerfilActivity : Activity() {
         }
         salir.setTextColor(Ui.ROJO)
         col.addView(salir); Ui.margen(salir, this, arriba = 10)
+        }
+    }
+
+    private fun seccion(titulo: String) {
+        col.addView(Ui.texto(this, titulo, 12f, Ui.GRIS, true).apply {
+            setPadding(0, Ui.dp(context, 20), 0, Ui.dp(context, 8))
+        }, LinearLayout.LayoutParams(-1, -2))
     }
 
     /** Tarjeta moderna: ícono en cuadro blanco, título, texto gris y flecha. */
     private fun tarjeta(icono: Int, titulo: String, sub: String, accion: () -> Unit) = Ui.fila(this).apply {
         gravity = android.view.Gravity.CENTER_VERTICAL; isClickable = true
         background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF),
-            Ui.fondo(0xFF1C1C1E.toInt(), Ui.dp(context, 18).toFloat()).apply { setStroke(1, 0x22FFFFFF) }, null)
+            Ui.fondo(Ui.PANEL, Ui.dp(context, 18).toFloat()).apply { setStroke(1, Ui.PANEL2) }, null)
         setPadding(Ui.dp(context, 16), Ui.dp(context, 14), Ui.dp(context, 16), Ui.dp(context, 14))
         addView(android.widget.FrameLayout(context).apply {
-            background = Ui.fondo(android.graphics.Color.WHITE, Ui.dp(context, 14).toFloat())
+            background = Ui.fondo(Ui.ROSA, Ui.dp(context, 14).toFloat())
             addView(Ui.icono(context, icono, Ui.NEGRO, 22), android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER))
         }, android.widget.LinearLayout.LayoutParams(Ui.dp(this@PerfilActivity, 44), Ui.dp(this@PerfilActivity, 44)))
         addView(Ui.columna(context, 0).apply {
             setPadding(Ui.dp(context, 14), 0, 0, 0)
-            addView(Ui.texto(context, titulo, 16f, android.graphics.Color.WHITE, true))
+            addView(Ui.texto(context, titulo, 16f, Ui.TEXTO, true))
             addView(Ui.texto(context, sub, 13f, Ui.GRIS))
         }, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
         addView(Ui.texto(context, "›", 26f, Ui.GRIS))
@@ -165,10 +222,10 @@ class PerfilActivity : Activity() {
                     hay = true
                     filas.addView(Ui.fila(this).apply {
                         setPadding(Ui.dp(context, 4), Ui.dp(context, 9), Ui.dp(context, 4), Ui.dp(context, 9))
-                        background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, Ui.fondo(android.graphics.Color.WHITE, Ui.dp(context, 14).toFloat()))
+                        background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, Ui.fondo(Ui.ROSA, Ui.dp(context, 14).toFloat()))
                         addView(Ui.avatar(context, 46, nombre, c.optString("foto").takeIf { !c.isNull("foto") && it.isNotEmpty() }), LinearLayout.LayoutParams(Ui.dp(context, 46), Ui.dp(context, 46)))
                         addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, 0, 0)
-                            addView(Ui.texto(context, nombre, 16f, android.graphics.Color.WHITE, true))
+                            addView(Ui.texto(context, nombre, 16f, Ui.TEXTO, true))
                             addView(Ui.texto(context, "@" + c.optString("usuario") + (if (c.optBoolean("enLinea")) "  ·  en línea" else ""), 13f, if (c.optBoolean("enLinea")) Ui.VERDE else Ui.GRIS)) },
                             LinearLayout.LayoutParams(0, -2, 1f))
                         addView(Ui.icono(context, R.drawable.ic_chat, Ui.GRIS, 20))

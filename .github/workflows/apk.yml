@@ -2,7 +2,7 @@ name: Construir APK de AsunaChat
 
 on:
   push:
-    branches: [main, "claude/**", mejoras-offline-actualizador]
+    branches: [main, "claude/**", mejoras-offline-actualizador, mejoras-premium-10]
   workflow_dispatch:
 
 permissions:
@@ -39,13 +39,13 @@ jobs:
         run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: Guardar APK de prueba
-        if: github.ref_name == 'mejoras-offline-actualizador'
+        if: github.ref_name == 'mejoras-offline-actualizador' || github.ref_name == 'mejoras-premium-10'
         uses: actions/upload-artifact@v4
         with:
           name: asunachat-prueba
           path: app/build/outputs/apk/debug/app-debug.apk
       - name: Publicar el APK
-        if: github.ref_name != 'mejoras-offline-actualizador'
+        if: github.ref_name != 'mejoras-offline-actualizador' && github.ref_name != 'mejoras-premium-10'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

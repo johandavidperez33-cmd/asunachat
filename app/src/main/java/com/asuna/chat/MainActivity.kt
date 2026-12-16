@@ -85,14 +85,15 @@ class MainActivity : Activity() {
         }
 
         // Fondo oscuro con manchas suaves (estilo vidrio)
-        raiz = FrameLayout(this).apply { background = resources.getDrawable(R.drawable.fondo_inicio, theme) }
+        raiz = FrameLayout(this).apply { if(Api.prefs.contains("color.FONDO")) setBackgroundColor(Ui.FONDO) else background = resources.getDrawable(R.drawable.fondo_inicio, theme) }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val barra = Ui.fila(this).apply { setPadding(Ui.dp(context, 18), Ui.dp(context, 18), Ui.dp(context, 14), Ui.dp(context, 8)) }
-        barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { letterSpacing = -0.02f; maxLines = 1; setOnClickListener { toqueBoveda() } }, LinearLayout.LayoutParams(0, -2, 1f))
+        val barra = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 10), Ui.dp(context, 8)) }
+        barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { typeface = if (Build.VERSION.SDK_INT >= 28) android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, 600, false) else android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD); letterSpacing = -0.056f; maxLines = 1; setAutoSizeTextTypeUniformWithConfiguration(14,26,1,android.util.TypedValue.COMPLEX_UNIT_SP); setOnClickListener { toqueBoveda() } }, LinearLayout.LayoutParams(0, -2, 1f))
         barra.addView(FrameLayout(this).apply {
             background = vidrio(Ui.dp(context, 20).toFloat())
-            addView(Ui.icono(context, R.drawable.ic_refrescar, Color.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-            setOnClickListener { Actualizador.revisar(this@MainActivity, true) }
+            addView(Ui.icono(context, R.drawable.ic_asuna_browser, Ui.TEXTO, 24), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            contentDescription = "Asuna Browser"
+            setOnClickListener { startActivity(Intent(this@MainActivity, AsunaBrowserActivity::class.java)) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
         // 👑 Panel del owner: solo se ve en la cuenta del creador
         botonOwner = FrameLayout(this).apply {
@@ -140,46 +141,32 @@ class MainActivity : Activity() {
         col.addView(barraSel, 0)
         val mini = MiniMusica(this) { elegirPestana(4) }
         col.addView(mini)
-        val accesoSolicitudes = Ui.fila(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = vidrio(Ui.dp(context, 18).toFloat(), 0x258654DF)
-            setPadding(Ui.dp(context, 14), 0, Ui.dp(context, 14), 0)
-            contentDescription = "Abrir solicitudes recibidas"
-            setOnClickListener { solicitudesMensajes() }
-        }
-        accesoSolicitudes.addView(Ui.icono(this, R.drawable.ic_chat, Color.WHITE, 24))
-        accesoSolicitudes.addView(Ui.texto(this, "Solicitudes recibidas", 15f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 12), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
-        contadorSolicitudes = Ui.texto(this, "", 13f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER
-            background = Ui.fondo(0xFF8654DF.toInt(), Ui.dp(context, 14).toFloat())
-            setPadding(Ui.dp(context, 10), Ui.dp(context, 5), Ui.dp(context, 10), Ui.dp(context, 5))
-            visibility = View.GONE
-        }
-        accesoSolicitudes.addView(contadorSolicitudes)
-        accesoSolicitudes.addView(Ui.texto(this, "  ›", 24f, Color.WHITE))
-        col.addView(accesoSolicitudes, LinearLayout.LayoutParams(-1, Ui.dp(this, 52)).apply { setMargins(Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 4)) })
         // 📸 Historias arriba, en fila
         historias = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(Ui.dp(context, 10), Ui.dp(context, 4), Ui.dp(context, 10), Ui.dp(context, 8)) }
         val contenido = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         filaHistorias = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(historias) }
         contenido.addView(filaHistorias)
-        lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 4), Ui.dp(context, 12), Ui.dp(context, 160)) }
+        lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 4), Ui.dp(context, 12), Ui.dp(context, 72)) }
         contenido.addView(lista)
         secciones = ScrollView(this).apply { addView(contenido); isVerticalScrollBarEnabled = false }
         musica = PanelMusica(this, mini)
         col.addView(musica, LinearLayout.LayoutParams(-1, 0, 1f))
         col.addView(secciones, LinearLayout.LayoutParams(-1, 0, 1f))
-        raiz.addView(col)
-
+        raiz.addView(col,FrameLayout.LayoutParams(-1,-1).apply { bottomMargin=Ui.dp(this@MainActivity,84) })
         // Barra inferior
         val dock = LinearLayout(this).apply {
+            contentDescription="Navegación principal"
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = vidrio(Ui.dp(context, 28).toFloat(), 0x2EFFFFFF); elevation = 6f
+            clipChildren = false; clipToPadding = false
+            background = Ui.fondo(androidx.core.graphics.ColorUtils.setAlphaComponent(Ui.PANEL2,255), Ui.dp(context, 30).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x35FFFFFF) }; elevation = Ui.dp(context, 14).toFloat()
+            setPadding(Ui.dp(context, 6), Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 4))
         }
         val nombres = listOf(Triple(R.drawable.ic_chat, "Chats", 0), Triple(R.drawable.ic_grupo, "Grupos", 3),
             Triple(R.drawable.ic_estados, "Estados", 1), Triple(R.drawable.ic_llamada, "Llamadas", 2),
-            Triple(R.drawable.ic_musica, "Música", 4))
-        for (n in nombres) {
+            Triple(R.drawable.ic_musica, "Música", 4),
+            Triple(R.drawable.ic_red, "Red", 5))
+        for ((posicion, n) in nombres.withIndex()) {
+            if (posicion == 3) dock.addView(View(this), LinearLayout.LayoutParams(Ui.dp(this, 48), -1))
             val (ic, t, idx) = n
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
@@ -190,40 +177,75 @@ class MainActivity : Activity() {
                 })
                 addView(Ui.texto(context, t, 10f, Ui.GRIS).apply {
                     gravity = Gravity.CENTER; maxLines = 1; includeFontPadding = false
+                    setAutoSizeTextTypeUniformWithConfiguration(7,10,1,android.util.TypedValue.COMPLEX_UNIT_SP)
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, 3) }
                 })
-                setOnClickListener { elegirPestana(idx) }
+                contentDescription = t
+                setOnClickListener {
+                    if (idx in orden) elegirPestana(idx)
+                    else { animate().scaleX(1.15f).scaleY(1.15f).setDuration(100).withEndAction { animate().scaleX(1f).scaleY(1f).setDuration(120).start() }.start(); startActivity(Intent(this@MainActivity, EspaciosActivity::class.java).putExtra("tipo",t)) }
+                }
             }
-            pestanas.add(item)
+            if (idx in orden) pestanas.add(item)
             dock.addView(item, LinearLayout.LayoutParams(0, -1, 1f))
         }
-        raiz.addView(dock, FrameLayout.LayoutParams(-1, Ui.dp(this, 56), Gravity.BOTTOM).apply {
+        raiz.addView(dock, FrameLayout.LayoutParams(-1, Ui.dp(this, 60), Gravity.BOTTOM).apply {
             setMargins(Ui.dp(this@MainActivity, 14), 0, Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 16)) })
         // + grande en el medio, sobresale de la barra
         botonMas = FrameLayout(this).apply {
-            background = Ui.fondo(0xFFF7F7F7.toInt(), Ui.dp(context, 31).toFloat()); elevation = 14f
-            iconoMas = Ui.icono(context, R.drawable.ic_mas, Ui.NEGRO, 30)
+            background = Ui.fondo(0xFFF7F7F7.toInt(), Ui.dp(context, 22).toFloat()); elevation = Ui.dp(context, 20).toFloat()
+            iconoMas = Ui.icono(context, R.drawable.ic_mas, Ui.NEGRO, 24)
             addView(iconoMas, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             setOnClickListener { if (abanico == null) abrirAbanico() else cerrarAbanico() }
         }
-        raiz.addView(botonMas, FrameLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = Ui.dp(this@MainActivity, 80) })
-        // ✨ Asuna IA: píldora con borde RGB que gira, encima de "Grupos"
-        val ia = BotonRGB(this).also { botonIA = it }.apply {
-            addView(Ui.fila(context).apply {
-                gravity = Gravity.CENTER; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 14), 0)
-                addView(Ui.icono(context, R.drawable.ic_ia, Color.WHITE, 16).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 16), Ui.dp(context, 16)) })
-                addView(Ui.texto(context, "Asuna IA", 13f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 6), 0, 0, 0) })
-            }, FrameLayout.LayoutParams(-2, -1))
-            setOnClickListener {
+        raiz.addView(botonMas, FrameLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = Ui.dp(this@MainActivity, 24) })
+        fun lateral(nombre: String, icono: Int, lado: Int, abrir: () -> Unit): BotonRGB {
+            val boton = BotonRGB(this).apply {
+                contentDescription = nombre
+                addView(Ui.fila(context).apply {
+                    gravity = Gravity.CENTER
+                    val pad = Ui.dp(context, 5)
+                    setPadding(pad,0,pad,0)
+                    addView(Ui.icono(context, icono, Color.WHITE, 16), LinearLayout.LayoutParams(Ui.dp(context,16),Ui.dp(context,16)))
+                    addView(Ui.texto(context,nombre,13f,Color.WHITE,true).apply {
+                        gravity = Gravity.CENTER
+                        maxLines = 1
+                        setAutoSizeTextTypeUniformWithConfiguration(8,13,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                    },LinearLayout.LayoutParams(0,-1,1f))
+                },FrameLayout.LayoutParams(-1,-1))
+                setOnClickListener { abrir() }
+            }
+            val ancho = minOf(Ui.dp(this,136), (resources.displayMetrics.widthPixels - Ui.dp(this,82))/2)
+            raiz.addView(boton,FrameLayout.LayoutParams(ancho,Ui.dp(this,52),Gravity.BOTTOM or lado).apply {
+                setMargins(Ui.dp(this@MainActivity,6),0,Ui.dp(this@MainActivity,6),Ui.dp(this@MainActivity,81))
+            })
+            return boton
+        }
+        botonSolicitudes = FrameLayout(this).apply {
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 20f))
+            contentDescription = "Solicitudes de mensajes"
+            addView(Ui.icono(context, R.drawable.ic_chat, Ui.TEXTO, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            setOnClickListener { solicitudesMensajes() }
+        }
+        barra.addView(botonSolicitudes, barra.indexOfChild(marcoAvatar), LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { marginEnd = Ui.dp(this@MainActivity, 6) })
+        contadorSolicitudes = Ui.texto(this,"",11f,Color.WHITE,true).apply {
+            gravity = Gravity.CENTER
+            background = Ui.fondo(Ui.TEXTO,Ui.dp(context,12f))
+            setTextColor(Ui.FONDO)
+            minimumWidth = Ui.dp(context,20)
+            setPadding(Ui.dp(context,3),0,Ui.dp(context,3),0)
+            visibility = View.GONE
+        }
+        botonSolicitudes.addView(contadorSolicitudes,FrameLayout.LayoutParams(-2,Ui.dp(this,20),Gravity.TOP or Gravity.END).apply {
+            topMargin = Ui.dp(this@MainActivity, 1); marginEnd = Ui.dp(this@MainActivity, 1)
+        })
+        botonIA = lateral("Asuna IA",R.drawable.ic_ia,Gravity.END) {
                 // ✨ Abre el chat con Asuna IA (un contacto más que contesta con inteligencia artificial)
-                if (Api.esLocal) { Ui.aviso(this@MainActivity, "Asuna IA solo funciona con el servidor de verdad"); return@setOnClickListener }
+                if (Api.esLocal) { Ui.aviso(this@MainActivity, "Asuna IA solo funciona con el servidor de verdad"); return@lateral }
                 enFondo({ Api.post("/api/privado", "usuario" to "asunaia") }) { r ->
                     startActivity(Intent(this@MainActivity, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id"))) }
-            }
         }
-        raiz.addView(ia, FrameLayout.LayoutParams(-2, Ui.dp(this, 52), Gravity.BOTTOM or Gravity.END).apply {
-            rightMargin = Ui.dp(this@MainActivity, 10); bottomMargin = Ui.dp(this@MainActivity, 76) })
         // 📸 Instantáneas: pila de fotitos (como Instagram). Toca = verlas; sin ninguna = tomar una
         pila = PilaInstantaneas(this).apply {
             setOnClickListener { startActivity(Intent(this@MainActivity, InstantaneasActivity::class.java).putExtra("camara", pilaVacia)) }
@@ -250,11 +272,12 @@ class MainActivity : Activity() {
         setContentView(raiz)
         Eventos.iniciar(this)
         Eventos.escuchar(oyente)
+        CacheEstados.gestionar(applicationContext, false) {}
         Actualizador.revisar(this)
     }
 
     override fun onPause() { listaActiva = false; pausaRecarga.removeCallbacks(recargaChats); recargaProgramada = false; if (::musica.isInitialized) musica.cerrarVideo(); super.onPause(); reintento.removeCallbacks(reintentar) }
-    override fun onResume() { super.onResume(); listaActiva = true; if (Api.hayCuenta()) {
+    override fun onResume() { super.onResume(); if(Acceso.bloqueada(this)) return; listaActiva = true; if (Api.hayCuenta()) {
         if (ultimosChats.length() == 0) try {
             cache.getString("chats", null)?.let { ultimosChats = JSONArray(it) }
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
@@ -335,7 +358,7 @@ class MainActivity : Activity() {
             }.start()
         }).setCancelable(false)
     }
-    override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente) }
+    override fun onDestroy() { listaActiva = false; pausaRecarga.removeCallbacksAndMessages(null); reintento.removeCallbacksAndMessages(null); Eventos.dejar(oyente); super.onDestroy() }
 
     private fun cargar() {
         if (!Api.esLocal && !Api.hayRed()) { reintento.removeCallbacks(reintentar); reintento.postDelayed(reintentar, 3000); return }
@@ -345,9 +368,10 @@ class MainActivity : Activity() {
     private val cache get() = getSharedPreferences("asunachat_cache", MODE_PRIVATE)
     private var bandaCaida: TextView? = null
     private val reintento = android.os.Handler(android.os.Looper.getMainLooper())
-    private val reintentar = Runnable { if (Api.hayCuenta()) cargar() }
+    private val reintentar = Runnable { if (listaActiva && Api.hayCuenta()) cargar() }
 
     private fun servidorCaido() {
+        if (!listaActiva || isFinishing || isDestroyed) return
         if (bandaCaida == null) bandaCaida = TextView(this).apply {
             text = if (Api.hayRed()) "⟳  Reconectando con el servidor…" else "Sin conexión · Chats guardados"; setTextColor(0xFFFFFFFF.toInt()); textSize = 13f; gravity = android.view.Gravity.CENTER
             setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7), Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7))
@@ -378,16 +402,26 @@ class MainActivity : Activity() {
         if (cargandoChats) { otraVezChats = true; return }   // ya va una en camino: al terminar se hace otra
         cargandoChats = true
         enFondo({ try { Api.get("/api/chats").getJSONArray("chats") } finally { runOnUiThread { cargandoChats = false; if (otraVezChats) { otraVezChats = false; cargarChats() } } } }, ::servidorCaido) {
-            servidorVolvio(); cache.edit().putString("chats", it.toString()).apply()
-            ultimosChats = it; pintarLista(); pintarHistorias()
+            if (!listaActiva || isFinishing || isDestroyed) return@enFondo
+            servidorVolvio()
+            val datos = it.toString()
+            if (datos != ultimosChats.toString()) {
+                cache.edit().putString("chats", datos).apply()
+                ultimosChats = it
+                if (pestana == 0 || pestana == 3) pintarLista()
+                if (pestana == 0) pintarHistorias()
+            }
         }
     }
     private fun cargarHistorias(): Unit = enFondo({ Api.get("/api/estados").getJSONArray("estados") }, ::servidorCaido) {
-        servidorVolvio(); cache.edit().putString("estados", it.toString()).apply()
-        ultimasHistorias = it; pintarHistorias(it); if (pestana == 1) pintarLista()
-        // ⬇️ Los estados que todavía no has visto se van bajando solos (para que abran al instante)
-        for (i in 0 until it.length()) it.getJSONObject(i).optJSONArray("estados")?.let { e -> for (k in 0 until e.length()) e.getJSONObject(k).let { x ->
-            if (!x.optBoolean("visto") && !x.isNull("foto") && x.optString("foto").isNotEmpty()) Imagenes.precargar(x.optString("foto"), 1600) } }
+        if (!listaActiva || isFinishing || isDestroyed) return@enFondo
+        servidorVolvio()
+        val datos = it.toString()
+        if (datos != ultimasHistorias.toString()) {
+            cache.edit().putString("estados", datos).apply()
+            ultimasHistorias = it; pintarHistorias(it); if (pestana == 1) pintarLista()
+            CacheEstados.anticipar(applicationContext,it)
+        }
     }
 
     /** Vidrio: blanco muy transparente con borde claro. */
@@ -397,15 +431,20 @@ class MainActivity : Activity() {
 
     private fun elegirPestana(i: Int, cargarAhora: Boolean = true) {
         pestana = i; verArchivados = false
-        (secciones.layoutParams as LinearLayout.LayoutParams).let { lp -> lp.bottomMargin = if (i == 2) Ui.dp(this, 150) else 0; secciones.layoutParams = lp }
-        lista.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, if (i == 2) 8 else 160))
+        (secciones.layoutParams as LinearLayout.LayoutParams).let { lp -> lp.bottomMargin = Ui.dp(this, 0); secciones.layoutParams = lp }
+        lista.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 72))
         musica.visibility = if (i == 4) View.VISIBLE else View.GONE
         if (i == 4) musica.abrir() else musica.cerrarVideo()
         secciones.visibility = if (i == 4) View.GONE else View.VISIBLE
-        botonMas.visibility = secciones.visibility
-        botonIA?.visibility = secciones.visibility
+        botonMas.visibility = View.VISIBLE
+        botonIA.visibility = secciones.visibility
+        botonSolicitudes.visibility = secciones.visibility
+
         pestanas.forEachIndexed { k, v ->
-            val color = if (orden[k] == i) Color.WHITE else Ui.GRIS
+            val elegido = orden[k] == i
+            v.animate().cancel()
+            v.animate().scaleX(if (elegido) 1.15f else 1f).scaleY(if (elegido) 1.15f else 1f).setDuration(180).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            val color = if (elegido) Ui.ROSA else Ui.GRIS
             (v.getChildAt(0) as android.widget.ImageView).setColorFilter(color)
             (v.getChildAt(1) as TextView).apply { setTextColor(color); setTypeface(null, if (orden[k] == i) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL) }
         }
@@ -426,9 +465,9 @@ class MainActivity : Activity() {
         // ✨ Las tarjetas entran una tras otra al cambiar de pestaña
         if (pestana != pestanaAnimada) {
             pestanaAnimada = pestana
-            for (i in 0 until lista.childCount) lista.getChildAt(i).apply {
+            for (i in 0 until minOf(lista.childCount, 8)) lista.getChildAt(i).apply {
                 alpha = 0f; translationY = Ui.dp(context, 14).toFloat()
-                animate().alpha(1f).translationY(0f).setStartDelay(minOf(i, 10) * 35L).setDuration(240).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+                animate().alpha(1f).translationY(0f).setStartDelay(i * 18L).setDuration(190).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
             }
         }
     }
@@ -516,6 +555,50 @@ class MainActivity : Activity() {
             }
         }
         if (todos.none { !it.optBoolean("mio") }) lista.addView(vacio("Nadie ha publicado estados hoy."))
+        val canales = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(context, 8), Ui.dp(context, 20), Ui.dp(context, 8), Ui.dp(context, 12))
+        }
+        lista.addView(canales)
+        fun abrirCanal(id: Int = 0) {
+            startActivity(Intent(this, EspaciosActivity::class.java).putExtra("tipo", "Difusión").putExtra("id", id))
+        }
+        val cabecera = Ui.fila(this)
+        cabecera.addView(Ui.texto(this, "Difusiones", 22f, Ui.TEXTO, true), LinearLayout.LayoutParams(0, -2, 1f))
+        cabecera.addView(Ui.icono(this, R.drawable.ic_mas, Ui.ROSA, 24).apply {
+            contentDescription = "Explorar o crear canales"
+            setOnClickListener { abrirCanal() }
+        }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)))
+        canales.addView(cabecera)
+        val contenidoCanales = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        canales.addView(contenidoCanales)
+        canales.addView(Ui.boton(this, "Explorar canales", false) { abrirCanal() })
+        if (!Api.esLocal) enFondo({
+            val a = Api.get("/api/espacios").getJSONArray("lista")
+            (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("tipo") == "Difusión" && !it.isNull("admin") }
+        }, {
+            if (canales.isAttachedToWindow) contenidoCanales.addView(Ui.texto(this, "No se pudieron cargar los canales", 13f, Ui.GRIS))
+        }) { seguidos ->
+            if (pestana != 1 || !canales.isAttachedToWindow) return@enFondo
+            contenidoCanales.removeAllViews()
+            if (seguidos.isEmpty()) contenidoCanales.addView(Ui.texto(this, "Sigue canales para ver sus publicaciones.", 14f, Ui.GRIS))
+            for (canal in seguidos) {
+                val nombre = canal.optString("nombre")
+                val fila = Ui.fila(this).apply {
+                    setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8))
+                    setOnClickListener { abrirCanal(canal.optInt("id")) }
+                }
+                fila.addView(Ui.avatar(this, 48, nombre, null))
+                fila.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(Ui.dp(context, 12), 0, 0, 0)
+                    addView(Ui.texto(context, nombre, 16f, Ui.TEXTO, true))
+                    addView(Ui.texto(context, "${canal.optInt("total")} seguidores", 13f, Ui.GRIS))
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                contenidoCanales.addView(fila)
+            }
+        }
+
     }
 
     /** 📋 Mis estados en lista: ver, editar texto, ocultar (privado) o eliminar cada uno. */
@@ -531,11 +614,11 @@ class MainActivity : Activity() {
                 clipToOutline = true; outlineProvider = android.view.ViewOutlineProvider.BACKGROUND }
             val f = e.optString("foto").takeIf { !e.isNull("foto") && it.isNotEmpty() }
             if (f != null) mini.addView(android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this, f, 200) }, FrameLayout.LayoutParams(-1, -1))
-            else mini.addView(Ui.texto(this, if (e.optJSONObject("musica") != null) "🎵" else e.optString("texto").take(12), 9f, Color.WHITE, true).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
+            else mini.addView(Ui.texto(this, if (e.optString("video").isNotBlank()) "▶" else if (e.optJSONObject("musica") != null) "🎵" else e.optString("texto").take(12), 9f, Color.WHITE, true).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
             fila.addView(mini, LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 62)))
             val vistas = e.optJSONArray("vistos")?.length() ?: 0
             fila.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 6), 0)
-                addView(Ui.texto(context, e.optString("texto").ifEmpty { e.optJSONObject("musica")?.let { "🎵 " + it.optString("titulo") } ?: if (f != null) "📷 Foto" else "Estado" }, 14.5f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                addView(Ui.texto(context, e.optString("texto").ifEmpty { e.optJSONObject("musica")?.let { "🎵 " + it.optString("titulo") } ?: if(e.optString("video").isNotBlank()) "Vídeo" else if (f != null) "📷 Foto" else "Estado" }, 14.5f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
                 addView(Ui.texto(context, Ui.haceCuanto(e.optLong("creado")) + " · 👁 $vistas" + if (e.optBoolean("oculto")) " · 🔒 Privado" else "", 12.5f, Ui.GRIS)) }, LinearLayout.LayoutParams(0, -2, 1f))
             fila.addView(Ui.icono(this, R.drawable.ic_puntos, Color.WHITE, 20), LinearLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22)))
             fila.setOnClickListener { d?.dismiss(); opcionesEstado(g, i) }
@@ -669,7 +752,7 @@ class MainActivity : Activity() {
     // ---------- 🪭 Abanico del + (como el de adjuntar) ----------
     private fun abrirAbanico() {
         if (abanico != null) return
-        val capa = FrameLayout(this).apply { setBackgroundColor(0x73000000.toInt()); alpha = 0f; isClickable = true; setOnClickListener { cerrarAbanico() } }
+        val capa = FrameLayout(this).apply { elevation = Ui.dp(context, 18).toFloat(); setBackgroundColor(0x73000000.toInt()); alpha = 0f; isClickable = true; setOnClickListener { cerrarAbanico() } }
         val pos = IntArray(2); botonMas.getLocationInWindow(pos); val rp = IntArray(2); raiz.getLocationInWindow(rp)
         val cx = pos[0] - rp[0] + botonMas.width / 2f; val cy = pos[1] - rp[1] + botonMas.height / 2f
         val radio = Ui.dp(this, 128).toFloat(); val tam = Ui.dp(this, 62)
@@ -678,12 +761,13 @@ class MainActivity : Activity() {
             Triple(R.drawable.ic_chatburbuja, "Nota") { editarNota() }, Triple(R.drawable.ic_link, "Unirme") { unirse() })
         ops.forEachIndexed { i, (ic, nombre, hacer) ->
             val ang = Math.toRadians(-160.0 + i * (140.0 / (ops.size - 1)))   // arco encima del +
-            val x = cx + radio * Math.cos(ang).toFloat(); val y = cy + radio * Math.sin(ang).toFloat()
+            val x = cx + radio * Math.cos(ang).toFloat(); val y = minOf(cy + radio * Math.sin(ang).toFloat() - Ui.dp(this, 24), raiz.height - Ui.dp(this, 96) - tam / 2f)
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = Ui.fondo(0xFFF2F2F2.toInt(), tam / 2f); elevation = 10f
                 addView(Ui.icono(context, ic, Ui.NEGRO, 20).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20)) })
                 addView(TextView(context).apply {
                     text = nombre; setTextColor(Ui.NEGRO); setTypeface(typeface, android.graphics.Typeface.BOLD); gravity = Gravity.CENTER; maxLines = 1; includeFontPadding = false
+                    setAutoSizeTextTypeUniformWithConfiguration(7,10,1,android.util.TypedValue.COMPLEX_UNIT_SP)
                     setAutoSizeTextTypeUniformWithConfiguration(6, 10, 1, android.util.TypedValue.COMPLEX_UNIT_SP); setPadding(Ui.dp(context, 3), Ui.dp(context, 2), Ui.dp(context, 3), 0)
                 }, LinearLayout.LayoutParams(-1, Ui.dp(this@MainActivity, 14)))
                 setOnClickListener { cerrarAbanico(); hacer() }
@@ -701,20 +785,26 @@ class MainActivity : Activity() {
         abanico = capa
     }
 
-    private var botonIA: View? = null
+    private lateinit var botonIA: BotonRGB
+    private lateinit var botonSolicitudes: FrameLayout
     private var pila: PilaInstantaneas? = null
     private var pilaVacia = true
     private fun cargarInstantaneas() { if (Api.esLocal) return
-        enFondo({ Api.get("/api/instantaneas").optJSONArray("recibidas") ?: JSONArray() }, {}) { pilaVacia = it.length() == 0; pila?.pintar(it) } }
+        enFondo({ Api.get("/api/instantaneas").optJSONArray("recibidas") ?: JSONArray() }, {}) { CacheEstados.anticipar(applicationContext,it); pilaVacia = it.length() == 0; pila?.pintar(it) } }
     private fun desenfocar(si: Boolean) {
-        botonIA?.animate()?.alpha(if (si) 0f else 1f)?.setDuration(150)?.withEndAction { botonIA?.visibility = if (si) View.INVISIBLE else View.VISIBLE }?.start()
-        if (!si) botonIA?.visibility = View.VISIBLE
+        for (boton in listOf(botonIA, botonSolicitudes)) {
+            boton.animate().cancel()
+            if(!si) boton.visibility = secciones.visibility
+            boton.animate().alpha(if(si) 0f else 1f).setDuration(150).withEndAction {
+                if(si) boton.visibility = View.INVISIBLE
+            }.start()
+        }
         // ✎ y 📷 de Estados también se esconden con el + abierto (como el de la IA)
         if (si) botonesEstado.visibility = View.GONE else if (pestana == 1) { botonesEstado.alpha = 1f; botonesEstado.visibility = View.VISIBLE }
         for (i in 0 until raiz.childCount) {
             val v = raiz.getChildAt(i)
-            if (v === botonMas || v === abanico) continue
-            if (android.os.Build.VERSION.SDK_INT >= 31)
+            if (v === botonMas || v === abanico || v === botonIA || v === botonSolicitudes) continue
+            if (android.os.Build.VERSION.SDK_INT >= 31 && !(getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice)
                 v.setRenderEffect(if (si) android.graphics.RenderEffect.createBlurEffect(22f, 22f, android.graphics.Shader.TileMode.CLAMP) else null)
             else v.animate().alpha(if (si) 0.15f else 1f).setDuration(150).start()
         }
@@ -815,7 +905,6 @@ class MainActivity : Activity() {
         if (cantidad == 0) col.addView(vacio("No hay estados privados recientes"))
         d = Ui.dialogo(this, "Bóveda privada", ScrollView(this).apply { addView(col) }, "Cerrar", "Volver",
             alPrimario = {}, subtitulo = "Acceso protegido · Mantén pulsado un chat para restaurarlo", alto = 460)
-        d?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     private fun ids(clave: String): MutableSet<String> = (prefs.getStringSet(clave, emptySet()) ?: emptySet()).toMutableSet()
@@ -891,7 +980,7 @@ class MainActivity : Activity() {
         if (chats.isEmpty()) lista.addView(vacio(if (verArchivados) "No tienes chats archivados." else siVacio))
         for (c in chats) {
             val u = c.optJSONObject("ultimo")?.takeIf { it.optInt("id") > AccionesChat.vaciadoHasta(this, c.optInt("id")) || AccionesChat.vaciadoHasta(this, c.optInt("id")) == 0 }
-            val vista: CharSequence = if (u == null) "" else {
+            val vista: CharSequence = if(Acceso.protegido(c.optInt("id"))) "🔒 Chat protegido" else if (u == null) "" else {
                 val mio = u.optJSONObject("de")?.optInt("id") == Api.miId
                 val leido = mio && u.optInt("id") > 0 && u.optInt("id") <= c.optInt("leidoPorTodos")
                 val marca = if (mio) (if (u.optInt("id") <= maxOf(c.optInt("leidoPorTodos"), c.optInt("entregadoPorTodos"))) "✓✓ " else "✓ ") else ""

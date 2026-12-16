@@ -28,17 +28,17 @@ import java.util.concurrent.Executors
 
 /** Colores y piezas de pantalla de AsunaChat (blanco y negro, neutros). */
 object Ui {
-    const val FONDO = 0xFF0A0A0A.toInt()
-    const val PANEL = 0xFF141414.toInt()
-    const val PANEL2 = 0xFF222222.toInt()
-    const val ROSA = 0xFFFFFFFF.toInt()          // acento: blanco
-    const val ROSA_OSCURO = 0xFFF2F2F2.toInt()   // burbuja propia: blanca
-    const val NEGRO = 0xFF0A0A0A.toInt()         // texto sobre blanco
-    const val TEXTO = 0xFFF2F2F2.toInt()
-    const val GRIS = 0xFF8C8C8C.toInt()
-    const val AZUL = 0xFF2F80ED.toInt()
-    const val VERDE = 0xFF3DDC84.toInt()
-    const val ROJO = 0xFFEB5757.toInt()
+    val FONDO get() = Paleta.color("FONDO",0xFF0A0A0A.toInt())
+    val PANEL get() = Paleta.color("PANEL",0xFF141414.toInt())
+    val PANEL2 get() = Paleta.color("PANEL2",0xFF222222.toInt())
+    val ROSA get() = Paleta.color("ROSA",0xFFFFFFFF.toInt())          // acento: blanco
+    val ROSA_OSCURO get() = Paleta.color("ROSA_OSCURO",0xFFF2F2F2.toInt())   // burbuja propia: blanca
+    val NEGRO get() = Paleta.color("NEGRO",0xFF0A0A0A.toInt())         // texto sobre blanco
+    val TEXTO get() = Paleta.color("TEXTO",0xFFF2F2F2.toInt())
+    val GRIS get() = Paleta.color("GRIS",0xFF8C8C8C.toInt())
+    val AZUL get() = Paleta.color("AZUL",0xFF2F80ED.toInt())
+    val VERDE get() = Paleta.color("VERDE",0xFF3DDC84.toInt())
+    val ROJO get() = Paleta.color("ROJO",0xFFEB5757.toInt())
 
     fun dp(c: Context, v: Int) = (v * c.resources.displayMetrics.density).toInt()
     fun dp(c: Context, v: Float) = v * c.resources.displayMetrics.density
@@ -82,7 +82,7 @@ object Ui {
 
     fun campo(c: Context, pista: String) = EditText(c).apply {
         hint = pista; setHintTextColor(GRIS); setTextColor(TEXTO); textSize = 16f
-        background = fondo(0x1AFFFFFF, dp(c, 16).toFloat()).apply { setStroke(dp(c, 1), 0x30FFFFFF) }   // vidrio, como la app
+        background = fondo(PANEL2, dp(c, 16).toFloat()).apply { setStroke(dp(c, 1), GRIS) }   // vidrio, como la app
         setPadding(dp(c, 16), dp(c, 13), dp(c, 16), dp(c, 13))
     }
 
@@ -127,17 +127,12 @@ object Ui {
         val d = android.app.Dialog(a)
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL
             // El fondo es una imagen grande: sin esto la ventana se estiraba a toda la pantalla. Así mide lo que traiga adentro.
-            background = object : android.graphics.drawable.LayerDrawable(arrayOf(
-                a.resources.getDrawable(R.drawable.fondo_inicio, a.theme),
-                fondo(0x14FFFFFF, dp(a, 26).toFloat()).apply { setStroke(dp(a, 1), 0x38FFFFFF) })) {
-                override fun getIntrinsicHeight() = -1
-                override fun getIntrinsicWidth() = -1
-            }
+            background = fondo(PANEL, dp(a, 26).toFloat()).apply { setStroke(dp(a, 1), GRIS) }
             outlineProvider = object : android.view.ViewOutlineProvider() {
                 override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(a, 26).toFloat()) } }
             clipToOutline = true
             setPadding(dp(a, 22), dp(a, 22), dp(a, 22), dp(a, 18)) }
-        col.addView(texto(a, titulo, 20f, android.graphics.Color.WHITE, true))
+        col.addView(texto(a, titulo, 20f, TEXTO, true))
         if (subtitulo != null) col.addView(texto(a, subtitulo, 13f, GRIS).apply { setPadding(0, dp(a, 4), 0, 0) })
         col.addView(contenido, LinearLayout.LayoutParams(-1, if (alto > 0) dp(a, alto) else -2).apply {
             topMargin = dp(a, 14)
@@ -145,10 +140,10 @@ object Ui {
             if (contenido is android.widget.ScrollView && alto == 0) weight = 1f
         })
         val fila = fila(a).apply { gravity = Gravity.END; setPadding(0, dp(a, 16), 0, 0) }
-        fun pildora(t: String, lleno: Boolean, hacer: () -> Unit) = texto(a, t, 15f, if (lleno) NEGRO else android.graphics.Color.WHITE, true).apply {
+        fun pildora(t: String, lleno: Boolean, hacer: () -> Unit) = texto(a, t, 15f, if (lleno) NEGRO else TEXTO, true).apply {
             gravity = Gravity.CENTER; setPadding(dp(a, 20), dp(a, 11), dp(a, 20), dp(a, 11))
             background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x44888888),
-                fondo(if (lleno) android.graphics.Color.WHITE else 0x00000000, dp(a, 22).toFloat()).apply { if (!lleno) setStroke(dp(a, 1), 0x55FFFFFF) }, null)
+                fondo(if (lleno) ROSA else 0x00000000, dp(a, 22).toFloat()).apply { if (!lleno) setStroke(dp(a, 1), GRIS) }, null)
             setOnClickListener { hacer() } }
         if (secundario != null) fila.addView(pildora(secundario, false) { d.dismiss() })
         if (primario != null) fila.addView(pildora(primario, true) { d.dismiss(); alPrimario?.invoke() }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(a, 10) })
@@ -304,7 +299,6 @@ object Ui {
         if (ruta.isBlank() || ruta == "null") return avatar(c, tam, nombre, null)
         return android.view.SurfaceView(c).apply {
             layoutParams = LinearLayout.LayoutParams(px, px)
-            setSecure(true)
             setZOrderMediaOverlay(true)
             holder.addCallback(object : android.view.SurfaceHolder.Callback {
                 override fun surfaceCreated(h: android.view.SurfaceHolder) {
@@ -384,7 +378,7 @@ object Imagenes {
         }
         hilos.execute {
             val bmp = try {
-                val f = archivo(foto)
+                val f = CacheEstados.foto(foto) ?: archivo(foto)
                 val bytes = if (f != null && f.exists()) f.readBytes() else Api.bytes("/fotos/$foto").also { b -> try { f?.writeBytes(b) } catch (_: Exception) { } }
                 val op = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, op)
