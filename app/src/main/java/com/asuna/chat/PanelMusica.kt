@@ -259,7 +259,14 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                         new MutationObserver(limpiar).observe(document.documentElement, {childList:true, subtree:true});
                     })();
                 """.trimIndent()
+                val escudoPrefs = a.getSharedPreferences("asuna_browser", 0)
+                android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, !escudoPrefs.getBoolean("escudo", true))
                 web.webViewClient = object : android.webkit.WebViewClient() {
+                    override fun shouldInterceptRequest(view: android.webkit.WebView, req: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
+                        if (escudoPrefs.getBoolean("escudo", true) && !req.isForMainFrame && AsunaBrowser.bloqueada(req.url.host.orEmpty()))
+                            return android.webkit.WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                        return null
+                    }
                     override fun onPageFinished(v: android.webkit.WebView, url: String) {
                         super.onPageFinished(v, url)
                         if (android.net.Uri.parse(url).host in hosts) v.evaluateJavascript(limpiarPagina, null)
@@ -285,6 +292,11 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             addView(Ui.fila(a).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(Ui.texto(a, if (tiktok) "♫  TikTok" else "▶  YouTube", 18f, acento, true), LayoutParams(0, -2, 1f))
+                addView(accion(if (escudoPrefs.getBoolean("escudo", true)) "Escudo ✓" else "Escudo") {
+                    val activo = !escudoPrefs.getBoolean("escudo", true)
+                    escudoPrefs.edit().putBoolean("escudo", activo).apply()
+                    buscarYouTube()
+                })
                 addView(accion("Cerrar") { cerrarVideo() })
             })
             addView(web, LayoutParams(-1, 0, 1f))
