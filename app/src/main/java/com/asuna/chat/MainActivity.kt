@@ -851,7 +851,6 @@ class MainActivity : Activity() {
         if (cantidad == 0) col.addView(vacio("No hay estados privados recientes"))
         d = Ui.dialogo(this, "Bóveda privada", ScrollView(this).apply { addView(col) }, "Cerrar", "Volver",
             alPrimario = {}, subtitulo = "Acceso protegido · Mantén pulsado un chat para restaurarlo", alto = 460)
-        d?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     private fun ids(clave: String): MutableSet<String> = (prefs.getStringSet(clave, emptySet()) ?: emptySet()).toMutableSet()
