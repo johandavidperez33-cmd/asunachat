@@ -267,6 +267,22 @@ class EspaciosActivity : Activity() {
                     }
                 }
             } else if (tipo != "Red") {
+            val opcionesCanal = Ui.texto(this, "⋮", 26f, Ui.TEXTO, true).apply { gravity = android.view.Gravity.END }
+            col.addView(opcionesCanal)
+            opcionesCanal.setOnClickListener {
+                PopupMenu(this, opcionesCanal).apply {
+                    menu.add("Compartir canal").setOnMenuItemClickListener {
+                        val texto = e.getString("nombre") + " · Canal de Asuna Chat #" + id
+                        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, texto), "Compartir canal"))
+                        true
+                    }
+                    if (admin) menu.add("Editar descripción").setOnMenuItemClickListener {
+                        Ui.pedirTexto(this@EspaciosActivity, "Descripción del canal", "Descripción") { ejecutar("perfil", "descripcion" to it) }
+                        true
+                    }
+                    show()
+                }
+            }
             if (e.optInt("propietario") != Api.miId) boton(if (tipo == "Red") "Salir de la comunidad" else "Dejar de seguir") { ejecutar("salir") }
             else
                 boton("Administrar permisos") {
