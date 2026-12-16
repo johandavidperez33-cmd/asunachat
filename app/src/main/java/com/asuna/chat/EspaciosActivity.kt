@@ -404,6 +404,23 @@ class EspaciosActivity : Activity() {
             Ui.margen(tarjeta, this, arriba = 16)
             tarjeta.addView(Ui.texto(this, Ui.haceCuanto(p.getLong("creado")), 12f, Ui.GRIS))
             tarjeta.addView(Ui.texto(this, p.getString("texto"), 17f))
+            if (p.optBoolean("pregunta")) {
+                tarjeta.addView(Ui.texto(this, "Pregunta del canal", 13f, Ui.ROSA, true))
+                tarjeta.addView(Ui.boton(this, if (p.optString("miRespuesta").isBlank()) "Responder" else "Editar mi respuesta", false) {
+                    Ui.pedirTexto(this, "Responder pregunta", "Tu respuesta privada") { texto ->
+                        if (texto.isNotBlank()) ejecutar("responderPregunta", "post" to p.getInt("id"), "texto" to texto)
+                    }
+                })
+                p.optJSONArray("respuestas")?.let { respuestas ->
+                    tarjeta.addView(Ui.boton(this, "Ver respuestas (" + respuestas.length() + ")", false) {
+                        val contenido = (0 until respuestas.length()).joinToString("\n\n") { i ->
+                            val respuesta = respuestas.getJSONObject(i)
+                            respuesta.optString("nombre") + ": " + respuesta.optString("texto")
+                        }
+                        android.app.AlertDialog.Builder(this).setTitle("Respuestas privadas").setMessage(contenido.ifBlank { "Todavía no hay respuestas" }).setPositiveButton("Cerrar", null).show()
+                    })
+                }
+            }
             val url = p.getString("url")
             when (val medio = p.getString("medio")) {
                 "foto" ->
@@ -498,6 +515,9 @@ class EspaciosActivity : Activity() {
                     pie.removeView(panel)
                     when (i) {
                         0, 1 -> elegirGaleria()
+                        4 -> Ui.pedirTexto(this, "Nueva pregunta", "Escribe la pregunta") { texto ->
+                            if (texto.isNotBlank()) ejecutar("publicar", "texto" to texto, "pregunta" to true)
+                        }
                         else -> Ui.pedirTexto(this, nombres[i], "Escribe la pregunta") { campo.setText(nombres[i] + ": " + it) }
                     }
                 }
