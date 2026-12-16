@@ -21,7 +21,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.7"
+          gradle-version: "8.13"
 
       - name: Preparar la firma fija (si existe el secreto FIRMA_JKS)
         env:
@@ -38,17 +38,31 @@ jobs:
           FIRMA_CLAVE: ${{ secrets.FIRMA_CLAVE }}
         run: gradle assembleDebug --no-daemon --stacktrace
 
+      # 🧪 Ramas de trabajo: solo se fabrica y se guarda para probar (la gente NO recibe aviso de actualización)
+      - name: Guardar el APK de prueba
+        if: github.ref != 'refs/heads/claude/gallant-cray-x6jfz4' && github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: asunachat-prueba
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+
+      # 🚀 Solo al hacer Merge (rama principal) se publica la versión oficial y a la gente le sale "Actualizar"
       - name: Publicar el APK
+        if: github.ref == 'refs/heads/claude/gallant-cray-x6jfz4' || github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk asunachat.apk
+          D=app/build/outputs/apk/debug
+          cp $D/app-universal-debug.apk asunachat.apk
+          # Uno por tipo de celular (más livianos): la app baja el que le sirve
+          for a in arm64-v8a armeabi-v7a x86 x86_64; do cp $D/app-$a-debug.apk asunachat-$a.apk; done
           echo "{\"version\": $NUMERO_VERSION, \"nombre\": \"1.$NUMERO_VERSION\"}" > version.json
           NOTAS="Descarga asunachat.apk en el celular e instálalo. Versión 1.$NUMERO_VERSION (commit ${GITHUB_SHA::7})."
           if gh release view apk >/dev/null 2>&1; then
-            gh release upload apk asunachat.apk version.json --clobber
+            gh release upload apk asunachat.apk asunachat-*.apk version.json --clobber
             gh release edit apk --draft=false --title "AsunaChat 1.$NUMERO_VERSION" --notes "$NOTAS"
           else
-            gh release create apk asunachat.apk version.json --target "$GITHUB_SHA" \
+            gh release create apk asunachat.apk asunachat-*.apk version.json --target "$GITHUB_SHA" \
               --title "AsunaChat 1.$NUMERO_VERSION" --notes "$NOTAS"
           fi

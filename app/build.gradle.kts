@@ -8,16 +8,25 @@ val numeroVersion = (System.getenv("NUMERO_VERSION") ?: "1").toInt()
 
 android {
     namespace = "com.asuna.chat"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.asuna.chat"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 36
         versionCode = numeroVersion
         versionName = "1.$numeroVersion"
-        // Solo los celulares de hoy (la librería de llamadas pesa mucho con todas las arquitecturas)
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+    }
+
+    // 📱 Celulares ARM (casi todos) y x86 / x86_64 (algunas tablets, Chromebooks y emuladores).
+    //    Sale un APK por tipo (más liviano) y uno "universal" con todos (el del enlace para compartir).
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+            isUniversalApk = true
+        }
     }
 
     // Firma fija (guardada en firma/asunachat.jks): cada versión nueva se instala encima de la anterior

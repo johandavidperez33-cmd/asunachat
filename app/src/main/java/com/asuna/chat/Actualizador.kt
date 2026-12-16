@@ -45,6 +45,12 @@ object Actualizador {
         throw IllegalStateException("demasiadas redirecciones")
     }
 
+    /** El APK que le sirve a este celular (más liviano); si no se sabe, el universal. */
+    private fun archivoApk(): String {
+        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull { it in listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86") }
+        return if (abi != null && BuildConfig.VERSION_CODE > 0) "asunachat-$abi.apk" else "asunachat.apk"
+    }
+
     /** Llamar al abrir la app. avisarSiNoHay = true cuando el usuario lo pide a mano. */
     fun revisar(act: Activity, avisarSiNoHay: Boolean = false) {
         Thread {
@@ -121,7 +127,8 @@ object Actualizador {
         }
         Thread {
             try {
-                val con = descargar(BASE + "asunachat.apk", 120000)
+                // Si el APK de este tipo de celular no está, se usa el universal
+                val con = try { descargar(BASE + archivoApk(), 120000) } catch (e: Exception) { descargar(BASE + "asunachat.apk", 120000) }
                 val total = con.contentLengthLong
                 val pi = act.packageManager.packageInstaller
                 val params = android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL)
