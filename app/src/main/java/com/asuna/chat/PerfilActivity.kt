@@ -63,6 +63,13 @@ class PerfilActivity : Activity() {
         col.addView(contactos, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(contactos, this, arriba = 28)
         val priv = tarjeta(R.drawable.ic_bloquear, "Privacidad de estados", "Quién puede ver tus estados") { privacidad() }
         col.addView(priv, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(priv, this, arriba = 10)
+        // 🎨 Apariencia: ícono de la app y estilo de los chats
+        val apar = tarjeta(R.drawable.ic_paleta, "Apariencia", "Ícono de la app (${IconosActivity.nombreActual(this)}) y estilo del chat") {
+            Ui.acciones(this, "🎨 Apariencia", listOf(
+                Triple(R.drawable.ic_paleta, "✨ Ícono de la app", android.graphics.Color.WHITE),
+                Triple(R.drawable.ic_chat, "💬 Burbujas, fondo y letra", android.graphics.Color.WHITE))) { k ->
+                startActivity(Intent(this, if (k == 0) IconosActivity::class.java else PersonalizarActivity::class.java)) } }
+        col.addView(apar, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(apar, this, arriba = 10)
         // 🔄 Tarjeta moderna de actualización
         val act = Ui.fila(this).apply {
             gravity = android.view.Gravity.CENTER_VERTICAL; isClickable = true
