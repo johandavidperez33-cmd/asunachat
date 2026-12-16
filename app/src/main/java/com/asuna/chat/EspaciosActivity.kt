@@ -163,7 +163,7 @@ class EspaciosActivity : Activity() {
                 }
                 if (tipo == "Red") filaRed(R.drawable.ic_grupo, "Nueva comunidad", "Reúne tus grupos en un solo lugar", crear)
                 else boton("+ Crear canal", true, crear)
-                titulo(if (tipo == "Red") "Comunidades" else "Canales")
+                titulo(if (tipo == "Red") "Mis comunidades" else "Canales")
                 if (lista.isEmpty())
                     col.addView(
                         Ui.texto(
@@ -174,7 +174,10 @@ class EspaciosActivity : Activity() {
                             Ui.GRIS,
                         )
                     )
-                lista.forEach { e ->
+                val ordenadas = if (tipo == "Red") lista.sortedBy { it.isNull("admin") } else lista
+                var explorando = false
+                ordenadas.forEach { e ->
+                    if (tipo == "Red" && e.isNull("admin") && !explorando) { titulo("Explorar comunidades"); explorando = true }
                     val abrir = {
                         startActivity(
                             Intent(this, javaClass)
@@ -205,7 +208,7 @@ class EspaciosActivity : Activity() {
             if (n != revision) return@enFondo
             getSystemService(android.app.NotificationManager::class.java).cancel("espacio", id)
             val admin = e.optInt("admin") == 1
-            if (e.optInt("propietario") != Api.miId) boton("Dejar de seguir") { ejecutar("salir") }
+            if (e.optInt("propietario") != Api.miId) boton(if (tipo == "Red") "Salir de la comunidad" else "Dejar de seguir") { ejecutar("salir") }
             else
                 boton("Administrar permisos") {
                     val personas = r.filas("personas")
@@ -234,6 +237,7 @@ class EspaciosActivity : Activity() {
                     (col.parent as? ScrollView)?.smoothScrollTo(0, destino?.top ?: 0)
                 }
                 titulo("Grupos vinculados")
+                if (r.filas("grupos").isEmpty()) col.addView(Ui.texto(this, "Todavía no hay grupos vinculados", 14f, Ui.GRIS))
                 r.filas("grupos").forEach { g ->
                     val chat = g.getInt("id")
                     filaRed(R.drawable.ic_grupo, g.getString("nombre"), if (g.optBoolean("dentro")) "Abrir conversación" else "Unirme al grupo") {
