@@ -45,6 +45,23 @@ internal fun Pista.portada(a: Activity): Bitmap {
 
 class MiniMusica(private val a: Activity, abrir: (() -> Unit)? = null) :
     LinearLayout(a), Player.Listener {
+    private val onda = object : android.view.View(a) {
+        var activa = false
+        private val pincel = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val t = android.os.SystemClock.uptimeMillis() / 180.0
+            pincel.color = Ui.ROSA
+            val paso = width / 72f
+            for (i in 0 until 72) {
+                val amplitud = if (activa) (0.18 + 0.82 * kotlin.math.abs(kotlin.math.sin(t + i * 0.47) * kotlin.math.cos(t * 0.61 - i * 0.19))).toFloat() else 0.12f
+                val h = height * amplitud / 2f
+                val x = i * paso + paso / 2f
+                canvas.drawRoundRect(x - paso * .28f, height / 2f - h, x + paso * .28f, height / 2f + h, paso / 2f, paso / 2f, pincel)
+            }
+            if (activa && isShown) postInvalidateDelayed(40)
+        }
+    }
     private val art = ImageView(a)
     private val nombre =
         Ui.texto(a, "", 13f, Ui.TEXTO, true).apply {
@@ -77,14 +94,18 @@ class MiniMusica(private val a: Activity, abrir: (() -> Unit)? = null) :
 
     init {
         visibility = GONE
+        orientation = VERTICAL
         gravity = Gravity.CENTER_VERTICAL
         background = Ui.fondo(Ui.PANEL2, dp(16).toFloat())
-        addView(art, LayoutParams(dp(38), dp(38)).apply { setMargins(dp(6), 0, dp(10), 0) })
-        addView(nombre, LayoutParams(0, -2, 1f))
-        addView(control("Anterior", "❮") { player?.seekToPrevious() })
-        addView(play)
-        addView(control("Siguiente", "❯") { player?.seekToNext() })
-        addView(
+        addView(onda, LayoutParams(-1, dp(10)).apply { setMargins(dp(10), dp(2), dp(10), 0) })
+        val fila = LinearLayout(a).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        addView(fila, LayoutParams(-1, -2))
+        fila.addView(art, LayoutParams(dp(38), dp(38)).apply { setMargins(dp(6), 0, dp(10), 0) })
+        fila.addView(nombre, LayoutParams(0, -2, 1f))
+        fila.addView(control("Anterior", "❮") { player?.seekToPrevious() })
+        fila.addView(play)
+        fila.addView(control("Siguiente", "❯") { player?.seekToNext() })
+        fila.addView(
             control("Cerrar reproductor", "×") {
                 conexion++
                 pedido++
@@ -230,6 +251,8 @@ class MiniMusica(private val a: Activity, abrir: (() -> Unit)? = null) :
         nombre.text = "${m.title}\n${m.artist}"
         art.setImageBitmap(m.artworkData?.let { BitmapFactory.decodeByteArray(it, 0, it.size) })
         val activo = p.playWhenReady && p.playbackState != Player.STATE_ENDED
+        onda.activa = p.isPlaying
+        onda.invalidate()
         play.text = if (activo) "Ⅱ" else "▶"
         play.contentDescription = if (activo) "Pausar" else "Reproducir"
     }
