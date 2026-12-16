@@ -65,6 +65,12 @@ class PanelOwnerActivity : Activity() {
             boton("📢 Anuncio") { anuncio() }
             boton("🤖 Bot") { bot() }
             col.addView(herr, LinearLayout.LayoutParams(-1, -2))
+            col.addView(botonPanel("✨ Foto de Asuna IA") {
+                Ui.elegir(this@PanelOwnerActivity, "Foto de Asuna IA", listOf("Subir una foto de la galería" to null, "Volver al robotín 🤖" to null), -1) { i ->
+                    if (i == 0) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE) }, 792)
+                    else enFondo({ Api.post("/api/owner/ia/foto") }) { Ui.aviso(this@PanelOwnerActivity, "Asuna IA volvió al robotín 🤖") }
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 8) })
             col.addView(botonPanel("🐞 Fallos de la app (${res.optInt("fallos")} en 7 días)") { fallos() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 8) })
 
             // 🚩 Reportes
@@ -237,8 +243,14 @@ class PanelOwnerActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 791 || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
+        if (requestCode == 792) {
+            enFondo({ Api.post("/api/owner/ia/foto", "foto" to (Ui.fotoEnBase64(this, uri, 1024) ?: throw Api.Error(0, "No pude leer esa foto"))) }) {
+                Ui.aviso(this, "Foto de Asuna IA actualizada ✨") }
+            return
+        }
+        if (requestCode != 791) return
         enFondo({
             val foto = Ui.fotoEnBase64(this, uri, 1440) ?: throw Api.Error(0, "No pude leer esa foto")
             Api.post("/api/owner/bot/perfil", "foto" to foto)
