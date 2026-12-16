@@ -1,31 +1,31 @@
-name: Verificar reproductor integrado de TikTok
+name: Verificar integración de anime
 on:
   push:
     branches: [prueba-catalogo-376]
 permissions: {}
 jobs:
-  player:
+  verificar:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
-      - run: npm install --ignore-scripts playwright-core@1.51.1
-      - shell: bash
+      - name: Comprobar catálogo y búsqueda
         run: |
-          node <<'JS'
-          const {chromium}=require('playwright-core');
-          (async()=>{
-            const b=await chromium.launch({channel:"chrome"});
-            const cfg={viewport:{width:380,height:680},isMobile:true,userAgent:"Mozilla/5.0 (Linux; Android 16; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"};
-            const urls=['@karolg','@shakira','@maluma','@karolg/video/7402364365887868190','@shakira/video/7238426865944382762','@maluma/video/7304333746692558086'];
-            for(let i=3;i<urls.length;i+=3) await Promise.all(urls.slice(i,i+3).map(async path=>{
-            const p=await b.newPage(cfg);
-            await p.goto('https://www.tiktok.com/'+path,{waitUntil:'domcontentloaded',timeout:18000}).catch(()=>{});
-            await p.waitForTimeout(7500);
-            const estado=await p.evaluate("(function(){\n const v=document.querySelector('video');\n if(!document.head||!v)return 'waiting';\n if(!v.hasAttribute('data-asuna')){\n   const meta=document.querySelector('meta[name=viewport]')||document.createElement('meta');\n   meta.name='viewport';meta.content='width=device-width,initial-scale=1';document.head.appendChild(meta);\n   v.playsInline=true;v.controls=true;v.loop=true;v.setAttribute('data-asuna','1');\n   v.setAttribute('controlslist','nodownload nofullscreen');\n   v.disablePictureInPicture=true;\n   const style=document.createElement('style');\n   style.textContent='html,body{background:black!important;overflow:hidden!important}body *{visibility:hidden!important}body video[data-asuna]{visibility:visible!important;position:fixed!important;inset:0!important;z-index:2147483647!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:contain!important;background:black!important}';\n   for(let p=v.parentElement;p&&p!==document.body;p=p.parentElement){\n     ['transform','filter','perspective','contain'].forEach(k=>p.style.setProperty(k,'none','important'));\n     p.style.setProperty('overflow','visible','important');\n   }\n   document.head.appendChild(style);\n   v.play().catch(()=>{});\n }\n if(v.error)return 'error';\n return v.readyState>=1?'ready':'waiting';\n})()");
-            await p.waitForTimeout(1800);
-            console.log('RESULT',path,estado,await p.evaluate(()=>{let v=document.querySelector('video');return [v?.currentTime,v?.controls,v?.getBoundingClientRect().width,v?.getBoundingClientRect().height,document.querySelectorAll('a[href*="/video/"]').length].join('|')}));
-            await p.close()
-            }));
-            await b.close()
-          })()
-          JS
+          for ruta in 'top/anime?filter=bypopularity&sfw=true&limit=20' 'anime?q=Naruto&sfw=true&limit=20'; do
+            curl -fsSL --max-time 20 "https://api.jikan.moe/v4/$ruta" | jq -r '"RESULT Jikan "+(.data|length|tostring)+" "+.data[0].title'
+            sleep 2
+          done
+      - name: Validar el APK oficial sin ejecutarlo
+        run: |
+          set -eo pipefail
+          url=https://github.com/richtunic/Kitsu-X/releases/download/v1.1.1
+          apk=Kitsu-X-v1.1.1-universal.apk
+          curl -fsSL --retry 2 "$url/SHA256SUMS.txt" -o sums
+          curl -fsSL --retry 2 "$url/$apk" -o "$apk"
+          grep -F "$apk" sums | sha256sum -c -
+          echo "RESULT $(sha256sum "$apk")"
+          bt=$(find "$ANDROID_HOME/build-tools/" -name apksigner | sort -V | tail -1)
+          "$bt" verify --print-certs "$apk" | grep 'certificate SHA-256' | sed 's/^/RESULT /'
+          "$(dirname "$bt")/aapt" dump badging "$apk" > meta
+          grep '^package:' meta | sed 's/^/RESULT /'
+          "$(dirname "$bt")/aapt" dump xmltree "$apk" AndroidManifest.xml > manifest
+          grep 'DeepLinkAnimeActivity' manifest | sed 's/^/RESULT /'
