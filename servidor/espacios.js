@@ -86,7 +86,15 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
             if(!q('SELECT p.id FROM publicaciones p JOIN preguntas_canal g ON g.post=p.id WHERE p.id=? AND p.espacio=?').get(post,id)) falla(404,'Pregunta inexistente');
             q('INSERT OR REPLACE INTO respuestas_canal(post,uid,texto) VALUES (?,?,?)').run(post,uid,texto);
         } else if(!s.admin) falla(403,'Solo administradores');
-        else if(op==='perfil') {
+        else if(op==='eliminarPublicacion'){
+            const post=Number(b.post);
+            if(!q('DELETE FROM publicaciones WHERE id=? AND espacio=?').run(post,id).changes) falla(404,'Publicación inexistente');
+        } else if(op==='editarPublicacion'){
+            const post=Number(b.post), texto=String(b.texto||'').trim();
+            if(!texto||texto.length>4000) falla(400,'Revisa el texto');
+            if(q('SELECT post FROM encuestas_canal WHERE post=?').get(post)||q('SELECT post FROM preguntas_canal WHERE post=?').get(post)) falla(400,'No se puede modificar una publicación interactiva');
+            if(!q('UPDATE publicaciones SET texto=? WHERE id=? AND espacio=?').run(texto,post,id).changes) falla(404,'Publicación inexistente');
+        } else if(op==='perfil') {
             const nombre=String(b.nombre??e.nombre).trim(), descripcion=String(b.descripcion??e.descripcion).trim();
             if(!nombre || nombre.length>60 || descripcion.length>500) falla(400,'Revisa nombre y descripción');
             const foto=b.subida?tomarSubida(b.subida,yo,'foto').url:(b.quitarFoto===true?'':e.foto);
