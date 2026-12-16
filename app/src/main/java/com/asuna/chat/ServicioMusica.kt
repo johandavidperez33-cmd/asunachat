@@ -34,8 +34,18 @@ class ServicioMusica : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        val datos = androidx.media3.datasource.ResolvingDataSource.Factory(
+            androidx.media3.datasource.DefaultDataSource.Factory(this),
+            object : androidx.media3.datasource.ResolvingDataSource.Resolver {
+                override fun resolveDataSpec(dataSpec: androidx.media3.datasource.DataSpec): androidx.media3.datasource.DataSpec {
+                    if(dataSpec.uri.scheme!="asuna-music") return dataSpec
+                    return dataSpec.withUri(MotorCanciones.audio(dataSpec.uri.toString()))
+                }
+            }
+        )
         val player =
             ExoPlayer.Builder(this)
+                .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(datos))
                 .setAudioAttributes(AudioAttributes.DEFAULT, true)
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -43,6 +53,9 @@ class ServicioMusica : MediaSessionService() {
         motor = player
         player.addListener(
             object : Player.Listener {
+                override fun onPlayerError(error:androidx.media3.common.PlaybackException) {
+                    player.currentMediaItem?.mediaId?.takeIf { it.startsWith("asuna-music:") }?.let { MotorCanciones.olvidarAudio(it) }
+                }
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                     if (playWhenReady && enLlamada) player.pause()
                 }
