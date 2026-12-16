@@ -137,25 +137,6 @@ object MotorCanciones {
         } finally { con.disconnect() }
     }
 
-    data class FuenteVideo(val video: String, val audio: String? = null, val hls: Boolean = false)
-
-    fun fuentes(id: String): List<FuenteVideo> {
-        require(id.matches(Regex("[a-zA-Z0-9_-]{11}")))
-        val info = org.schabi.newpipe.extractor.stream.StreamInfo.getInfo(yt, "https://www.youtube.com/watch?v=$id")
-        val audio = info.audioStreams.filter { it.isUrl && it.content.startsWith("https://") }
-            .maxByOrNull { it.averageBitrate }?.content
-        val opciones = mutableListOf<FuenteVideo>()
-        if (audio != null) {
-            info.videoOnlyStreams.filter { it.isUrl && it.content.startsWith("https://") && it.height in 1..1080 }
-                .sortedByDescending { it.height }.distinctBy { it.height }.take(2)
-                .forEach { opciones.add(FuenteVideo(it.content, audio)) }
-        }
-        info.videoStreams.filter { it.isUrl && it.content.startsWith("https://") }
-            .sortedByDescending { it.height }.take(2).forEach { opciones.add(FuenteVideo(it.content)) }
-        info.hlsUrl?.takeIf { it.startsWith("https://") }?.let { opciones.add(FuenteVideo(it, hls = true)) }
-        return opciones
-    }
-
     fun videos(texto: String): List<Pista> {
         val consulta = texto.ifBlank { "videos musicales Colombia éxitos latinos" }
         val buscador = yt.getSearchExtractor(consulta, listOf("videos"), "")
@@ -168,27 +149,27 @@ object MotorCanciones {
     }
 
     fun buscar(q: String, pagina: Int): List<Pista> {
-        if (q.isNotBlank()) return canciones(q)
+        if (q.isNotBlank()) return buscarMusica(q)
         val pais = listOf("co","mx","ar","cl","pe").getOrNull(pagina) ?: return emptyList()
-        return runCatching { top(pais) }.getOrElse { canciones("éxitos latinos $pais") }
+        return runCatching { top(pais) }.getOrElse { buscarMusica("éxitos latinos $pais") }
     }
 
-    private val memoria = android.util.LruCache<String, Pair<Long,String>>(30)
-    fun resolver(uri: android.net.Uri): android.net.Uri {
-        val key = uri.toString()
-        memoria.get(key)?.let { if (android.os.SystemClock.elapsedRealtime() < it.first) return android.net.Uri.parse(it.second) }
-        try {
-            val id = when (uri.host) {
-                "video" -> uri.lastPathSegment
-                "buscar" -> canciones(requireNotNull(uri.lastPathSegment)).firstOrNull()?.let { android.net.Uri.parse(it.url).lastPathSegment }
-                else -> null
-            } ?: error("Sin coincidencia")
-            require(id.matches(Regex("[a-zA-Z0-9_-]{11}")))
-            val info = org.schabi.newpipe.extractor.stream.StreamInfo.getInfo(yt, "https://www.youtube.com/watch?v=$id")
-            val audio = info.audioStreams.filter { it.isUrl && it.content.startsWith("https://") }
-                .maxByOrNull { it.averageBitrate } ?: error("Audio no disponible")
-            memoria.put(key, Pair(android.os.SystemClock.elapsedRealtime() + 600000L, audio.content))
-            return android.net.Uri.parse(audio.content)
-        } catch (e: Exception) { throw java.io.IOException("No se pudo cargar esta canción", e) }
+    private fun buscarMusica(q:String):List<Pista> {
+        val lista = runCatching { canciones(q) }.getOrNull()
+        if (!lista.isNullOrEmpty()) return lista
+        return videos(q).mapNotNull { t ->
+            val id = BusquedaYouTube.videoId(t.url) ?: return@mapNotNull null
+            Pista("asuna-music://video/$id", t.titulo,t.artista,"YouTube")
+        }
+    }
+
+    fun identificar(ruta:String):String? {
+        val uri=android.net.Uri.parse(ruta)
+        val id=when(uri.host) {
+            "video" -> uri.lastPathSegment
+            "buscar" -> buscarMusica(requireNotNull(uri.lastPathSegment)).firstOrNull()?.let { android.net.Uri.parse(it.url).lastPathSegment }
+            else -> null
+        }
+        return id?.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{11}")) }
     }
 }
