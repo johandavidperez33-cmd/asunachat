@@ -192,6 +192,7 @@ object Estilo {
         val ctx = v.context
         val f = fondos.getOrElse(fondo(ctx)) { fondos[0] }
         v.background = when {
+            f.colores == null && p(ctx).contains("color.FONDO") -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Ui.FONDO, Ui.PANEL))
             f.colores == null -> android.graphics.drawable.BitmapDrawable(ctx.resources, android.graphics.BitmapFactory.decodeResource(ctx.resources, R.drawable.fondo_chat)).apply {
                 setTileModeXY(android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT) }
             f.colores.isEmpty() -> archivoFoto(ctx).takeIf { it.exists() }?.let { android.graphics.drawable.BitmapDrawable(ctx.resources, it.path).apply { gravity = android.view.Gravity.FILL } }
