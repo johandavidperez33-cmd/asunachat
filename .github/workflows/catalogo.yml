@@ -15,26 +15,14 @@ jobs:
           const {chromium}=require('playwright-core');
           (async()=>{
             const b=await chromium.launch({channel:'chrome'});
-            const page=await b.newPage({viewport:{width:390,height:780}});
-            const ids=['7402364365887868190','7484362670443924782','7304333746692558086'];
-            const http=require('http');
-            const srv=http.createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end('<html><body></body></html>')});
-            srv.listen(8181,'127.0.0.1');
-            await page.goto('http://127.0.0.1:8181');
-            for(let i=0;i<ids.length;i+=3){
-              await page.evaluate(arr=>document.body.innerHTML=arr.map(id=>'<iframe width="340" height="550" allow="autoplay; fullscreen" src="https://www.tiktok.com/embed/v2/'+id+'?controls=1&description=0&music_info=0&rel=0&playsinline=1"></iframe>').join(''),ids.slice(i,i+3));
-              await page.waitForTimeout(8000);
-              for(let f of page.frames().slice(1)){
-                if(!f.url().includes('embed/v2/'))continue;
-                console.log('VIDEO',f.url().split('?')[0].split('/').pop(),await f.evaluate(()=>[document.querySelector('video')?.readyState,document.querySelector('video')?.duration,document.body.innerText.slice(0,58)].join('|')).catch(()=>'-'));
-              }
-            }
-            for (const link of ["https://www.tiktok.com/@visitbogota.co/video/7391623218827660550","https://www.tiktok.com/@karolg/video/7402364365887868190","https://www.tiktok.com/@tropicanacolombia/video/7480917360698871046","https://www.tiktok.com/@carlosferiag/video/7409393805352258822"]){
-            const p=await b.newPage();
-            await p.goto(link,{waitUntil:'domcontentloaded',timeout:14000}).catch(()=>{});
-            await p.waitForTimeout(3000);
-            console.log('PRUEBA',link,await p.evaluate(()=>[document.querySelector('video')?.readyState,document.querySelector('video')?.duration,document.body.innerText.slice(0,70),document.documentElement.innerHTML.includes('playAddr')].join('|')));
-          }
-          await b.close();srv.close()
+            const urls=["https://www.tiktok.com/@shakira/video/7238426865944382762","https://www.tiktok.com/@shakira/video/7484362670443924782","https://www.tiktok.com/@shakira/video/7599061763161607454","https://www.tiktok.com/@shakira/video/7650651611039141150","https://www.tiktok.com/@shakira/video/7190100711928253742","https://www.tiktok.com/@maluma/video/7304333746692558086","https://www.tiktok.com/@maluma/video/7263636998517230853","https://www.tiktok.com/@monitello3/video/7600961825299107090","https://www.tiktok.com/@_karentovar_/video/7448813705468431622","https://www.tiktok.com/@soydianamelo_/video/6988864794258377990","https://www.tiktok.com/@visitbogota.co/video/7391623218827660550","https://www.tiktok.com/@karolg/video/7402364365887868190","https://www.tiktok.com/@tropicanacolombia/video/7480917360698871046","https://www.tiktok.com/@carlosferiag/video/7409393805352258822","https://www.tiktok.com/search?q=Colombia"];
+            for(let i=0;i<urls.length;i+=3)await Promise.all(urls.slice(i,i+3).map(async link=>{
+              const p=await b.newPage({viewport:{width:380,height:680}});
+              await p.goto(link,{waitUntil:'domcontentloaded',timeout:14000}).catch(()=>{});
+              await p.waitForTimeout(7500);
+              console.log('VIDEO',link.split('/').pop(),await p.evaluate(()=>[document.querySelector('video')?.readyState,document.querySelector('video')?.duration,document.querySelectorAll('a[href*="/video/"]').length,document.title.slice(0,45)].join('|')).catch(()=>'-'));
+              await p.close();
+            }));
+            await b.close()
           })()
           JS
