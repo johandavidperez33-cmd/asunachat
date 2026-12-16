@@ -17,11 +17,22 @@ jobs:
             const b=await chromium.launch({channel:"chrome"});
             const cfg={viewport:{width:380,height:680},isMobile:true,userAgent:"Mozilla/5.0 (Linux; Android 16; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"};
             const urls=['@karolg','@shakira','@maluma','@karolg/video/7402364365887868190','@shakira/video/7238426865944382762','@maluma/video/7304333746692558086'];
-            for(let i=0;i<urls.length;i+=3) await Promise.all(urls.slice(i,i+3).map(async path=>{
+            for(let i=3;i<urls.length;i+=3) await Promise.all(urls.slice(i,i+3).map(async path=>{
             const p=await b.newPage(cfg);
             await p.goto('https://www.tiktok.com/'+path,{waitUntil:'domcontentloaded',timeout:18000}).catch(()=>{});
             await p.waitForTimeout(7500);
-            console.log('RESULT',path,await p.evaluate(()=>{let a=[...document.querySelectorAll('a[href*="/video/"]')];let v=document.querySelector('video');return JSON.stringify([a.length,a[0]?.href,a[0]?.querySelector('img')?.alt?.slice(0,40),a[0]?.querySelector('img')?.src?.split('/')[2],v?.readyState,v?.currentSrc?.split('/')[2]])}));
+            const links=await p.evaluate(()=>Array.from(document.querySelectorAll('a[href*="/video/"]')).slice(0,50).map(a=>[a.href,(a.querySelector('img')?.alt||a.innerText||a.title||'').slice(0,90),a.querySelector('img')?.currentSrc||a.querySelector('img')?.src||'']));
+            const src=await p.evaluate(()=>document.querySelector('video')?.currentSrc);
+            if(src?.startsWith('https://')){
+             const r=await fetch(src,{headers:{'User-Agent':cfg.userAgent,Referer:'https://www.tiktok.com/',Range:'bytes=0-1023'}}).catch(()=>null);
+             console.log('RESULT',path,r?.status,r?.headers.get('content-type'),JSON.stringify(links.slice(2,4).map(x=>[x[0],x[1].slice(0,35),x[2].split('/')[2]])));
+             await r?.body?.cancel();
+            }
+            if(links.length>3){
+             await p.goto(links[3][0],{waitUntil:'domcontentloaded',timeout:18000}).catch(()=>{});
+             await p.waitForTimeout(6500);
+             console.log('RESULT next',await p.evaluate(()=>[document.querySelector('video')?.readyState,document.querySelector('video')?.duration].join('|')));
+            }
             await p.close()
             }));
             await b.close()
