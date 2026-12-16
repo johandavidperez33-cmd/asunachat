@@ -299,7 +299,6 @@ object Ui {
         if (ruta.isBlank() || ruta == "null") return avatar(c, tam, nombre, null)
         return android.view.SurfaceView(c).apply {
             layoutParams = LinearLayout.LayoutParams(px, px)
-            setSecure(true)
             setZOrderMediaOverlay(true)
             holder.addCallback(object : android.view.SurfaceHolder.Callback {
                 override fun surfaceCreated(h: android.view.SurfaceHolder) {
