@@ -108,87 +108,115 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
 
 
     private var panelVideo: LinearLayout? = null
-    private var reproductor: androidx.media3.exoplayer.ExoPlayer? = null
+    private var vistaWeb: android.webkit.WebView? = null
     private var tareaVideo: java.util.concurrent.Future<*>? = null
-
     fun cerrarVideo(): Boolean {
         val panel = panelVideo ?: return false
         panelVideo = null
         tareaVideo?.cancel(true)
         tareaVideo = null
-        reproductor?.release()
-        reproductor = null
+        vistaWeb?.let {
+            panel.removeView(it)
+            it.stopLoading()
+            it.destroy()
+        }
+        vistaWeb=null
         removeView(panel)
         scroll.visibility = VISIBLE
         return true
     }
 
-    private fun youtube(id: String) = verVideo(id)
+    private fun youtube(id:String) = reproducir(listOf(Pista("asuna-music://video/$id","YouTube","","Video")),0)
 
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun verVideo(id: String) {
-        if (ServicioMusica.enLlamada) return Ui.aviso(a, "Termina la llamada para ver videos")
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private fun reproducir(cola:List<Pista>, i:Int) {
+        val pista=cola.getOrNull(i) ?: return
         cerrarVideo()
-        a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-            .hideSoftInputFromWindow(buscar.windowToken, 0)
-        buscar.clearFocus()
-        ServicioMusica.interrumpir()
-        val marco = LinearLayout(a).apply { orientation = VERTICAL }
-        val aviso = Ui.texto(a, "Cargando video…", 13f, Ui.GRIS)
-        val vista = androidx.media3.ui.PlayerView(a)
-        val motor = androidx.media3.exoplayer.ExoPlayer.Builder(a).build()
-        motor.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true)
-        motor.setHandleAudioBecomingNoisy(true)
-        vista.player = motor
-        vista.setShowBuffering(androidx.media3.ui.PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-        reproductor = motor
-        panelVideo = marco
-        marco.addView(Ui.fila(a).apply {
-            addView(aviso, LayoutParams(0,-2,1f))
-            addView(accion("Cerrar") { cerrarVideo() })
-        })
-        marco.addView(vista, LayoutParams(-1,0,1f))
-        scroll.visibility = GONE
-        addView(marco, LayoutParams(-1,0,1f))
-        val fuentes = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(a)
-        var opciones = emptyList<MotorCanciones.FuenteVideo>()
-        var indice = 0
-        fun siguiente() {
-            if (panelVideo !== marco) return
-            val f = opciones.getOrNull(indice++)
-            if (f == null || ServicioMusica.enLlamada) {
-                aviso.text = "Video no disponible · Reintentar"
-                aviso.setOnClickListener { verVideo(id) }
-                return
-            }
-            val item = androidx.media3.common.MediaItem.Builder().setUri(f.video)
-            if (f.hls) item.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
-            val imagen = fuentes.createMediaSource(item.build())
-            val audio = f.audio
-            if (audio == null) motor.setMediaSource(imagen)
-            else motor.setMediaSource(androidx.media3.exoplayer.source.MergingMediaSource(
-                imagen, fuentes.createMediaSource(androidx.media3.common.MediaItem.fromUri(audio))))
-            motor.prepare()
-            motor.play()
+        if(ServicioMusica.enLlamada) return Ui.aviso(a,"Termina la llamada para reproducir")
+        if(!pista.url.startsWith("asuna-music:")) {
+            val locales=cola.filterNot { it.url.startsWith("asuna-music:") }
+            mini.reproducir(locales,cola.take(i).count { !it.url.startsWith("asuna-music:") })
+            return
         }
-        motor.addListener(object : androidx.media3.common.Player.Listener {
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                marco.post { siguiente() }
-            }
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == androidx.media3.common.Player.STATE_READY)
-                    aviso.text = "YouTube"
-            }
+        ServicioMusica.interrumpir()
+        buscar.clearFocus()
+        a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(buscar.windowToken,0)
+        val marco=LinearLayout(a).apply { orientation=VERTICAL }
+        panelVideo=marco
+        val aviso=Ui.texto(a,"Buscando en YouTube…",13f,Ui.GRIS).apply { maxLines=2 }
+        marco.addView(Ui.fila(a).apply {
+            addView(aviso,LayoutParams(0,-2,1f))
+            addView(accion("Cerrar"){ cerrarVideo() })
         })
-        tareaVideo = ejecutor.submit {
-            val listaVideo = runCatching {
-                MotorCanciones.fuentes(id)
-            }.getOrDefault(emptyList())
+        val web=runCatching { android.webkit.WebView(a) }.getOrNull()
+        vistaWeb=web
+        if(web!=null) marco.addView(web,LayoutParams(-1,0,1f))
+        var enlace="https://www.youtube.com/results?search_query="+android.net.Uri.encode(pista.artista+" "+pista.titulo)
+        marco.addView(Ui.fila(a).apply {
+            if(i>0) addView(accion("◀"){ reproducir(cola,i-1) })
+            addView(accion("Reintentar"){ reproducir(cola,i) },LayoutParams(0,-2,1f))
+            addView(accion("Abrir YouTube"){ 
+                runCatching { a.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(enlace))) }
+                    .onFailure { Ui.aviso(a,"No se pudo abrir YouTube") }
+            },LayoutParams(0,-2,1f))
+            if(i<cola.lastIndex) addView(accion("▶"){ reproducir(cola,i+1) })
+        })
+        scroll.visibility=GONE
+        addView(marco,LayoutParams(-1,0,1f))
+        if(web==null){ aviso.text="Actualiza Android System WebView"; return }
+        tareaVideo=ejecutor.submit {
+            val r=runCatching { MotorCanciones.identificar(pista.url) }
             a.runOnUiThread {
-                if (panelVideo === marco && !a.isDestroyed) {
-                    opciones = listaVideo
-                    siguiente()
+                if(panelVideo!==marco || a.isDestroyed) return@runOnUiThread
+                if(ServicioMusica.enLlamada){ cerrarVideo(); return@runOnUiThread }
+                val id=r.getOrNull()
+                if(id==null){
+                    aviso.text=if(r.isFailure) "Falló la búsqueda en YouTube" else "Sin coincidencias en YouTube"
+                    return@runOnUiThread
                 }
+                enlace="https://www.youtube.com/watch?v=$id"
+                val origen="https://"+a.packageName
+                aviso.text="Cargando reproductor de YouTube…"
+                web.settings.apply {
+                    javaScriptEnabled=true
+                    domStorageEnabled=true
+                    allowFileAccess=false
+                    allowContentAccess=false
+                    mixedContentMode=android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    mediaPlaybackRequiresUserGesture=false
+                }
+                var listo=false
+                web.webViewClient=object: android.webkit.WebViewClient(){
+                    override fun shouldOverrideUrlLoading(v:android.webkit.WebView,req:android.webkit.WebResourceRequest):Boolean {
+                        if(!req.isForMainFrame) return req.url.scheme!="https"
+                        if(req.hasGesture() && req.url.scheme=="https")
+                            runCatching { a.startActivity(Intent(Intent.ACTION_VIEW,req.url)) }
+                        return true
+                    }
+                }
+                web.webChromeClient=object: android.webkit.WebChromeClient(){
+                    override fun onReceivedTitle(v:android.webkit.WebView,t:String?) {
+                        if(panelVideo!==marco) return
+                        when {
+                            t=="YTlisto" -> { listo=true; aviso.text=pista.titulo }
+                            t=="YTtocar" -> { listo=true; aviso.text="Toca ▶ en el video" }
+                            t=="YTfin" && i+1<cola.size -> v.post { if(panelVideo===marco && isShown) reproducir(cola,i+1) }
+                            t?.startsWith("YTerror")==true -> { listo=true; aviso.text="YouTube · Error "+t.removePrefix("YTerror").take(6)+" · Prueba Abrir YouTube" }
+                        }
+                    }
+                }
+                web.postDelayed({ if(panelVideo===marco && !listo) aviso.text="YouTube no respondió. Reintenta o abre YouTube." },18000)
+                val html="""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+                    <style>html,body,#player{width:100%;height:100%;margin:0;background:black;border:0}</style></head>
+                    <body><div id="player"></div><script>
+                    function onYouTubeIframeAPIReady(){
+                       new YT.Player('player',{videoId:'$id',playerVars:{origin:'$origen',playsinline:1,controls:1},
+                         events:{onReady:function(e){document.title='YTlisto';e.target.playVideo()},
+                         onAutoplayBlocked:function(){document.title='YTtocar'},
+                         onError:function(e){document.title='YTerror'+e.data},
+                         onStateChange:function(e){if(e.data===0)document.title='YTfin'}}})}
+                    </script><script src="https://www.youtube.com/iframe_api"></script></body></html>"""
+                web.loadDataWithBaseURL(origen+"/",html,"text/html","UTF-8",null)
             }
         }
     }
@@ -412,8 +440,8 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             })
             resultados.addView(Ui.texto(a, "Colombia y Latinoamérica · Listas de Apple Music", 13f, Ui.GRIS))
             if (cola.isNotEmpty()) resultados.addView(Ui.fila(a).apply {
-                addView(accion("▶ Reproducir", true) { mini.reproducir(cola.take(50), 0) })
-                addView(accion("⤨ Aleatorio") { mini.reproducir(cola.shuffled().take(50), 0) })
+                addView(accion("▶ Reproducir", true) { reproducir(cola.take(50), 0) })
+                addView(accion("⤨ Aleatorio") { reproducir(cola.shuffled().take(50), 0) })
             })
         }
         if (estado.isNotEmpty()) {
@@ -470,11 +498,11 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                         .hideSoftInputFromWindow(buscar.windowToken, 0)
                     buscar.clearFocus()
                     val inicio = (i - 10).coerceAtLeast(0)
-                    mini.reproducir(cola.drop(inicio).take(50), i - inicio)
+                    reproducir(cola.drop(inicio).take(50), i - inicio)
                 }
             }
 
-    private fun creditos() = Ui.texto(a, "NewPipeExtractor", 12f, Ui.GRIS).apply {
+    private fun creditos() = Ui.texto(a, "Búsqueda · NewPipeExtractor   /   Reproducción · YouTube", 12f, Ui.GRIS).apply {
             setPadding(0, dp(15), 0, dp(20))
             setOnClickListener { Ui.aviso(a, "https://creativecommons.org/licenses/by/4.0/") }
         }
