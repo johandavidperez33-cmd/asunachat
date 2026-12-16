@@ -260,7 +260,7 @@ class MainActivity : Activity() {
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
             pintarLista(); pintarHistorias(ultimasHistorias)
         } catch (_: Exception) {}
-        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar(); actualizarSolicitudes(); revisarTelefono(); actualizarYo(); abrirSolicitudesNotificacion() } }
+        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar(); if (Api.esLocal || Api.hayRed()) { actualizarSolicitudes(); revisarTelefono(); actualizarYo() }; abrirSolicitudesNotificacion() } }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -337,7 +337,10 @@ class MainActivity : Activity() {
     }
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente) }
 
-    private fun cargar() { cargarHistorias(); cargarChats(); cargarInstantaneas() }
+    private fun cargar() {
+        if (!Api.esLocal && !Api.hayRed()) { reintento.removeCallbacks(reintentar); reintento.postDelayed(reintentar, 3000); return }
+        cargarHistorias(); cargarChats(); cargarInstantaneas()
+    }
     // 📦 Caché: si el servidor se apaga (al actualizarlo), se siguen viendo los chats y se reintenta solo
     private val cache get() = getSharedPreferences("asunachat_cache", MODE_PRIVATE)
     private var bandaCaida: TextView? = null
@@ -346,12 +349,13 @@ class MainActivity : Activity() {
 
     private fun servidorCaido() {
         if (bandaCaida == null) bandaCaida = TextView(this).apply {
-            text = "⟳  Reconectando con el servidor…"; setTextColor(0xFFFFFFFF.toInt()); textSize = 13f; gravity = android.view.Gravity.CENTER
+            text = if (Api.hayRed()) "⟳  Reconectando con el servidor…" else "Sin conexión · Chats guardados"; setTextColor(0xFFFFFFFF.toInt()); textSize = 13f; gravity = android.view.Gravity.CENTER
             setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7), Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7))
             background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = Ui.dp(this@MainActivity, 20).toFloat(); setColor(0xE6202024.toInt()); setStroke(Ui.dp(this@MainActivity, 1), 0x40FFFFFF) }
             elevation = 30f
             (window.decorView as android.widget.FrameLayout).addView(this, android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL).apply { topMargin = Ui.dp(this@MainActivity, 86) })
         }
+        bandaCaida?.text = if (Api.hayRed()) "⟳  Reconectando con el servidor…" else "Sin conexión · Chats guardados"
         bandaCaida?.visibility = android.view.View.VISIBLE
         reintento.removeCallbacks(reintentar); reintento.postDelayed(reintentar, 3000)
     }

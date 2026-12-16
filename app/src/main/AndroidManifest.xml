@@ -19,6 +19,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <application
         android:allowBackup="true"
@@ -52,6 +53,7 @@
         <activity android:name=".NuevoEstadoActivity" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".FotoActivity" android:theme="@style/TemaNegro" />
         <activity android:name=".InstantaneasActivity" android:theme="@style/TemaNegro" android:screenOrientation="portrait" />
+        <service android:name=".ActualizacionJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
         <receiver android:name=".InstaladorReceiver" android:exported="false" />
         <receiver android:name=".AccionNotificacion" android:exported="false" />
         <activity android:name=".PanelOwnerActivity" android:theme="@style/TemaNegro" />
