@@ -146,7 +146,8 @@ async function revisarVersionApp() {
         const r = await fetch('https://github.com/johandavidperez33-cmd/asunachat/releases/download/apk/version.json?t=' + Date.now(), { signal: AbortSignal.timeout(15000) });
         if (!r.ok) return;
         const v = parseInt((await r.json()).version, 10) || 0;
-        if (versionApp && v > versionApp) for (const [uid] of conexiones) avisar(uid, { tipo: 'actualizacion', version: v });
+        // Se avisa también en la primera revisión (tras reiniciar el servidor): cada celular ignora lo que no sea más nuevo
+        if (v > versionApp) for (const [uid] of conexiones) avisar(uid, { tipo: 'actualizacion', version: v });
         if (v > versionApp) versionApp = v;
     } catch { }
 }
@@ -1784,6 +1785,8 @@ const servidor = http.createServer(async (req, res) => {
             res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
             res.flushHeaders();
             res.write(`data: ${JSON.stringify({ tipo: 'hola' })}\n\n`);
+            // 🔄 Al conectarse, el celular sabe al instante si hay una versión más nueva
+            if (versionApp) res.write(`data: ${JSON.stringify({ tipo: 'actualizacion', version: versionApp })}\n\n`);
             const llega = !conexiones.has(yo.id);
             if (llega) conexiones.set(yo.id, new Set());
             conexiones.get(yo.id).add(res);
