@@ -262,9 +262,9 @@ class MiniMusica(private val a: Activity, abrir: (() -> Unit)? = null) :
             espera -> "Reconectando…"
             p.playbackState==Player.STATE_BUFFERING -> "Cargando…"
             p.playerError!=null -> "Pulsa ▶ para reintentar"
-            else -> m.artist.orEmpty()
+            else -> m.artist?.toString().orEmpty()
         }
-        nombre.text = "${m.title.orEmpty()}\n$detalle"
+        nombre.text = "${m.title?.toString().orEmpty()}\n$detalle"
         val bytes=m.artworkData
         if(!bytes.contentEquals(ultimaPortada)){
             ultimaPortada=bytes
