@@ -12,12 +12,13 @@ jobs:
         shell: python
         run: |
           import urllib.request as u, json, time, urllib.parse as p
-          for link in ["https://www.tiktok.com/@shakira/video/7238426865944382762","https://www.tiktok.com/@shakira/video/7484362670443924782","https://www.tiktok.com/@shakira/video/7599061763161607454","https://www.tiktok.com/@shakira/video/7650651611039141150","https://www.tiktok.com/@shakira/video/7190100711928253742","https://www.tiktok.com/@maluma/video/7304333746692558086","https://www.tiktok.com/@maluma/video/7263636998517230853","https://www.tiktok.com/@monitello3/video/7600961825299107090","https://www.tiktok.com/@_karentovar_/video/7448813705468431622","https://www.tiktok.com/@soydianamelo_/video/6988864794258377990","https://www.tiktok.com/@visitbogota.co/video/7391623218827660550","https://www.tiktok.com/@karolg/video/7402364365887868190","https://www.tiktok.com/@tropicanacolombia/video/7480917360698871046","https://www.tiktok.com/@carlosferiag/video/7409393805352258822"]:
+          for link in ["https://www.tiktok.com/@visitbogota.co/video/7391623218827660550","https://www.tiktok.com/@karolg/video/7402364365887868190","https://www.tiktok.com/@tropicanacolombia/video/7480917360698871046","https://www.tiktok.com/@carlosferiag/video/7409393805352258822"]:
               try:
-                  r=u.urlopen("https://www.tiktok.com/oembed?url="+p.quote(link,safe=''),timeout=6)
-                  b=json.load(r)
-                  print('PRUEBA',link.split('/')[-1],b.get('author_name'),str(b.get('title'))[:65],bool(b.get('thumbnail_url')))
-              except Exception as e:print('PRUEBA',link.split('/')[-1],str(e)[:55])
-              time.sleep(0.6)
-          with u.urlopen("https://www.tiktok.com/player/v1/7402364365887868190",timeout=10) as r:
-              print("VIDEO",r.status,r.headers.get_content_type(),len(r.read()))
+                  data=json.load(u.urlopen("https://www.tiktok.com/oembed?url="+link,timeout=6))
+                  print('PRUEBA',link,list(data)[:8],data.get('status_msg'),str(data.get('title'))[:50])
+              except Exception as e:print('PRUEBA',str(e)[:60])
+          import subprocess,re
+          for vid in ['7402364365887868190','7484362670443924782','7304333746692558086']:
+              html=subprocess.run(['google-chrome','--headless','--disable-gpu','--virtual-time-budget=10000','--dump-dom','https://www.tiktok.com/player/v1/'+vid],capture_output=True,timeout=35).stdout.decode()
+              body=re.sub(r'<(script|style).*?</\1>', '',html.split('<body')[-1],flags=re.S)
+              print('VIDEO',vid,len(html),'<video' in body,'poster=' in body,re.sub('<[^>]+>',' ',body).strip()[:130])
