@@ -228,13 +228,25 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                         displayZoomControls = false
                     }
                 }
+                val escudoPrefs = a.getSharedPreferences("asuna_browser", 0)
+                val escudoActivo = escudoPrefs.getBoolean("escudo", true)
+                val bloqueos = java.util.concurrent.atomic.AtomicInteger(0)
                 val limpiarPagina = """
                     (() => {
                         if (window.__asunaClean) return;
                         window.__asunaClean = true;
                         const limpiar = () => {
-                            const selectors = ${if (tiktok) "'[data-e2e=app-download-banner], [data-e2e=bottom-banner]'" else "'ytm-app-promo, ytm-companion-ad-renderer, ytm-promoted-sparkles-web-renderer, ytm-display-ad-renderer, ytm-in-feed-ad-layout-renderer'"};
-                            document.querySelectorAll(selectors).forEach(e => e.style.setProperty('display','none','important'));
+                            const selectors = ${if (tiktok) "'[data-e2e=app-download-banner], [data-e2e=bottom-banner]'" else "'ytm-app-promo, ytm-companion-ad-renderer, ytm-promoted-sparkles-web-renderer, ytm-display-ad-renderer, ytm-in-feed-ad-layout-renderer, ytm-ad-slot-renderer, ytd-ad-slot-renderer, ytd-promoted-sparkles-web-renderer, ytd-display-ad-renderer, ytd-in-feed-ad-layout-renderer'"};
+                            if ($escudoActivo) {
+                                if (!document.getElementById('asuna-ad-css')) {
+                                    const css = document.createElement('style');
+                                    css.id = 'asuna-ad-css';
+                                    css.textContent = selectors + '{display:none!important}';
+                                    (document.head || document.documentElement).appendChild(css);
+                                }
+                                document.querySelectorAll(selectors).forEach(e => e.style.setProperty('display','none','important'));
+                                document.querySelectorAll('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button').forEach(b => { if (b.getClientRects().length && !b.disabled) b.click(); });
+                            }
                             if ($tiktok) {
                                 let viewport = document.querySelector('meta[name="viewport"]');
                                 if (!viewport) { viewport = document.createElement('meta'); viewport.name = 'viewport'; document.head.appendChild(viewport); }
@@ -256,15 +268,17 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                             }
                         };
                         limpiar();
-                        new MutationObserver(limpiar).observe(document.documentElement, {childList:true, subtree:true});
+                        let pendiente = false;
+                        new MutationObserver(() => { if (!pendiente) { pendiente = true; setTimeout(() => { pendiente = false; limpiar(); }, 250); } }).observe(document.documentElement, {childList:true, subtree:true});
                     })();
                 """.trimIndent()
-                val escudoPrefs = a.getSharedPreferences("asuna_browser", 0)
                 android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, !escudoPrefs.getBoolean("escudo", true))
                 web.webViewClient = object : android.webkit.WebViewClient() {
                     override fun shouldInterceptRequest(view: android.webkit.WebView, req: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
-                        if (escudoPrefs.getBoolean("escudo", true) && !req.isForMainFrame && AsunaBrowser.bloqueadaUrl(req.url.toString()))
+                        if (escudoPrefs.getBoolean("escudo", true) && !req.isForMainFrame && AsunaBrowser.bloqueadaUrl(req.url.toString())) {
+                            bloqueos.incrementAndGet()
                             return android.webkit.WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                        }
                         return null
                     }
                     override fun onPageFinished(v: android.webkit.WebView, url: String) {
@@ -297,6 +311,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     escudoPrefs.edit().putBoolean("escudo", activo).apply()
                     buscarYouTube()
                 })
+                addView(accion("Info") { Ui.aviso(a, "Solicitudes bloqueadas: " + bloqueos.get()) })
                 addView(accion("Cerrar") { cerrarVideo() })
             })
             addView(web, LayoutParams(-1, 0, 1f))
