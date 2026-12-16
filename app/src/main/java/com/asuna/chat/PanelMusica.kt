@@ -246,15 +246,16 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
 
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
     private fun reproducir(cola:List<Pista>, i:Int) {
-        val pista=cola.getOrNull(i) ?: return
+        if(i !in cola.indices) return
         cerrarVideo()
         if(ServicioMusica.enLlamada) return Ui.aviso(a,"Termina la llamada para reproducir")
-        if(!pista.url.startsWith("asuna-music:")) {
-            val locales=cola.filterNot { it.url.startsWith("asuna-music:") }
-            mini.reproducir(locales,cola.take(i).count { !it.url.startsWith("asuna-music:") })
-            return
-        }
-        ServicioMusica.interrumpir()
+        mini.detenerAudio()
+        reproducirVideo(cola,i)
+    }
+
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private fun reproducirVideo(cola:List<Pista>,i:Int) {
+        val pista=cola.getOrNull(i) ?: return
         buscar.clearFocus()
         a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(buscar.windowToken,0)
         val marco=LinearLayout(a).apply { orientation=VERTICAL }
@@ -538,6 +539,10 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private fun opciones(p: Pista) {
         val col = Ui.columna(a, 0)
         val d = Ui.dialogo(a, p.titulo, ScrollView(a).apply { addView(col) }, secundario = "Cerrar")
+        if(p.url.startsWith("asuna-music:")) col.addView(accion("Ver en el reproductor de YouTube") {
+            d.dismiss()
+            reproducir(listOf(p),0)
+        })
         for (key in listas()) {
             val marca = if (p.url in leer(key)) "Quitar de " else "Añadir a "
             col.addView(accion(marca + key.removePrefix("lista:")) { alternar(key, p); d.dismiss() })
@@ -611,7 +616,10 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             else -> biblioteca.filter { it.url in ids && it.coincide(q) }
         }
         if (idVideo != null) {
-            resultados.addView(accion("▶ Reproducir vídeo aquí", true) { youtube(idVideo) })
+            resultados.addView(accion("♫ Escuchar en la barra",true) {
+                mini.reproducir(listOf(Pista("asuna-music://video/$idVideo","YouTube Music","YouTube","Música")),0)
+            })
+            resultados.addView(accion("Ver vídeo") { youtube(idVideo) })
         }
         if (lista == Catalogos.MUSICA && q.isBlank()) {
             resultados.addView(Ui.texto(a, "Tendencias", 24f, Ui.TEXTO, true).apply {
@@ -619,8 +627,8 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             })
             resultados.addView(Ui.texto(a, "Colombia y Latinoamérica · Listas de Apple Music", 13f, Ui.GRIS))
             if (cola.isNotEmpty()) resultados.addView(Ui.fila(a).apply {
-                addView(accion("▶ Reproducir", true) { reproducir(cola.take(50), 0) })
-                addView(accion("⤨ Aleatorio") { reproducir(cola.shuffled().take(50), 0) })
+                addView(accion("▶ Reproducir", true) { mini.reproducir(cola.take(50), 0) })
+                addView(accion("⤨ Aleatorio") { mini.reproducir(cola.shuffled().take(50), 0) })
             })
         }
         if (estado.isNotEmpty()) {
@@ -677,7 +685,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                         .hideSoftInputFromWindow(buscar.windowToken, 0)
                     buscar.clearFocus()
                     val inicio = (i - 10).coerceAtLeast(0)
-                    reproducir(cola.drop(inicio).take(50), i - inicio)
+                    mini.reproducir(cola.drop(inicio).take(50), i - inicio)
                 }
             }
 
