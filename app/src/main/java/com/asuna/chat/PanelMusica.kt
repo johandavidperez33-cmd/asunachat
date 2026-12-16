@@ -123,13 +123,14 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     var volverAMusica: (() -> Unit)?=null
     private val anteriores=mutableMapOf<View,Int>()
 
+    var reservarBarra: ((Boolean)->Unit)?=null
     private var plegado=false
     private var asa:View?=null
     private var posX=0f
     private var posY=0f
     private fun ubicar(){
         val zona=parent as? View ?: return
-        if(!compacta || panelVideo==null) {translationX=0f; translationY=0f; return}
+        if(plegado || !compacta || panelVideo==null) {translationX=0f; translationY=0f; return}
         translationX=posX.coerceIn((width+dp(12)-zona.width).coerceAtMost(0).toFloat(),0f)
         translationY=posY.coerceIn(0f,(zona.height-height-dp(92)).coerceAtLeast(0).toFloat())
     }
@@ -171,9 +172,9 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             }
             setPadding(0,0,0,0)
             lp.gravity=Gravity.TOP or Gravity.END
-            lp.width=if(plegado) dp(300) else dp(208)
+            lp.width=if(plegado) -1 else dp(208)
             lp.height=if(plegado) dp(52) else dp(244)
-            lp.setMargins(dp(6),dp(4),dp(6),0)
+            if(plegado) lp.setMargins(dp(12),dp(2),dp(12),0) else lp.setMargins(dp(6),dp(4),dp(6),0)
             elevation=dp(5).toFloat()
         } else {
             anteriores.forEach { (v,vis) -> v.visibility=vis }
@@ -188,6 +189,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             translationX=0f; translationY=0f
         }
         layoutParams=lp
+        reservarBarra?.invoke(compacta && plegado && marco!=null)
         if(plegado) vistaWeb?.evaluateJavascript("if(window.repro && window.repro.pauseVideo) window.repro.pauseVideo()",null)
         marco?.let {
             for(j in 0 until it.childCount) {
@@ -334,7 +336,6 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             boton("×","Cerrar reproductor"){ cerrarVideo() }
             setOnClickListener { volverAMusica?.invoke() }
         }
-        agarrar(barra)
         barraMini=barra
         marco.addView(barra,LayoutParams(-1,dp(52)))
         scroll.visibility=GONE
