@@ -21,7 +21,7 @@ class IconosActivity : Activity() {
     companion object {
         const val ORIGINAL = ".IconoOriginal"
         fun actual(a: Activity) = Api.prefs.getString("icono_app", ORIGINAL) ?: ORIGINAL
-        fun nombreActual(a: Activity) = ListaIconos.todos.firstOrNull { it.alias == actual(a) }?.nombre ?: "Original"
+        fun nombreActual(a: Activity) = ListaIconos.todos.firstOrNull { it.alias == actual(a) }?.nombre ?: "Predeterminado"
     }
 
     private lateinit var grande: ImageView
@@ -62,7 +62,7 @@ class IconosActivity : Activity() {
     }
 
     private fun imagen(alias: String) = if (alias == ORIGINAL) R.mipmap.ic_launcher else ListaIconos.todos.first { it.alias == alias }.imagen
-    private fun nombreDe(alias: String) = if (alias == ORIGINAL) "Original" else ListaIconos.todos.first { it.alias == alias }.nombre
+    private fun nombreDe(alias: String) = if (alias == ORIGINAL) "Predeterminado" else ListaIconos.todos.first { it.alias == alias }.nombre
 
     private fun celda(alias: String, img: Int, lado: Int) = FrameLayout(this).apply {
         val pad = Ui.dp(context, 9)
