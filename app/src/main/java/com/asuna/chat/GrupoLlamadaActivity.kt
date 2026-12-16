@@ -52,6 +52,7 @@ class GrupoLlamadaActivity : Activity() {
         super.onCreate(s)
         Api.iniciar(this)
         chat = intent.getIntExtra("chat",0)
+        Notificaciones.quitarLlamadaGrupo(this, chat)
         video = intent.getBooleanExtra("video",false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(Ui.PANEL2,Ui.FONDO,Ui.PANEL)); setPadding(Ui.dp(context,20),Ui.dp(context,28),Ui.dp(context,20),Ui.dp(context,16)) }

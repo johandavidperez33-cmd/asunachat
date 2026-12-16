@@ -999,7 +999,14 @@ function salaGrupo(chatId, uid) {
 ruta('POST', '/api/grupollamada/unir', ({yo,cuerpo}) => {
     const chatId = Number(cuerpo.chat);
     let sala = salaGrupo(chatId,yo.id);
-    if (!sala) { sala = {video: !!cuerpo.video, gente: new Map(), secuencia: 0, id: crypto.randomUUID()}; salasGrupo.set(chatId,sala); }
+    if (!sala) {
+        sala = {video: !!cuerpo.video, gente: new Map(), secuencia: 0, id: crypto.randomUUID()}; salasGrupo.set(chatId,sala);
+        // 📞 Que suene en el celular de los demás miembros (antes nadie se enteraba de la llamada grupal)
+        const grupo = q('SELECT nombre FROM chats WHERE id = ?').get(chatId);
+        for (const m of q('SELECT usuario_id FROM miembros WHERE chat_id = ? AND usuario_id <> ?').all(chatId, yo.id))
+            avisar(m.usuario_id, { tipo: 'grupo_llamada', chat: chatId, video: sala.video, grupo: grupo?.nombre || 'Grupo', de: { id: yo.id, nombre: yo.nombre } });
+        guardarMensaje(chatId, yo.id, `${sala.video ? '📹' : '📞'} ${yo.nombre} inició una ${sala.video ? 'videollamada' : 'llamada'} grupal. Toca el botón de llamada para unirte.`, null, 1);
+    }
     if (!sala.gente.has(yo.id) && sala.gente.size >= 8) falla(409,'Llamada llena');
     if (sala.gente.has(yo.id)) quitarParticipante(sala, yo.id);
     sala.gente.set(yo.id, {ultimo: Date.now(), cola: cuerpo.confirmar === true ? [] : null});

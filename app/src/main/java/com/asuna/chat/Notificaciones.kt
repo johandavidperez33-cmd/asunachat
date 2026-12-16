@@ -315,6 +315,33 @@ object Notificaciones {
         try { nm(c).notify(300000 + id, n) } catch (_: SecurityException) { }
     }
 
+    // ---------- 👥📞 Llamada grupal: suena como una llamada, con Unirme / Ignorar ----------
+    fun llamadaGrupo(c: Context, e: JSONObject) {
+        val chat = e.optInt("chat"); if (chat <= 0 || Acceso.privado(chat)) return
+        canales(c)
+        val video = e.optBoolean("video")
+        val grupo = if (Acceso.protegido(chat)) "AsunaChat" else e.optString("grupo", "Grupo")
+        val quien = e.optJSONObject("de")?.optString("nombre") ?: "Alguien"
+        val unirme = PendingIntent.getActivity(c, 700000 + chat, Intent(c, GrupoLlamadaActivity::class.java).putExtra("chat", chat).putExtra("video", video)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val ver = PendingIntent.getActivity(c, 710000 + chat, Intent(c, ChatActivity::class.java).putExtra("chat", chat).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val ignorar = PendingIntent.getBroadcast(c, 720000 + chat, Intent(c, AccionNotificacion::class.java).setAction(AccionNotificacion.IGNORAR_GRUPO).putExtra("chat", chat),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val persona = Person.Builder().setName(grupo).setIcon(circulo(c, grupo)).setImportant(true).build()
+        val b = Notification.Builder(c, CANAL_LLAMADAS)
+            .setSmallIcon(if (video) R.drawable.ic_video else R.drawable.ic_llamada).setColor(0xFF25D366.toInt()).setColorized(true)
+            .setContentTitle(grupo).setContentText("$quien inició una ${if (video) "videollamada" else "llamada"} grupal")
+            .setCategory(Notification.CATEGORY_CALL).setFullScreenIntent(ver, true).setContentIntent(ver)
+            .setOngoing(true).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PUBLIC).setTimeoutAfter(40000)
+        if (Build.VERSION.SDK_INT >= 31) b.setStyle(Notification.CallStyle.forIncomingCall(persona, ignorar, unirme).setIsVideo(video))
+        else b.addAction(Notification.Action.Builder(Icon.createWithResource(c, R.drawable.ic_cerrar), "Ignorar", ignorar).build())
+            .addAction(Notification.Action.Builder(Icon.createWithResource(c, R.drawable.ic_llamada), "Unirme", unirme).build())
+        val n = b.build().apply { flags = flags or Notification.FLAG_INSISTENT }
+        try { nm(c).notify(700000 + chat, n) } catch (_: SecurityException) { }
+    }
+    fun quitarLlamadaGrupo(c: Context, chat: Int) = nm(c).cancel(700000 + chat)
+
     // ---------- 📞 Llamadas ----------
     fun llamada(c: Context, e: JSONObject) {
         canales(c)
@@ -350,6 +377,7 @@ class AccionNotificacion : BroadcastReceiver() {
         const val RESPONDER = "com.asuna.chat.RESPONDER"
         const val LEIDO = "com.asuna.chat.LEIDO"
         const val RECHAZAR = "com.asuna.chat.RECHAZAR"
+        const val IGNORAR_GRUPO = "com.asuna.chat.IGNORAR_GRUPO"
     }
 
     override fun onReceive(c: Context, i: Intent) {
@@ -381,6 +409,7 @@ class AccionNotificacion : BroadcastReceiver() {
                 Eventos.repartirLocal(JSONObject().put("tipo", "llamada_fin").put("llamada", id))
                 Thread { try { Api.post("/api/llamadas/$id/fin", "duracion" to 0) } catch (_: Exception) { }; listo.finish() }.start()
             }
+            IGNORAR_GRUPO -> { Notificaciones.quitarLlamadaGrupo(c, chat); listo.finish() }
             else -> listo.finish()
         }
     }
