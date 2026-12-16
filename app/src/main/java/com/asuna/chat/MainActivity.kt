@@ -164,7 +164,7 @@ class MainActivity : Activity() {
         val nombres = listOf(Triple(R.drawable.ic_chat, "Chats", 0), Triple(R.drawable.ic_grupo, "Grupos", 3),
             Triple(R.drawable.ic_estados, "Estados", 1), Triple(R.drawable.ic_llamada, "Llamadas", 2),
             Triple(R.drawable.ic_musica, "Música", 4),
-            Triple(R.drawable.ic_red, "Red", 5), Triple(R.drawable.ic_difusion, "Difusión", 6))
+            Triple(R.drawable.ic_red, "Red", 5))
         for ((posicion, n) in nombres.withIndex()) {
             if (posicion == 3) dock.addView(View(this), LinearLayout.LayoutParams(Ui.dp(this, 48), -1))
             val (ic, t, idx) = n
@@ -187,7 +187,7 @@ class MainActivity : Activity() {
                 }
             }
             if (idx in orden) pestanas.add(item)
-            dock.addView(item, LinearLayout.LayoutParams(0, -1, if(posicion < 3) 1f else 0.75f))
+            dock.addView(item, LinearLayout.LayoutParams(0, -1, 1f))
         }
         raiz.addView(dock, FrameLayout.LayoutParams(-1, Ui.dp(this, 60), Gravity.BOTTOM).apply {
             setMargins(Ui.dp(this@MainActivity, 14), 0, Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 16)) })
@@ -542,6 +542,50 @@ class MainActivity : Activity() {
             }
         }
         if (todos.none { !it.optBoolean("mio") }) lista.addView(vacio("Nadie ha publicado estados hoy."))
+        val canales = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(context, 8), Ui.dp(context, 20), Ui.dp(context, 8), Ui.dp(context, 12))
+        }
+        lista.addView(canales)
+        fun abrirCanal(id: Int = 0) {
+            startActivity(Intent(this, EspaciosActivity::class.java).putExtra("tipo", "Difusión").putExtra("id", id))
+        }
+        val cabecera = Ui.fila(this)
+        cabecera.addView(Ui.texto(this, "Difusiones", 22f, Ui.TEXTO, true), LinearLayout.LayoutParams(0, -2, 1f))
+        cabecera.addView(Ui.icono(this, R.drawable.ic_mas, Ui.ROSA, 24).apply {
+            contentDescription = "Explorar o crear canales"
+            setOnClickListener { abrirCanal() }
+        }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)))
+        canales.addView(cabecera)
+        val contenidoCanales = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        canales.addView(contenidoCanales)
+        canales.addView(Ui.boton(this, "Explorar canales", false) { abrirCanal() })
+        if (!Api.esLocal) enFondo({
+            val a = Api.get("/api/espacios").getJSONArray("lista")
+            (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("tipo") == "Difusión" && !it.isNull("admin") }
+        }, {
+            if (canales.isAttachedToWindow) contenidoCanales.addView(Ui.texto(this, "No se pudieron cargar los canales", 13f, Ui.GRIS))
+        }) { seguidos ->
+            if (pestana != 1 || !canales.isAttachedToWindow) return@enFondo
+            contenidoCanales.removeAllViews()
+            if (seguidos.isEmpty()) contenidoCanales.addView(Ui.texto(this, "Sigue canales para ver sus publicaciones.", 14f, Ui.GRIS))
+            for (canal in seguidos) {
+                val nombre = canal.optString("nombre")
+                val fila = Ui.fila(this).apply {
+                    setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8))
+                    setOnClickListener { abrirCanal(canal.optInt("id")) }
+                }
+                fila.addView(Ui.avatar(this, 48, nombre, null))
+                fila.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(Ui.dp(context, 12), 0, 0, 0)
+                    addView(Ui.texto(context, nombre, 16f, Ui.TEXTO, true))
+                    addView(Ui.texto(context, "${canal.optInt("total")} seguidores", 13f, Ui.GRIS))
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                contenidoCanales.addView(fila)
+            }
+        }
+
     }
 
     /** 📋 Mis estados en lista: ver, editar texto, ocultar (privado) o eliminar cada uno. */
