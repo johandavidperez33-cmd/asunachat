@@ -30,7 +30,9 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
         if(op==='crear'){
             const nombre=String(b.nombre||'').trim();
             if(!nombre || nombre.length>60 || !['Red','Difusión'].includes(b.tipo)) falla(400,'Revisa nombre y tipo');
-            const id=q('INSERT INTO espacios(tipo,nombre,propietario) VALUES (?,?,?)').run(b.tipo,nombre,uid).lastInsertRowid;
+            const descripcion=String(b.descripcion||'').trim();
+            if(descripcion.length>500) falla(400,'Descripción demasiado larga');
+            const id=q('INSERT INTO espacios(tipo,nombre,propietario,descripcion) VALUES (?,?,?,?)').run(b.tipo,nombre,uid,descripcion).lastInsertRowid;
             q('INSERT INTO seguidores VALUES (?,?,1)').run(id,uid);
             return {id};
         }
@@ -57,7 +59,7 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
             if(b.emoji) q('INSERT OR REPLACE INTO aplausos VALUES (?,?,?)').run(post,uid,b.emoji);
             else q('DELETE FROM aplausos WHERE post=? AND uid=?').run(post,uid);
         } else if(!s.admin) falla(403,'Solo administradores');
-        else if(op==='perfil' && e.tipo==='Red') {
+        else if(op==='perfil') {
             const nombre=String(b.nombre??e.nombre).trim(), descripcion=String(b.descripcion??e.descripcion).trim();
             if(!nombre || nombre.length>60 || descripcion.length>500) falla(400,'Revisa nombre y descripción');
             const foto=b.subida?tomarSubida(b.subida,yo,'foto').url:(b.quitarFoto===true?'':e.foto);
