@@ -110,6 +110,56 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private var panelVideo: LinearLayout? = null
     private var vistaWeb: android.webkit.WebView? = null
     private var tareaVideo: java.util.concurrent.Future<*>? = null
+    private var compacta=false
+    private var pausada=false
+    private var ampliar: View?=null
+    var volverAMusica: (() -> Unit)?=null
+    private val anteriores=mutableMapOf<View,Int>()
+
+    fun mostrarPestana(enMusica:Boolean) {
+        val marco=panelVideo
+        compacta=!enMusica
+        val lp=layoutParams as? LinearLayout.LayoutParams ?: return
+        if(compacta && marco!=null) {
+            for (i in 0 until childCount) {
+                val v=getChildAt(i)
+                if(v!==marco && v!==scroll) {
+                    if(v !in anteriores) anteriores[v]=v.visibility
+                    v.visibility=GONE
+                }
+            }
+            lp.height=dp(270)
+            lp.weight=0f
+            lp.bottomMargin=0
+        } else {
+            anteriores.forEach { (v,vis) -> v.visibility=vis }
+            anteriores.clear()
+            lp.height=0
+            lp.weight=1f
+            lp.bottomMargin=dp(84)
+        }
+        layoutParams=lp
+        ampliar?.visibility=if(compacta) VISIBLE else GONE
+        marco?.let { it.getChildAt(it.childCount-1)?.visibility=if(compacta) GONE else VISIBLE }
+        visibility=if(enMusica || marco!=null) VISIBLE else GONE
+    }
+
+    fun pausarWeb(){
+        pausada=true
+        vistaWeb?.let {
+            it.evaluateJavascript("window.enPausa=true;if(window.repro && window.repro.pauseVideo) window.repro.pauseVideo()",null)
+            it.onPause()
+        }
+    }
+
+    fun regresarWeb(){
+        pausada=false
+        vistaWeb?.let {
+            it.onResume()
+            it.evaluateJavascript("window.enPausa=false",null)
+        }
+    }
+
     fun cerrarVideo(): Boolean {
         val panel = panelVideo ?: return false
         panelVideo = null
@@ -121,7 +171,9 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             it.destroy()
         }
         vistaWeb=null
+        ampliar=null
         removeView(panel)
+        mostrarPestana(!compacta)
         scroll.visibility = VISIBLE
         return true
     }
@@ -146,6 +198,9 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         val aviso=Ui.texto(a,"Buscando en YouTube…",13f,Ui.GRIS).apply { maxLines=2 }
         marco.addView(Ui.fila(a).apply {
             addView(aviso,LayoutParams(0,-2,1f))
+            val expandir=accion("Ampliar"){ volverAMusica?.invoke() }
+            ampliar=expandir
+            addView(expandir)
             addView(accion("Cerrar"){ cerrarVideo() })
         })
         val web=runCatching { android.webkit.WebView(a) }.getOrNull()
@@ -156,19 +211,22 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             if(i>0) addView(accion("◀"){ reproducir(cola,i-1) })
             addView(accion("Reintentar"){ reproducir(cola,i) },LayoutParams(0,-2,1f))
             addView(accion("Abrir YouTube"){ 
-                runCatching { a.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(enlace))) }
+                val abrir=Intent(Intent.ACTION_VIEW,android.net.Uri.parse(enlace))
+                runCatching { a.startActivity(Intent(abrir).setPackage("com.google.android.youtube")) }
+                    .recoverCatching { a.startActivity(abrir) }
                     .onFailure { Ui.aviso(a,"No se pudo abrir YouTube") }
             },LayoutParams(0,-2,1f))
             if(i<cola.lastIndex) addView(accion("▶"){ reproducir(cola,i+1) })
         })
         scroll.visibility=GONE
         addView(marco,LayoutParams(-1,0,1f))
+        mostrarPestana(!compacta)
         if(web==null){ aviso.text="Actualiza Android System WebView"; return }
         tareaVideo=ejecutor.submit {
             val r=runCatching { MotorCanciones.identificar(pista.url) }
             a.runOnUiThread {
                 if(panelVideo!==marco || a.isDestroyed) return@runOnUiThread
-                if(ServicioMusica.enLlamada){ cerrarVideo(); return@runOnUiThread }
+                if(pausada || ServicioMusica.enLlamada){ cerrarVideo(); return@runOnUiThread }
                 val id=r.getOrNull()
                 if(id==null){
                     aviso.text=if(r.isFailure) "Falló la búsqueda en YouTube" else "Sin coincidencias en YouTube"
@@ -200,7 +258,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                         when {
                             t=="YTlisto" -> { listo=true; aviso.text=pista.titulo }
                             t=="YTtocar" -> { listo=true; aviso.text="Toca ▶ en el video" }
-                            t=="YTfin" && i+1<cola.size -> v.post { if(panelVideo===marco && isShown) reproducir(cola,i+1) }
+                            t=="YTfin" && i+1<cola.size -> v.post { if(panelVideo===marco && isShown && !pausada) reproducir(cola,i+1) }
                             t?.startsWith("YTerror")==true -> { listo=true; aviso.text="YouTube · Error "+t.removePrefix("YTerror").take(6)+" · Prueba Abrir YouTube" }
                         }
                     }
@@ -210,8 +268,8 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     <style>html,body,#player{width:100%;height:100%;margin:0;background:black;border:0}</style></head>
                     <body><div id="player"></div><script>
                     function onYouTubeIframeAPIReady(){
-                       new YT.Player('player',{videoId:'$id',playerVars:{origin:'$origen',playsinline:1,controls:1},
-                         events:{onReady:function(e){document.title='YTlisto';e.target.playVideo()},
+                       window.repro=new YT.Player('player',{videoId:'$id',playerVars:{origin:'$origen',playsinline:1,controls:1},
+                         events:{onReady:function(e){document.title='YTlisto';if(!window.enPausa)e.target.playVideo()},
                          onAutoplayBlocked:function(){document.title='YTtocar'},
                          onError:function(e){document.title='YTerror'+e.data},
                          onStateChange:function(e){if(e.data===0)document.title='YTfin'}}})}
