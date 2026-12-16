@@ -89,6 +89,7 @@ object Actualizador {
                             check(tmp.renameTo(f)) { "No se pudo guardar la actualización" }
                         } finally { tmp.delete(); descargando.set(false) }
                     }
+                    if (versionApk(c, f) >= version && act == null) avisarLista(c)
                     if (versionApk(c, f) >= version) act?.runOnUiThread {
                         if (act != null && !act.isFinishing && !act.isDestroyed) preguntar(act, remota.optString("nombre", version.toString()), version)
                     }
@@ -101,11 +102,23 @@ object Actualizador {
         }.start()
     }
 
+    private fun avisarLista(c: android.content.Context) {
+        val nm = c.getSystemService(android.app.NotificationManager::class.java)
+        nm.createNotificationChannel(android.app.NotificationChannel("actualizaciones", "Actualizaciones de AsunaChat", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+        val abrir = android.app.PendingIntent.getActivity(c, 8201, Intent(c, MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        if (Build.VERSION.SDK_INT < 33 || c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            nm.notify(8201, android.app.Notification.Builder(c, "actualizaciones").setSmallIcon(R.drawable.ic_app)
+                .setContentTitle("Actualización lista").setContentText("Toca para instalar la última versión de AsunaChat")
+                .setContentIntent(abrir).setAutoCancel(true).setOnlyAlertOnce(true).build())
+        }
+    }
+
     private fun preguntar(act: Activity, nombre: String, version: Int) {
         if (act.isFinishing) return
+        act.getSystemService(android.app.NotificationManager::class.java).cancel(8201)
         AlertDialog.Builder(act)
             .setTitle("Actualización de AsunaChat")
-            .setMessage("Hay una versión nueva ($nombre). Tienes la ${BuildConfig.VERSION_NAME}.\n¿Actualizar ahora? No se borra nada.")
+            .setMessage("La versión $nombre ya está descargada. Tienes la ${BuildConfig.VERSION_NAME}.\n¿Actualizar ahora? No se borra nada.")
             .setPositiveButton("Actualizar") { _, _ -> instalar(act, version) }
             .setNegativeButton("Después", null)
             .show()
@@ -118,7 +131,7 @@ object Actualizador {
             return
         }
         // Ventana de descarga: ícono, versión, barra redondeada, %, velocidad y tiempo restante
-        var cancelado = false
+        val cancelado = java.util.concurrent.atomic.AtomicBoolean(false)
         val col = Ui.columna(act, 22).apply { background = Ui.fondo(0xFF151517.toInt(), Ui.dp(act, 24).toFloat()).apply { setStroke(1, 0x22FFFFFF) } }
         col.addView(Ui.fila(act).apply {
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -137,7 +150,7 @@ object Actualizador {
         col.addView(pista, android.widget.LinearLayout.LayoutParams(-1, Ui.dp(act, 8)))
         val detalle = Ui.texto(act, "Conectando…", 13f, Ui.GRIS).apply { setPadding(0, Ui.dp(act, 10), 0, Ui.dp(act, 14)) }
         col.addView(detalle)
-        col.addView(Ui.boton(act, "Cancelar", false) { cancelado = true })
+        col.addView(Ui.boton(act, "Cancelar", false) { cancelado.set(true) })
         val dialogo = AlertDialog.Builder(act).setView(col).setCancelable(false).create()
         dialogo.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         dialogo.show()
@@ -169,7 +182,7 @@ object Actualizador {
                                 val n = entrada.read(buf); if (n < 0) break
                                 salida.write(buf, 0, n); leido += n
                                 val pct = if (total > 0) (leido * 100 / total).toInt() else -1
-                                if (cancelado) throw IllegalStateException("cancelado")
+                                if (cancelado.get()) throw IllegalStateException("cancelado")
                                 if (pct != ultimo) { ultimo = pct; act.runOnUiThread { pintar(leido, total) } }
                             }
                         }
@@ -182,7 +195,7 @@ object Actualizador {
                 }
                 act.runOnUiThread { act.window.decorView.postDelayed({ try { dialogo.dismiss() } catch (_: Exception) {} }, 1500) }
             } catch (e: Exception) {
-                act.runOnUiThread { try { dialogo.dismiss() } catch (_: Exception) {}; Toast.makeText(act, if (cancelado) "Actualización cancelada" else "No pude actualizar: ${e.message}", Toast.LENGTH_LONG).show() }
+                act.runOnUiThread { try { dialogo.dismiss() } catch (_: Exception) {}; Toast.makeText(act, if (cancelado.get()) "Actualización cancelada" else "No pude actualizar: ${e.message}", Toast.LENGTH_LONG).show() }
             }
         }.start()
     }
