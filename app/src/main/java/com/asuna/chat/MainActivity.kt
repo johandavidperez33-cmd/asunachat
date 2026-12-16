@@ -157,10 +157,10 @@ class MainActivity : Activity() {
         }
         musica = PanelMusica(this, mini)
         musica.volverAMusica = { elegirPestana(4) }
-        col.addView(musica, LinearLayout.LayoutParams(-1, 0, 1f).apply {
-            bottomMargin = espacioBarra
-        })
-        col.addView(secciones, LinearLayout.LayoutParams(-1, 0, 1f))
+        val zona = FrameLayout(this)
+        zona.addView(secciones,FrameLayout.LayoutParams(-1,-1))
+        zona.addView(musica,FrameLayout.LayoutParams(-1,-1).apply { bottomMargin=espacioBarra })
+        col.addView(zona, LinearLayout.LayoutParams(-1,0,1f))
         raiz.addView(col, FrameLayout.LayoutParams(-1, -1))
         // Barra inferior
         val dock = LinearLayout(this).apply {
@@ -440,7 +440,7 @@ class MainActivity : Activity() {
 
     private fun elegirPestana(i: Int, cargarAhora: Boolean = true) {
         pestana = i; verArchivados = false
-        (secciones.layoutParams as LinearLayout.LayoutParams).let { lp -> lp.bottomMargin = Ui.dp(this, 0); secciones.layoutParams = lp }
+        (secciones.layoutParams as FrameLayout.LayoutParams).let { lp -> lp.bottomMargin = Ui.dp(this, 0); secciones.layoutParams = lp }
         lista.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 72))
         musica.mostrarPestana(i == 4)
         if (i == 4) musica.abrir()
