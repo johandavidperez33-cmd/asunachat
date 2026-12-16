@@ -83,7 +83,7 @@ class EspaciosActivity : Activity() {
         Ui.margen(v, this, arriba = 8)
     }
 
-    private fun filaRed(icono: Int, nombre: String, subtitulo: String, accion: () -> Unit) {
+    private fun filaRed(icono: Int, nombre: String, subtitulo: String, foto: String? = null, hora: String = "", accion: () -> Unit) {
         val fila = Ui.fila(this).apply {
             gravity = android.view.Gravity.CENTER_VERTICAL
             background = Ui.fondo(Ui.FONDO, 0)
@@ -95,15 +95,16 @@ class EspaciosActivity : Activity() {
             background = Ui.fondo(if (icono == R.drawable.ic_avisos_red) Ui.ROSA_OSCURO else Ui.PANEL2, Ui.dp(context, if (icono == R.drawable.ic_avisos_red) 12f else 24f))
             addView(Ui.icono(context, icono, if (icono == R.drawable.ic_avisos_red) Ui.TEXTO else Ui.ROSA, 24), FrameLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24), android.view.Gravity.CENTER))
         }
-        fila.addView(icon, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
+        fila.addView(if (foto.isNullOrBlank()) icon else Ui.avatar(this, 48, nombre, foto), LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
         val textos = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 8), 0)
             addView(Ui.texto(context, nombre, 16f, Ui.TEXTO, true))
-            addView(Ui.texto(context, subtitulo, 13f, Ui.GRIS))
+            addView(Ui.texto(context, subtitulo, 13f, Ui.GRIS).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
         }
         fila.addView(textos, LinearLayout.LayoutParams(0, -2, 1f))
 
+        if (hora.isNotBlank()) fila.addView(Ui.texto(this, hora, 11f, Ui.GRIS))
         col.addView(fila)
         Ui.margen(fila, this, arriba = 8)
         fila.alpha = 0f
@@ -165,7 +166,7 @@ class EspaciosActivity : Activity() {
                         ejecutar("crear", "tipo" to tipo, "nombre" to it)
                     }
                 }
-                if (tipo == "Red") filaRed(R.drawable.ic_grupo, "Nueva comunidad", "Reúne tus grupos en un solo lugar", crear)
+                if (tipo == "Red") filaRed(R.drawable.ic_grupo, "Nueva comunidad", "Reúne tus grupos en un solo lugar", accion = crear)
                 else boton("+ Crear canal", true, crear)
                 titulo(if (tipo == "Red") "Mis comunidades" else "Canales")
                 if (lista.isEmpty())
@@ -189,7 +190,7 @@ class EspaciosActivity : Activity() {
                                 .putExtra("id", e.getInt("id"))
                         )
                     }
-                    if (tipo == "Red") filaRed(R.drawable.ic_grupo, e.getString("nombre"), e.getInt("total").toString() + " miembros · " + if (e.isNull("admin")) "Explorar" else "Mi comunidad", abrir)
+                    if (tipo == "Red") filaRed(R.drawable.ic_grupo, e.getString("nombre"), e.getInt("total").toString() + " miembros · " + if (e.isNull("admin")) "Explorar" else "Mi comunidad", accion = abrir)
                     else boton(e.getString("nombre") + " · " + e.getInt("total"), false, abrir)
                 }
             } else
@@ -208,7 +209,7 @@ class EspaciosActivity : Activity() {
     }
 
     private fun detalle(e: JSONObject, n: Int) {
-        enFondo({ pedir("ver") }) { r ->
+        enFondo({ pedir("ver").apply { if (tipo == "Red" && !soloAvisos) put("misChats", try { Api.get("/api/chats").getJSONArray("chats") } catch (_: Exception) { org.json.JSONArray() }) } }) { r ->
             if (n != revision) return@enFondo
             getSystemService(android.app.NotificationManager::class.java).cancel("espacio", id)
             val admin = e.optInt("admin") == 1
@@ -273,7 +274,10 @@ class EspaciosActivity : Activity() {
                 if (r.filas("grupos").isEmpty()) col.addView(Ui.texto(this, "Todavía no hay grupos vinculados", 14f, Ui.GRIS))
                 r.filas("grupos").forEach { g ->
                     val chat = g.getInt("id")
-                    filaRed(R.drawable.ic_grupo, g.getString("nombre"), if (g.optBoolean("dentro")) "Abrir conversación" else "Unirme al grupo") {
+                    val datosChat = r.optJSONArray("misChats")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.find { it.optInt("id") == chat } }
+                    val ultimo = datosChat?.optJSONObject("ultimo")?.takeIf { g.optBoolean("dentro") && !Acceso.protegido(chat) && (AccionesChat.vaciadoHasta(this, chat) == 0 || it.optInt("id") > AccionesChat.vaciadoHasta(this, chat)) }
+                    val vista = if (Acceso.protegido(chat)) "Chat protegido" else ultimo?.let { m -> (m.optJSONObject("de")?.optString("nombre")?.let { "$it: " } ?: "") + m.optString("texto").ifBlank { "Archivo multimedia" } } ?: if (g.optBoolean("dentro")) "Abrir conversación" else "Unirme al grupo"
+                    filaRed(R.drawable.ic_grupo, g.getString("nombre"), vista, datosChat?.optString("foto")?.takeIf { it.isNotBlank() && it != "null" }, ultimo?.let { Ui.horaCorta(it.optLong("creado")) } ?: "") {
                         if (g.optBoolean("dentro"))
                             startActivity(
                                 Intent(this, ChatActivity::class.java).putExtra("chat", chat)
