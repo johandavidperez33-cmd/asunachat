@@ -1,0 +1,35 @@
+name: Prueba de catálogo público
+on:
+  push:
+    branches: [prueba-catalogo-376]
+permissions: {}
+jobs:
+  catalogo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Comprobar respuestas de búsqueda, tendencias y carátulas
+        shell: python
+        run: |
+          import urllib.request as u, json, time, urllib.parse as p
+          for ruta in ['feed/search?keywords=Colombia&count=15&region=CO','feed/list?region=CO&count=12','feed/search?keywords=Colombia&count=10&cursor=0']:
+              try:
+                  r=u.urlopen(u.Request('https://www.tikwm.com/api/'+ruta,headers={'Accept':'application/json'}),timeout=12)
+                  b=json.load(r)
+                  d=b.get('data')
+                  v=d.get('videos',[]) if isinstance(d,dict) else d or []
+                  print('PRUEBA',ruta,r.status,b.get('code'),str(b.get('msg'))[:65],len(v))
+                  if v:
+                      for k in ['play','wmplay']:
+                          url=v[0].get(k,'')
+                          print('MEDIO',k,p.urlparse(url).hostname,url.startswith('/'))
+                          if url.startswith('/'):url='https://www.tikwm.com'+url
+                          if p.urlparse(url).hostname in ['www.tikwm.com','tikwm.com']:
+                              try:
+                                  f=u.urlopen(u.Request(url,headers={'Range':'bytes=0-1023'}),timeout=8)
+                                  print('VIDEO',f.status,f.headers.get_content_type(),len(f.read(1024)))
+                              except Exception as e:print('VIDEO',str(e)[:70])
+              except Exception as e:print('PRUEBA',ruta,str(e)[:80])
+              time.sleep(2)
+          with u.urlopen('https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',timeout=10) as r:
+              print('PORTADA',r.status,r.headers.get_content_type())
