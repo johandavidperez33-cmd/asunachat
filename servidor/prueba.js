@@ -38,6 +38,15 @@ servidor.listen(0, async () => {
             revisar(bus.usuarios?.[0]?.usuario === 'beto' && !('telefono' in bus.usuarios[0]), 'buscar por número (sin mostrar el número)');
             revisar((await api('POST', '/api/yo/telefono', { telefono: '+57 300-222-2222' }, a.token)).codigo === 409, 'no puedo tomar el número de otro');
             revisar((await api('POST', '/api/yo/telefono', { telefono: '123' }, a.token)).codigo === 400, 'número inválido se rechaza');
+            for (const destinatario of [b,c]) {
+                revisar((await api('POST','/api/privado',{usuario:destinatario.yo.usuario},a.token)).codigo===403,'requiere solicitud');
+                const sol=await api('POST','/api/solicitudes-mensaje',{para:destinatario.yo.id,texto:'Hola'},a.token);
+                const respuesta=await api('POST','/api/solicitudes-mensaje/'+sol.id+'/resolver',{aceptar:true},destinatario.token);
+                revisar(respuesta.chat,'solicitud aceptada');
+                await api('POST','/api/chats/'+respuesta.chat.id+'/leido',{},destinatario.token);
+                await api('POST','/api/contactos/'+a.yo.id+'/borrar',{},destinatario.token);
+                await api('POST','/api/contactos/'+destinatario.yo.id+'/borrar',{},a.token);
+            }
             const ct = await api('POST', '/api/contactos', { usuario: '+57 300 222 2222', nombre: 'Betico' }, a.token);
             revisar(ct.contacto?.usuario === 'beto', 'agregar contacto por número');
             if (ct.contacto) await api('POST', `/api/contactos/${ct.contacto.id}/borrar`, {}, a.token);   // se quita para no cambiar las otras pruebas
@@ -262,6 +271,40 @@ servidor.listen(0, async () => {
         revisar((await api('POST', `/api/chats/${p.chat.id}/mensajes`, { foto_subida: sf.subida }, a.token)).codigo === 400, 'una subida no se usa dos veces');
         revisar((await sube('foto', Buffer.from('no es foto'), a.token)).error, 'subida de foto falsa se rechaza');
         revisar((await sube('foto', png, null)).error, 'subir sin sesión se rechaza');
+        {
+            const g=(await api('POST','/api/grupos',{nombre:'Enlace'},a.token)).chat;
+            const espacio=(u,op,id,datos={})=>api('POST','/api/espacios',{op,id,...datos},u.token);
+            const red=(await espacio(a,'crear',0,{tipo:'Red',nombre:'Comunidad'})).id;
+            const canal=(await espacio(a,'crear',0,{tipo:'Difusión',nombre:'Noticias'})).id;
+            revisar((await espacio(b,'ver',red)).codigo===403,'Red privada para miembros');
+            revisar((await espacio(b,'seguir',red)).ok,'unirse a comunidad');
+            revisar((await espacio(b,'publicar',red,{texto:'Hola'})).codigo===403,'miembros no anuncian');
+            revisar((await espacio(a,'vincular',red,{chat:g.id})).ok,'vincular grupo');
+            revisar((await espacio(b,'ver',red)).grupos[0].id===g.id,'grupo visible');
+            revisar((await espacio(a,'admin',red,{uid:b.yo.id,admin:true})).ok,'delegar permisos');
+            revisar((await espacio(b,'publicar',red,{texto:'Anuncio'})).post,'admin anuncia');
+            revisar((await espacio(b,'admin',red,{uid:a.yo.id})).codigo===403,'proteger propietario');
+            revisar((await espacio(a,'admin',red,{uid:b.yo.id,admin:false})).ok,'revocar permisos');
+            revisar((await espacio(b,'quitar',red,{chat:g.id})).codigo===403,'admin revocado');
+            revisar((await espacio(a,'quitar',red,{chat:g.id})).ok,'desvincular');
+            revisar((await espacio(b,'seguir',canal)).ok,'seguir canal');
+            for(const medio of ['foto','video','audio']){
+                const subida=(await sube(medio,png,a.token)).subida;
+                const {post}=await espacio(a,'publicar',canal,{medio,subida});
+                revisar(post>0,'publicar '+medio);
+                revisar((await espacio(b,'reaccion',red,{post,emoji:'👍'})).codigo===404,'sin reacciones cruzadas');
+                revisar((await espacio(b,'reaccion',canal,{post,emoji:'👍'})).ok,'reaccionar');
+                const pub=(await espacio(b,'ver',canal)).posts[0];
+                revisar(pub.medio===medio && pub.url && pub.reacciones[0].n===1,'publicación con reacción');
+            }
+            revisar((await espacio(b,'salir',canal)).ok,'dejar canal');
+            revisar((await espacio(b,'ver',canal)).codigo===403,'salida efectiva');
+            revisar((await api('POST','/api/estados',{texto:'😀'.repeat(301)},a.token)).codigo===400,'límite estado');
+            const subida=(await sube('video',png,a.token,'&nombre=inst.mp4')).subida;
+            const inst=(await api('POST','/api/instantaneas',{video_subida:subida,duracion:5000},a.token)).instantanea;
+            revisar(inst.video.startsWith('/archivos/'),'ruta vídeo');
+            revisar((await api('POST','/api/instantaneas/'+inst.id+'/borrar',{},a.token)).ok,'borrar vídeo');
+        }
         // ❤️ Reaccionar y responder a estados
         const ra = await api('POST', `/api/estados/${eb[0].estados[0].id}/reaccion`, { emoji: '❤️' }, b.token);
         revisar(ra.ok && !ra.chat, 'reaccionar a un estado (sin mandar mensaje)');
@@ -330,6 +373,9 @@ servidor.listen(0, async () => {
         revisar((await api('POST', `/api/llamadas/${ll.llamada.id}/fin`, { duracion: 5 }, a.token)).ok, 'colgar');
         const hist = await api('GET', '/api/llamadas', null, b.token);
         revisar(hist.llamadas?.[0]?.otro?.id === ana.id && hist.llamadas[0].video === true, 'historial de llamadas');
+        revisar((await api("POST","/api/llamadas",{para:bea.id},c.token)).codigo===403,"llamada sin aceptar bloqueada");
+        const permiso=await api("POST","/api/solicitudes-mensaje",{para:bea.id,texto:"¿Hablamos?"},c.token);
+        revisar((await api("POST","/api/solicitudes-mensaje/"+permiso.id+"/resolver",{aceptar:true},b.token)).chat,"autoriza contacto para llamada");
         revisar((await api('POST', '/api/llamadas', { para: bea.id }, c.token)).llamada?.id, 'llamada de voz');
         // ✓✓ Entregado: sin la app conectada no llega; al pedir eventos sí
         {

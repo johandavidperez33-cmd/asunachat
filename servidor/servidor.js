@@ -224,8 +224,8 @@ function puedeVerEstados(dueno, quien) {
 function privadoEntre(a, b) {
     const clave = [a, b].sort((x, y) => x - y).join('-');
     let chat = q('SELECT * FROM chats WHERE clave_privado = ?').get(clave);
-    if (!sinBloqueo(yo.id, otro.id)) falla(403, 'Existe un bloqueo');
-    if (!contactoAutorizado(yo.id, otro.id)) falla(403, 'Primero envía una solicitud de mensaje');
+    if (!sinBloqueo(a, b)) falla(403, 'Existe un bloqueo');
+    if (!contactoAutorizado(a, b)) falla(403, 'Primero envía una solicitud de mensaje');
     if (!chat) {
         const r = q('INSERT INTO chats (tipo, clave_privado, creado_por, creado) VALUES (?,?,?,?)').run('privado', clave, a, ahora());
         for (const uid of [a, b]) q('INSERT INTO miembros (chat_id, usuario_id, unido) VALUES (?,?,?)').run(r.lastInsertRowid, uid, ahora());
@@ -1402,7 +1402,8 @@ ruta('POST', '/api/chats/(\\d+)/foto', ({ yo, params, cuerpo }) => {
 
 // 📸 Estados / instantáneas (duran 24 horas, los ven las personas con las que compartes un chat)
 ruta('POST', '/api/estados', ({ yo, cuerpo }) => {
-    const t = String(cuerpo.texto ?? '').trim().slice(0, 300);
+    const t = String(cuerpo.texto ?? '').trim();
+    if ([...t].length > 300) falla(400,'Máximo 300 caracteres');
     const musica = musicaValida(cuerpo.musica);
     if (!t && !cuerpo.foto && !musica) falla(400, 'El estado está vacío');
     const color = /^#[0-9a-fA-F]{6}$/.test(cuerpo.color || '') ? cuerpo.color : '#1A1A1A';
@@ -1500,7 +1501,8 @@ ruta('POST', '/api/contactos/(\\d+)/borrar', ({ yo, params }) => {
 ruta('POST', '/api/estados/(\\d+)/editar', ({ yo, params, cuerpo }) => {
     const e = q('SELECT * FROM estados WHERE id = ? AND usuario_id = ?').get(parseInt(params[1], 10) || 0, yo.id);
     if (!e) falla(404, 'Ese estado no existe');
-    const texto = cuerpo.texto === undefined ? e.texto : String(cuerpo.texto).trim().slice(0, 300);
+    const texto = cuerpo.texto === undefined ? e.texto : String(cuerpo.texto).trim();
+    if ([...texto].length > 300) falla(400, 'Máximo 300 caracteres');
     if (!texto && !e.foto && !e.musica) falla(400, 'El estado quedaría vacío');
     const oculto = cuerpo.oculto === undefined ? e.oculto : (cuerpo.oculto ? 1 : 0);
     q('UPDATE estados SET texto = ?, oculto = ? WHERE id = ?').run(texto, oculto, e.id);
@@ -1513,11 +1515,19 @@ ruta('POST', '/api/estados/(\\d+)/borrar', ({ yo, params }) => {
     return { ok: true };
 });
 // ---------- 📸 Instantáneas (como Instagram): foto rápida, sin editar, se borra al verla y dura 24 h ----------
-const instParaApp = (i) => ({ id: i.id, foto: i.foto, texto: i.texto || '', creado: i.creado, audiencia: i.audiencia || 'amigos' });
+require('./espacios')({db,q,ruta,falla,esAdmin,miembro,avisar,tomarSubida,ahora});
+if (!q('PRAGMA table_info(instantaneas)').all().some(c=>c.name==='video')) db.exec('ALTER TABLE instantaneas ADD COLUMN video TEXT');
+function limpiarInst(i) {
+    borrarFoto(i.foto);
+    if (i.video) fs.rm(path.join(ARCHIVOS,i.video),{force:true},()=>{});
+}
+const instParaApp = (i) => ({ video:i.video ? '/archivos/'+i.video : '', id: i.id, foto: i.foto, texto: i.texto || '', creado: i.creado, audiencia: i.audiencia || 'amigos' });
 ruta('POST', '/api/instantaneas', ({ yo, cuerpo }) => {
-    const foto = cuerpo.foto_subida ? tomarSubida(cuerpo.foto_subida, yo, 'foto').url : guardarFoto(cuerpo.foto);
+    if (cuerpo.video_subida && !(Number(cuerpo.duracion)>0 && Number(cuerpo.duracion)<=6000)) falla(400,'Máximo 6 segundos');
+    const video = cuerpo.video_subida ? tomarSubida(cuerpo.video_subida,yo,'archivo').url : null;
+    const foto = video ? '' : cuerpo.foto_subida ? tomarSubida(cuerpo.foto_subida, yo, 'foto').url : guardarFoto(cuerpo.foto);
     const audiencia = cuerpo.audiencia === 'contactos' ? 'contactos' : 'amigos';
-    const r = q('INSERT INTO instantaneas (usuario_id, foto, texto, creado, audiencia) VALUES (?,?,?,?,?)').run(yo.id, foto, String(cuerpo.texto ?? '').trim().slice(0, 80) || null, ahora(), audiencia);
+    const r = q('INSERT INTO instantaneas (usuario_id, foto, texto, creado, audiencia, video) VALUES (?,?,?,?,?,?)').run(yo.id, foto, String(cuerpo.texto ?? '').trim().slice(0, 80) || null, ahora(), audiencia, video);
     const nueva = q('SELECT * FROM instantaneas WHERE id = ?').get(r.lastInsertRowid);
     for (const uid of contactosDe(yo.id)) if (puedeVerInst(nueva, uid)) avisar(uid, { tipo: 'instantanea', de: yo.id });
     return { instantanea: instParaApp(q('SELECT * FROM instantaneas WHERE id = ?').get(r.lastInsertRowid)) };
@@ -1555,7 +1565,7 @@ ruta('POST', '/api/instantaneas/(\\d+)/responder', ({ yo, params, cuerpo }) => {
 ruta('POST', '/api/instantaneas/(\\d+)/borrar', ({ yo, params }) => {
     const i = q('SELECT * FROM instantaneas WHERE id = ? AND usuario_id = ?').get(parseInt(params[1], 10) || 0, yo.id);
     if (!i) falla(404, 'Esa instantánea no existe');
-    q('DELETE FROM instantaneas WHERE id = ?').run(i.id); borrarFoto(i.foto);
+    q('DELETE FROM instantaneas WHERE id = ?').run(i.id); limpiarInst(i);
     return { ok: true };
 });
 
@@ -1564,7 +1574,7 @@ setInterval(() => {
     for (const e of q('SELECT * FROM estados WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM estados WHERE id = ?').run(e.id); borrarFoto(e.foto); }
     for (const u of q('SELECT id, instantanea FROM usuarios WHERE instantanea IS NOT NULL AND instantanea_creado < ?').all(ahora() - DIA)) {
         q('UPDATE usuarios SET instantanea = NULL WHERE id = ?').run(u.id); borrarFoto(u.instantanea); }
-    for (const i of q('SELECT * FROM instantaneas WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM instantaneas WHERE id = ?').run(i.id); borrarFoto(i.foto); }
+    for (const i of q('SELECT * FROM instantaneas WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM instantaneas WHERE id = ?').run(i.id); limpiarInst(i); }
 }, 60 * 60 * 1000).unref();
 
 // ---------- 🌐 Servidor HTTP ----------
