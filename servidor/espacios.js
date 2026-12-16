@@ -18,6 +18,8 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
 
     db.exec(`CREATE TABLE IF NOT EXISTS preguntas_canal(post INTEGER PRIMARY KEY REFERENCES publicaciones ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS respuestas_canal(post INTEGER REFERENCES preguntas_canal ON DELETE CASCADE, uid INTEGER REFERENCES usuarios ON DELETE CASCADE, texto TEXT NOT NULL, PRIMARY KEY(post,uid));`);
+    db.exec(`CREATE TABLE IF NOT EXISTS encuestas_canal(post INTEGER PRIMARY KEY REFERENCES publicaciones ON DELETE CASCADE, opciones TEXT NOT NULL, correcta INTEGER NOT NULL DEFAULT -1);
+    CREATE TABLE IF NOT EXISTS votos_canal(post INTEGER REFERENCES encuestas_canal ON DELETE CASCADE, uid INTEGER REFERENCES usuarios ON DELETE CASCADE, opcion INTEGER NOT NULL, PRIMARY KEY(post,uid));`);
     const columnas = q('PRAGMA table_info(espacios)').all().map(c=>c.name);
     if(!columnas.includes('foto')) db.exec("ALTER TABLE espacios ADD COLUMN foto TEXT NOT NULL DEFAULT ''");
     if(!columnas.includes('descripcion')) db.exec("ALTER TABLE espacios ADD COLUMN descripcion TEXT NOT NULL DEFAULT ''");
@@ -51,6 +53,11 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
                 FROM publicaciones p WHERE espacio=? AND id<? ORDER BY id DESC LIMIT 30`).all(uid,id,antes);
             for(const p of posts) p.reacciones=q('SELECT emoji,count(*) n FROM aplausos WHERE post=? GROUP BY emoji').all(p.id);
             for(const p of posts) {
+                const encuesta=q('SELECT * FROM encuestas_canal WHERE post=?').get(p.id);
+                if(encuesta){
+                    const voto=q('SELECT opcion FROM votos_canal WHERE post=? AND uid=?').get(p.id,uid);
+                    p.encuesta={opciones:JSON.parse(encuesta.opciones), cuestionario:encuesta.correcta>=0, correcta:s.admin||voto?encuesta.correcta:-1, mia:voto?.opcion??-1, votos:q('SELECT opcion,count(*) n FROM votos_canal WHERE post=? GROUP BY opcion').all(p.id)};
+                }
                 p.pregunta=!!q('SELECT post FROM preguntas_canal WHERE post=?').get(p.id);
                 if(p.pregunta){
                     p.miRespuesta=q('SELECT texto FROM respuestas_canal WHERE post=? AND uid=?').get(p.id,uid)?.texto||'';
@@ -67,6 +74,12 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
             if(!['','❤️','👍','😂','🔥','😮'].includes(b.emoji)) falla(400,'Reacción incorrecta');
             if(b.emoji) q('INSERT OR REPLACE INTO aplausos VALUES (?,?,?)').run(post,uid,b.emoji);
             else q('DELETE FROM aplausos WHERE post=? AND uid=?').run(post,uid);
+        } else if(op==='votarCanal'){
+            const post=Number(b.post), opcion=Number(b.opcion);
+            const encuesta=q('SELECT a.* FROM encuestas_canal a JOIN publicaciones p ON p.id=a.post WHERE a.post=? AND p.espacio=?').get(post,id);
+            if(!encuesta||!Number.isInteger(opcion)||opcion<0||opcion>=JSON.parse(encuesta.opciones).length) falla(400,'Voto inválido');
+            if(encuesta.correcta>=0) q('INSERT OR IGNORE INTO votos_canal VALUES (?,?,?)').run(post,uid,opcion);
+            else q('INSERT OR REPLACE INTO votos_canal VALUES (?,?,?)').run(post,uid,opcion);
         } else if(op==='responderPregunta'){
             const post=Number(b.post), texto=String(b.texto||'').trim();
             if(!texto||texto.length>2000) falla(400,'Revisa la respuesta');
@@ -89,8 +102,16 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
         } else if(op==='publicar'){
             const texto=String(b.texto||'').trim(), medio=b.medio||'';
             if((!texto&&!medio)||texto.length>4000||!['','foto','video','audio'].includes(medio)) falla(400,'Revisa la publicación');
+            let opciones=null, correcta=-1;
+            if(b.opciones!==undefined){
+                if(e.tipo!=='Difusión'||medio||!texto||!Array.isArray(b.opciones)) falla(400,'Encuesta inválida');
+                opciones=b.opciones.map(x=>String(x).trim());
+                correcta=b.correcta===undefined?-1:Number(b.correcta);
+                if(opciones.length<2||opciones.length>12||opciones.some(x=>!x||x.length>200)||new Set(opciones).size!==opciones.length||!Number.isInteger(correcta)||correcta< -1||correcta>=opciones.length) falla(400,'Revisa las opciones');
+            }
             const archivo=medio?tomarSubida(b.subida,yo,medio==='foto'?'foto':'archivo'):null;
             const post=q('INSERT INTO publicaciones(espacio,texto,medio,url,creado) VALUES (?,?,?,?,?)').run(id,texto,medio,archivo?.url||'',ahora()).lastInsertRowid;
+            if(opciones) q('INSERT INTO encuestas_canal VALUES (?,?,?)').run(post,JSON.stringify(opciones),correcta);
             if(b.pregunta===true && e.tipo==='Difusión' && texto && !medio) q('INSERT INTO preguntas_canal(post) VALUES (?)').run(post);
             q('INSERT OR REPLACE INTO avisos_espacio SELECT espacio,uid,? FROM seguidores WHERE espacio=? AND uid!=?').run(post,id,uid);
             for(const f of q('SELECT uid FROM seguidores WHERE espacio=? AND uid!=?').all(id,uid))
