@@ -718,6 +718,9 @@ open class ChatActivity : Activity() {
                 fun pintar() {
                     val listo = destino?.exists() == true
                     boton.visibility = if (!video && listo) View.GONE else View.VISIBLE
+                    // Video bajándose solo: barrita en movimiento (no hay que tocar nada)
+                    val auto = video && !listo && a != null && Eventos.bajando(a.optString("url"))
+                    if (auto) { barra.isIndeterminate = true; barra.visibility = View.VISIBLE } else if (barra.isIndeterminate) { barra.isIndeterminate = false; barra.visibility = View.GONE }
                     icono.setImageResource(if (video && listo) R.drawable.ic_play else R.drawable.ic_descargar)
                     if (video) Imagenes.poner(img, foto, 900)
                     else Imagenes.cargar(foto, 1600) { bm ->
@@ -1724,7 +1727,13 @@ open class ChatActivity : Activity() {
             contentDescription = "Guardar música"
             setOnClickListener { menuGuardado(a.optString("url"), a.optString("nombre"), false) }
         })
-        fun pintar() { bajarBtn.visibility = if (archivoLocal(a).exists()) View.GONE else View.VISIBLE }
+        fun pintar() {
+            val listo = archivoLocal(a).exists()
+            // Se baja solo: mientras tanto, barrita en movimiento en vez del botón de descargar
+            val auto = !listo && Eventos.bajando(a.optString("url"))
+            bajarBtn.visibility = if (listo || auto) View.GONE else View.VISIBLE
+            if (auto) { barra.isIndeterminate = true; barra.visibility = View.VISIBLE } else if (barra.isIndeterminate) { barra.isIndeterminate = false; barra.visibility = View.GONE }
+        }
         pintar()
         f.setOnClickListener {
             if (tipo == "audio") { reproducir(a, ic); return@setOnClickListener }
@@ -1784,7 +1793,7 @@ open class ChatActivity : Activity() {
     private val bajando = mutableSetOf<String>()
 
     private fun barraFina(claro: Boolean) = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-        max = 100; progressTintList = android.content.res.ColorStateList.valueOf(if (claro) 0xFFA78BFA.toInt() else 0xFF7651C5.toInt())
+        max = 100; indeterminateTintList = android.content.res.ColorStateList.valueOf(if (claro) 0xFFA78BFA.toInt() else 0xFF7651C5.toInt()); progressTintList = android.content.res.ColorStateList.valueOf(if (claro) 0xFFA78BFA.toInt() else 0xFF7651C5.toInt())
         progressBackgroundTintList = android.content.res.ColorStateList.valueOf(if (claro) 0x55FFFFFF else 0x33000000); visibility = View.GONE }
 
     /** Baja con la barra y el % visibles; al terminar llama a listo(). */
