@@ -260,7 +260,7 @@ class MainActivity : Activity() {
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
             pintarLista(); pintarHistorias(ultimasHistorias)
         } catch (_: Exception) {}
-        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar(); actualizarSolicitudes(); revisarTelefono(); actualizarYo(); abrirSolicitudesNotificacion() } }
+        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar(); if (Api.esLocal || Api.hayRed()) { actualizarSolicitudes(); revisarTelefono(); actualizarYo() }; abrirSolicitudesNotificacion() } }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -337,7 +337,10 @@ class MainActivity : Activity() {
     }
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente) }
 
-    private fun cargar() { cargarHistorias(); cargarChats(); cargarInstantaneas() }
+    private fun cargar() {
+        if (!Api.esLocal && !Api.hayRed()) { servidorCaido(); return }
+        cargarHistorias(); cargarChats(); cargarInstantaneas()
+    }
     // 📦 Caché: si el servidor se apaga (al actualizarlo), se siguen viendo los chats y se reintenta solo
     private val cache get() = getSharedPreferences("asunachat_cache", MODE_PRIVATE)
     private var bandaCaida: TextView? = null
