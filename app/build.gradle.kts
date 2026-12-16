@@ -7,6 +7,7 @@ plugins {
 val numeroVersion = (System.getenv("NUMERO_VERSION") ?: "1").toInt()
 
 android {
+    testOptions.unitTests.isIncludeAndroidResources = true
     namespace = "com.asuna.chat"
     compileSdk = 36
 
@@ -15,7 +16,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = numeroVersion
-        versionName = "1.$numeroVersion"
+        versionName = "1.$numeroVersion" + if (System.getenv("ASUNA_PRUEBA") == "1") "-prueba" else ""
     }
 
     // 📱 Celulares ARM (casi todos) y x86 / x86_64 (algunas tablets, Chromebooks y emuladores).
@@ -54,6 +55,12 @@ android {
 }
 
 dependencies {
+    implementation("androidx.work:work-runtime:2.9.1")
+    testImplementation("org.robolectric:robolectric:4.13")
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("com.pierfrancescosoffritti.androidyoutubeplayer:core:12.1.0")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("io.getstream:stream-webrtc-android:1.3.10")   // 📞 llamadas y videollamadas
     // 🌐 Traducción en el celular
@@ -67,4 +74,13 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.3.4")
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.camera:camera-view:1.3.4")
+    implementation("androidx.camera:camera-video:1.3.4")
+}
+
+// Usar el mismo proxy y almacén de certificados que Gradle para las imágenes de prueba.
+tasks.withType<Test>().configureEach {
+    for (key in listOf("https.proxyHost", "https.proxyPort", "javax.net.ssl.trustStore")) {
+        System.getProperty(key)?.let { systemProperty(key, it) }
+    }
+    maxHeapSize = "2g"
 }

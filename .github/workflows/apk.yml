@@ -2,7 +2,7 @@ name: Construir APK de AsunaChat
 
 on:
   push:
-    branches: [main, "claude/**"]
+    branches: [main, "claude/**", mejoras-offline-actualizador, mejoras-premium-10]
   workflow_dispatch:
 
 permissions:
@@ -32,6 +32,8 @@ jobs:
             echo "FIRMA_ARCHIVO=$RUNNER_TEMP/asunachat.jks" >> "$GITHUB_ENV"
           fi
           echo "NUMERO_VERSION=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          # Las versiones de prueba se marcan "-prueba" para no confundirlas con la oficial
+          if [ "$GITHUB_REF" != "refs/heads/claude/gallant-cray-x6jfz4" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "ASUNA_PRUEBA=1" >> "$GITHUB_ENV"; fi
 
       - name: Compilar
         env:

@@ -15,10 +15,46 @@ object Api {
     const val SERVIDOR_POR_DEFECTO = "https://chat.162-35-44-231.sslip.io"
     lateinit var prefs: SharedPreferences
     private var contexto: Context? = null
+    val contextoApp get() = contexto
+
+    private var presenciaInstalada = false
+    private val presenciaHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val presenciaExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val visibles = mutableSetOf<Activity>()
+    private var activa = false
+    private fun anunciarPresencia(valor: Boolean) {
+        if (!hayCuenta() || esLocal) return
+        val sesion = token
+        presenciaExecutor.execute { try { if (token == sesion) post("/api/presencia", "activa" to valor) } catch (e: Exception) { android.util.Log.w("AsunaPresencia", "No se pudo actualizar presencia", e) } }
+    }
+    private val latidoPresencia = object : Runnable {
+        override fun run() { if (activa) { anunciarPresencia(true); presenciaHandler.postDelayed(this, 10000) } }
+    }
+    private val salirPresencia = Runnable {
+        if (visibles.isEmpty() && activa) { activa = false; presenciaHandler.removeCallbacks(latidoPresencia); anunciarPresencia(false) }
+    }
+    private fun instalarPresencia(c: Context) {
+        if (presenciaInstalada) return
+        val app = c.applicationContext as? android.app.Application ?: return
+        presenciaInstalada = true
+        app.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+            override fun onActivityResumed(a: Activity) {
+                visibles.add(a); presenciaHandler.removeCallbacks(salirPresencia)
+                activa = true; presenciaHandler.removeCallbacks(latidoPresencia); latidoPresencia.run()
+            }
+            override fun onActivityPaused(a: Activity) { visibles.remove(a); if (visibles.isEmpty()) presenciaHandler.postDelayed(salirPresencia, 200) }
+            override fun onActivityCreated(a: Activity, b: android.os.Bundle?) {}
+            override fun onActivityStarted(a: Activity) {}
+            override fun onActivityStopped(a: Activity) {}
+            override fun onActivitySaveInstanceState(a: Activity, b: android.os.Bundle) {}
+            override fun onActivityDestroyed(a: Activity) { visibles.remove(a) }
+        })
+    }
 
     fun iniciar(c: Context) {
         if (!::prefs.isInitialized) prefs = c.applicationContext.getSharedPreferences("asunachat", Context.MODE_PRIVATE)
         contexto = c.applicationContext
+        instalarPresencia(c)
         Imagenes.iniciar(c.applicationContext)
         ServidorLocal.iniciar(c.applicationContext)
         // La versión 1 traía una dirección de ejemplo que no existe: pasa al modo prueba
@@ -168,7 +204,17 @@ object Api {
         return con to BufferedReader(InputStreamReader(con.inputStream))
     }
 
-    fun cerrarSesion() { prefs.edit().remove("token").remove("yo").remove("miTelefono").apply(); Eventos.parar(); contexto?.let { ServicioConexion.parar(it) } }
+    fun cerrarSesion() {
+        Acceso.cerrar()
+        contexto?.let { c ->
+            androidx.credentials.CredentialManager.create(c).clearCredentialStateAsync(
+                androidx.credentials.ClearCredentialStateRequest(), null, androidx.core.content.ContextCompat.getMainExecutor(c),
+                object: androidx.credentials.CredentialManagerCallback<Void?,androidx.credentials.exceptions.ClearCredentialException> {
+                    override fun onResult(result:Void?) {}
+                    override fun onError(e:androidx.credentials.exceptions.ClearCredentialException) {}
+                })
+        }
+        ServicioMusica.vaciar(); prefs.edit().remove("token").remove("yo").remove("miTelefono").apply(); Eventos.parar(); contexto?.let { ServicioConexion.parar(it) } }
 }
 
 /** Corre [trabajo] en otro hilo y entrega el resultado en la pantalla. Los errores salen como aviso. */

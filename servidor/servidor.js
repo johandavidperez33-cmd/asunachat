@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS mensajes (
   id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
   usuario_id INTEGER, texto TEXT, foto TEXT, sistema INTEGER NOT NULL DEFAULT 0, creado INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_mensajes_chat ON mensajes(chat_id, id);
+CREATE INDEX IF NOT EXISTS idx_mensajes_creado ON mensajes(chat_id, creado, id);
 CREATE TABLE IF NOT EXISTS reacciones (
   mensaje_id INTEGER NOT NULL REFERENCES mensajes(id) ON DELETE CASCADE, usuario_id INTEGER NOT NULL, emoji TEXT NOT NULL,
   PRIMARY KEY (mensaje_id, usuario_id));
@@ -82,6 +83,7 @@ CREATE TABLE IF NOT EXISTS vistas (
 // Columnas nuevas (si la base ya existía, se agregan sin borrar nada)
 for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez INTEGER'], ['usuarios', 'info TEXT'], ['usuarios', 'nota TEXT'], ['usuarios', 'nota_creado INTEGER'], ['usuarios', 'instantanea TEXT'], ['usuarios', 'priv_estados TEXT'], ['vistas', 'reaccion TEXT'], ['usuarios', 'instantanea_creado INTEGER'],
     ['chats', 'foto TEXT'], ['mensajes', 'responde_a INTEGER'], ['mensajes', 'una_vez INTEGER NOT NULL DEFAULT 0'], ['mensajes', 'borrado INTEGER NOT NULL DEFAULT 0'],
+    ['mensajes', 'editado INTEGER'], ['mensajes', 'menciones TEXT'],
     ['mensajes', 'archivo TEXT'], ['mensajes', 'archivo_nombre TEXT'], ['mensajes', 'archivo_mime TEXT'], ['mensajes', 'archivo_tipo TEXT'], ['mensajes', 'archivo_tam INTEGER'], ['mensajes', 'sticker INTEGER'], ['instantaneas', "audiencia TEXT NOT NULL DEFAULT 'amigos'"], ['usuarios', 'telefono TEXT'],
     // ⚙️ Ajustes del grupo (como WhatsApp): quién envía, quién edita la info, quién agrega gente y si hay que aprobar a los nuevos
     ['chats', "aj_enviar TEXT NOT NULL DEFAULT 'todos'"], ['chats', "aj_editar TEXT NOT NULL DEFAULT 'todos'"],
@@ -137,7 +139,18 @@ function avisarChat(chatId, evento) {
 setInterval(() => { for (const s of conexiones.values()) for (const res of s) res.write(': latido\n\n'); }, 10000).unref();
 
 // ---------- 🧩 Ayudantes ----------
-const enLinea = (uid) => conexiones.has(uid) || uid === IA_ID;
+const presenciaActiva = new Map();
+const enLinea = (uid) => (presenciaActiva.get(uid) || 0) > Date.now() || uid === IA_ID;
+function cambiarPresencia(uid, activa) {
+    const antes = presenciaActiva.has(uid);
+    if (activa) presenciaActiva.set(uid, Date.now() + 35000);
+    else presenciaActiva.delete(uid);
+    if (antes === activa) return;
+    const t = ahora();
+    if (!activa) q('UPDATE usuarios SET ultima_vez = ? WHERE id = ?').run(t, uid);
+    for (const contacto of contactosDe(uid)) avisar(contacto, { tipo: 'presencia', usuario: uid, enLinea: activa, ultimaVez: t });
+}
+setInterval(() => { for (const [uid, vence] of presenciaActiva) if (vence <= Date.now()) cambiarPresencia(uid, false); }, 3000).unref();
 // ✔️ El creador de AsunaChat (la primera cuenta que se creó, sin contar a Asuna IA): chulito azul y etiqueta "Creador"
 // 👑 Quién es el dueño: 1) el que dejó guardado el bot (su número de Owner), 2) el número de OWNER_TELEFONO,
 //    3) la primera cuenta creada. Se recuerda en "ajustes" para que no cambie solo.
@@ -211,6 +224,8 @@ function puedeVerEstados(dueno, quien) {
 function privadoEntre(a, b) {
     const clave = [a, b].sort((x, y) => x - y).join('-');
     let chat = q('SELECT * FROM chats WHERE clave_privado = ?').get(clave);
+    if (!sinBloqueo(a, b)) falla(403, 'Existe un bloqueo');
+    if (!contactoAutorizado(a, b)) falla(403, 'Primero envía una solicitud de mensaje');
     if (!chat) {
         const r = q('INSERT INTO chats (tipo, clave_privado, creado_por, creado) VALUES (?,?,?,?)').run('privado', clave, a, ahora());
         for (const uid of [a, b]) q('INSERT INTO miembros (chat_id, usuario_id, unido) VALUES (?,?,?)').run(r.lastInsertRowid, uid, ahora());
@@ -222,6 +237,17 @@ const miembro = (chatId, uid) => q('SELECT * FROM miembros WHERE chat_id = ? AND
 // 👑 El owner tiene poderes de admin en cualquier grupo donde esté (y se muestra como "Owner")
 const esAdmin = (chatId, uid) => { const m = miembro(chatId, uid); return m?.rol === 'admin' || (!!m && esCreador(uid)); };
 
+// Los identificadores se fijan al enviar, aunque después se cambie el @usuario.
+function menciones(chat, autor, contenido) {
+    if (!contenido || !contenido.includes('@')) return null;
+    const nombres = new Set(Array.from(contenido.toLowerCase().matchAll(/(?:^|[^\p{L}\p{N}_.@])@([a-z0-9_.]+)(?![\p{L}\p{N}_])/gu),
+        m => m[1].replace(/\.+$/, '')));
+    if (!nombres.size || q('SELECT tipo FROM chats WHERE id = ?').get(chat)?.tipo !== 'grupo') return null;
+    if (nombres.has('todos')) return '["todos"]';
+    const ids = q('SELECT u.id, u.usuario FROM miembros m JOIN usuarios u ON u.id=m.usuario_id WHERE m.chat_id=? AND u.id<>?')
+        .all(chat, autor).filter(u => nombres.has(u.usuario)).map(u => u.id);
+    return ids.length ? JSON.stringify(ids) : null;
+}
 function mensajeParaApp(m) {
     if (!m) return null;
     const u = m.usuario_id ? q('SELECT * FROM usuarios WHERE id = ?').get(m.usuario_id) : null;
@@ -231,15 +257,43 @@ function mensajeParaApp(m) {
         if (r) resp = { id: r.id, usuario: r.usuario_id || null, nombre: r.nombre || '', texto: r.borrado ? '🚫 Mensaje eliminado' : (r.texto || (r.foto ? '📷 Foto' : r.archivo ? (r.archivo_tipo === 'voz' ? '🎤 Nota de voz' : '📎 ' + (r.archivo_nombre || 'Archivo')) : '')) };
     }
     return { id: m.id, chat: m.chat_id, de: u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null, ...insignias(u.id) },
+        editado: m.borrado ? 0 : (m.editado || 0), menciones: !m.borrado && m.menciones ? JSON.parse(m.menciones) : [],
         texto: m.borrado ? '' : (m.texto || ''), foto: m.borrado ? null : (m.foto || null), borrado: !!m.borrado,
         archivo: (m.archivo && !m.borrado) ? { url: m.archivo, nombre: m.archivo_nombre || 'archivo', mime: m.archivo_mime || '', tipo: m.archivo_tipo || 'documento', tam: m.archivo_tam || 0 } : null,
         responde: resp, sistema: !!m.sistema, sticker: !!m.sticker && !m.borrado, unaVez: !!m.una_vez && !m.borrado, veces: m.borrado ? 0 : (m.una_vez || 0), creado: m.creado, reacciones: reaccionesDe(m.id) };
 }
 const reaccionesDe = (id) => q('SELECT usuario_id AS usuario, emoji FROM reacciones WHERE mensaje_id = ? ORDER BY rowid').all(id);
+// Rachas grupales: día civil de Colombia (UTC-5), sin contar mensajes anteriores a la activación.
+db.exec(`CREATE TABLE IF NOT EXISTS racha_config (chat_id INTEGER PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE, activa INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS racha_dias (chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, dia INTEGER NOT NULL, mensajes INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat_id,dia));
+CREATE TABLE IF NOT EXISTS racha_personas (chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, dia INTEGER NOT NULL, usuario INTEGER NOT NULL, ultimo INTEGER NOT NULL, huella TEXT NOT NULL, PRIMARY KEY(chat_id,dia,usuario));`);
+const diaRacha = () => Math.floor((ahora() - 5*3600000)/86400000);
+function rachaGrupo(id) {
+    const activa = q('SELECT activa FROM racha_config WHERE chat_id=?').get(id)?.activa !== 0;
+    const dia = diaRacha();
+    const dias = q('SELECT d.dia FROM racha_dias d WHERE d.chat_id=? AND d.mensajes>=20 AND (SELECT COUNT(*) FROM racha_personas p WHERE p.chat_id=d.chat_id AND p.dia=d.dia)>=3 ORDER BY d.dia').all(id);
+    let record=0, tramo=0, anterior=-2;
+    for(const d of dias){ tramo=d.dia===anterior+1?tramo+1:1; record=Math.max(record,tramo); anterior=d.dia; }
+    const mensajes=q('SELECT mensajes FROM racha_dias WHERE chat_id=? AND dia=?').get(id,dia)?.mensajes||0;
+    const participantes=q('SELECT COUNT(*) n FROM racha_personas WHERE chat_id=? AND dia=?').get(id,dia).n;
+    return { activa, dias: activa && anterior>=dia-1?tramo:0, record, mensajes, participantes, meta:20, metaParticipantes:3, cumplida:mensajes>=20&&participantes>=3 };
+}
+function contarRacha(id,uid,txt,foto,arch) {
+    if(!uid || uid===idBot() || q('SELECT tipo FROM chats WHERE id=?').get(id)?.tipo!=='grupo' || q('SELECT activa FROM racha_config WHERE chat_id=?').get(id)?.activa===0) return;
+    const dia=diaRacha(), t=ahora(), huella=String(txt||foto||arch?.url||'').trim().toLowerCase();
+    if(!huella) return;
+    const prev=q('SELECT ultimo,huella FROM racha_personas WHERE chat_id=? AND dia=? AND usuario=?').get(id,dia,uid);
+    if(prev && (t-prev.ultimo<3000 || prev.huella===huella)) return;
+    q('INSERT INTO racha_personas VALUES(?,?,?,?,?) ON CONFLICT(chat_id,dia,usuario) DO UPDATE SET ultimo=excluded.ultimo,huella=excluded.huella').run(id,dia,uid,t,huella);
+    q('INSERT INTO racha_dias VALUES(?,?,1) ON CONFLICT(chat_id,dia) DO UPDATE SET mensajes=mensajes+1').run(id,dia);
+}
 function guardarMensaje(chatId, usuarioId, texto, foto, sistema = 0, respondeA = null, arch = null, sticker = 0, unaVez = 0) {
-    const r = q('INSERT INTO mensajes (chat_id, usuario_id, texto, foto, sistema, responde_a, archivo, archivo_nombre, archivo_mime, archivo_tipo, archivo_tam, sticker, una_vez, creado) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-        .run(chatId, usuarioId, texto, foto, sistema, respondeA, arch?.url ?? null, arch?.nombre ?? null, arch?.mime ?? null, arch?.tipo ?? null, arch?.tam ?? null, sticker, unaVez, ahora());
+    const r = q('INSERT INTO mensajes (chat_id, usuario_id, texto, foto, sistema, responde_a, archivo, archivo_nombre, archivo_mime, archivo_tipo, archivo_tam, sticker, una_vez, creado, menciones) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(chatId, usuarioId, texto, foto, sistema, respondeA, arch?.url ?? null, arch?.nombre ?? null, arch?.mime ?? null, arch?.tipo ?? null, arch?.tam ?? null, sticker, unaVez, ahora(), sistema ? null : menciones(chatId, usuarioId, texto));
     const m = mensajeParaApp(q('SELECT * FROM mensajes WHERE id = ?').get(r.lastInsertRowid));
+    if (!sistema) contarRacha(chatId, usuarioId, texto, foto, arch);
+    m._grupo = q('SELECT tipo FROM chats WHERE id = ?').get(chatId)?.tipo === 'grupo';
+    if (m._grupo) m.racha = rachaGrupo(chatId);
     avisarChat(chatId, { tipo: 'mensaje', mensaje: m });
     // ✓✓ A quien tiene la app conectada el mensaje le llegó en este instante: queda "entregado"
     if (!sistema) {
@@ -258,6 +312,23 @@ function marcarEntregado(uid) {
     }
 }
 const avisoSistema = (chatId, texto) => guardarMensaje(chatId, null, texto, null, 1);
+db.exec('CREATE TABLE IF NOT EXISTS racha_avisos (chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, dia INTEGER NOT NULL, PRIMARY KEY(chat_id,dia))');
+function avisarRachasPendientes() {
+    const hora = new Date(ahora()-5*3600000).getUTCHours();
+    if (hora < 22) return;
+    const dia = diaRacha();
+    const grupos = q('SELECT d.chat_id FROM racha_dias d JOIN chats c ON c.id=d.chat_id LEFT JOIN racha_config rc ON rc.chat_id=c.id WHERE d.dia=? AND d.mensajes>=20 AND c.tipo=? AND COALESCE(rc.activa,1)=1 AND NOT EXISTS (SELECT 1 FROM racha_avisos a WHERE a.chat_id=d.chat_id AND a.dia=?)').all(dia-1,'grupo',dia);
+    for (const g of grupos) {
+        const r = rachaGrupo(g.chat_id);
+        if (!r.activa || r.cumplida || !r.dias) continue;
+        const marca = q('INSERT OR IGNORE INTO racha_avisos VALUES(?,?)').run(g.chat_id,dia);
+        if (!marca.changes) continue;
+        try { avisoSistema(g.chat_id, '🔥 ¡No pierdan su racha! Faltan '+Math.max(0,20-r.mensajes)+' mensajes y '+Math.max(0,3-r.participantes)+' participantes para completar la meta antes de medianoche.'); }
+        catch(e) { q('DELETE FROM racha_avisos WHERE chat_id=? AND dia=?').run(g.chat_id,dia); console.error('Aviso de racha:',e.message); }
+    }
+}
+setInterval(() => { try { avisarRachasPendientes(); } catch(e) { console.error('Rachas:',e.message); } },60000).unref();
+
 
 function chatParaApp(chat, uid) {
     const yo = miembro(chat.id, uid);
@@ -272,14 +343,21 @@ function chatParaApp(chat, uid) {
     }
     const n = q('SELECT COUNT(*) n FROM miembros WHERE chat_id = ?').get(chat.id).n;
     // ✓✓ Hasta qué mensaje lo leyeron TODOS los demás (mis mensajes con id <= esto salen en azul)
-    const leidoPorTodos = q('SELECT MIN(leido) l FROM miembros WHERE chat_id = ? AND usuario_id != ?').get(chat.id, uid).l || 0;
+    // Quien acaba de entrar no cuenta para mensajes anteriores a su ingreso.
+    const marcas = q(`SELECT MIN(MAX(leido, previo)) l, MIN(MAX(entregado, leido, previo)) e FROM (
+        SELECT leido, entregado, CASE WHEN ? = 'grupo' THEN COALESCE((
+            SELECT id FROM mensajes WHERE chat_id = mi.chat_id AND creado < mi.unido
+            ORDER BY creado DESC, id DESC LIMIT 1), 0) ELSE 0 END previo
+        FROM miembros mi WHERE chat_id = ? AND usuario_id != ?)`).get(chat.tipo, chat.id, uid);
+    const leidoPorTodos = marcas.l || 0;
     // ✓✓ gris: hasta qué mensaje les llegó a TODOS los demás (leer también cuenta como llegar)
-    const entregadoPorTodos = q('SELECT MIN(MAX(entregado, leido)) e FROM miembros WHERE chat_id = ? AND usuario_id != ?').get(chat.id, uid).e || 0;
+    const entregadoPorTodos = marcas.e || 0;
     const grupo = chat.tipo === 'grupo';
     const ajustes = grupo ? { enviar: chat.aj_enviar || 'todos', editar: chat.aj_editar || 'todos', agregar: chat.aj_agregar || 'admins', aprobar: !!chat.aj_aprobar } : null;
     const solicitudes = grupo && yo?.rol === 'admin' ? q('SELECT COUNT(*) n FROM solicitudes WHERE chat_id = ?').get(chat.id).n : 0;
     return { id: chat.id, tipo: chat.tipo, nombre, foto: chat.tipo === 'privado' ? otro?.foto || null : chat.foto || null,
         otro, miembros: n, rol: yo ? (esAdmin(chat.id, uid) ? 'admin' : yo.rol) : null, ultimo, sinLeer, leidoPorTodos, entregadoPorTodos,
+        racha: grupo ? rachaGrupo(chat.id) : null,
         descripcion: grupo ? chat.descripcion || '' : '', ajustes, solicitudes };
 }
 
@@ -295,6 +373,7 @@ function texto(v, min, max, que) {
 // ---------- 🛣️ Rutas ----------
 const rutas = [];
 const ruta = (metodo, patron, fn, publica = false) => rutas.push({ metodo, patron: new RegExp('^' + patron + '$'), fn, publica });
+ruta('POST', '/api/presencia', ({yo, cuerpo}) => { cambiarPresencia(yo.id, cuerpo.activa === true); return { ok: true }; });
 
 ruta('GET', '/api/salud', () => ({ ok: true, nombre: 'AsunaChat' }), true);
 
@@ -303,6 +382,7 @@ ruta('POST', '/api/registro', ({ cuerpo, ip }) => {
     anotarIntento(ip);
     const usuario = texto(cuerpo.usuario, 3, 20, 'Usuario').toLowerCase();
     if (!/^[a-z0-9_.]+$/.test(usuario)) falla(400, 'Usuario: solo letras, números, punto y guion bajo');
+    if (usuario === 'todos' || usuario.startsWith('eliminada_') || pareceTelefono(usuario) || usuario.endsWith('.')) falla(400, 'Usuario reservado');
     const nombre = texto(cuerpo.nombre || usuario, 1, 40, 'Nombre');
     const clave = String(cuerpo.clave ?? '');
     if (clave.length < 6) falla(400, 'Contraseña: mínimo 6 caracteres');
@@ -345,6 +425,21 @@ ruta('POST', '/api/yo', ({ yo, cuerpo }) => {
     return { yo: { ...publico(yo), nombre } };
 });
 
+ruta('POST', '/api/yo/perfil', ({ yo, cuerpo }) => {
+    const nombre = texto(cuerpo.nombre, 1, 40, 'Nombre');
+    const usuario = texto(cuerpo.usuario, 3, 20, 'Usuario').toLowerCase();
+    const info = String(cuerpo.info ?? '').trim();
+    if (info.length > 140) falla(400, 'La información admite hasta 140 caracteres');
+    if (usuario !== yo.usuario) {
+        if (yo.id === idBot() || yo.id === IA_ID) falla(403, 'Cuenta del sistema');
+        if (!/^[a-z0-9_.]+$/.test(usuario) || usuario === 'todos' || usuario.startsWith('eliminada_') || pareceTelefono(usuario) || usuario.endsWith('.'))
+            falla(400, 'Usuario reservado o inválido');
+        if (q('SELECT 1 FROM usuarios WHERE usuario = ?').get(usuario)) falla(409, 'Ese usuario ya existe');
+    }
+    q('UPDATE usuarios SET nombre=?, usuario=?, info=? WHERE id=?').run(nombre, usuario, info, yo.id);
+    return { yo: mio(q('SELECT * FROM usuarios WHERE id=?').get(yo.id)) };
+});
+
 ruta('GET', '/api/buscar', ({ yo, url }) => {
     const t = String(url.searchParams.get('q') || '').trim().toLowerCase().replace(/[%_]/g, '');
     // 🔒 Privacidad: a una persona solo se la encuentra escribiendo su usuario COMPLETO (sin listas ni pistas)
@@ -356,7 +451,7 @@ ruta('GET', '/api/buscar', ({ yo, url }) => {
     // 🔎 También busca en los mensajes de mis chats (para el buscador de la app)
     const mensajes = q(`SELECT m.* FROM mensajes m JOIN miembros mi ON mi.chat_id = m.chat_id AND mi.usuario_id = ?
         WHERE m.borrado = 0 AND m.texto LIKE ? ORDER BY m.id DESC LIMIT 30`).all(yo.id, `%${t}%`).map(mensajeParaApp);
-    return { usuarios: exacto ? [publico(exacto)] : [], mensajes };
+    return { usuarios: exacto && sinBloqueo(yo.id,exacto.id) ? [contactoAutorizado(yo.id,exacto.id) ? publico(exacto) : {id:exacto.id,nombre:exacto.nombre,usuario:exacto.usuario,foto:null,avatar_protegido:exacto.foto?'/api/avatar-protegido/'+exacto.id:null}] : [], mensajes };
 });
 
 ruta('GET', '/api/chats', ({ yo }) => {
@@ -366,10 +461,77 @@ ruta('GET', '/api/chats', ({ yo }) => {
     return { chats };
 });
 
+// Solicitudes privadas: una solicitud inicial por pareja, sin abrir un chat hasta aceptar.
+db.exec(`CREATE TABLE IF NOT EXISTS solicitudes_mensaje (
+ id INTEGER PRIMARY KEY, de INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+ para INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, texto TEXT, audio TEXT,
+ estado TEXT NOT NULL DEFAULT 'pendiente', creado INTEGER NOT NULL, UNIQUE(de,para));`);
+function contactoAutorizado(a,b) {
+    return a===b || b===IA_ID || a===IA_ID || b===idBot() || a===idBot() ||
+        !!q('SELECT 1 FROM chats WHERE clave_privado=?').get([a,b].sort((x,y)=>x-y).join('-')) ||
+        !!q('SELECT 1 FROM contactos WHERE usuario_id=? AND contacto_id=?').get(a,b);
+}
+function sinBloqueo(a,b) {
+    return !q('SELECT 1 FROM bloqueos WHERE (usuario_id=? AND bloqueado_id=?) OR (usuario_id=? AND bloqueado_id=?)').get(a,b,b,a);
+}
+ruta('GET','/api/descubrir',({yo,url})=>{
+    const t=String(url.searchParams.get('q')||'').trim().slice(0,60);
+    const offset=Math.max(0,Math.min(100000,parseInt(url.searchParams.get('offset'),10)||0));
+    return {usuarios:q("SELECT id,nombre,usuario,foto FROM usuarios WHERE id!=? AND (nombre LIKE ? OR usuario LIKE ?) ORDER BY id LIMIT 50 OFFSET ?").all(yo.id,'%'+t+'%','%'+t+'%',offset).filter(u=>sinBloqueo(yo.id,u.id)).map(u=>{const contacto=contactoAutorizado(yo.id,u.id);return {id:u.id,nombre:u.nombre,usuario:u.usuario,contacto,foto:contacto?u.foto:null,avatar_protegido:!contacto&&u.foto?'/api/avatar-protegido/'+u.id:null};})};
+});
+ruta('POST','/api/solicitudes-mensaje',({yo,cuerpo})=>{
+    const para=Number(cuerpo.para);
+    if(!Number.isSafeInteger(para)||para===yo.id||!q('SELECT 1 FROM usuarios WHERE id=?').get(para)) falla(404,'Usuario no encontrado');
+    if(!sinBloqueo(yo.id,para)||contactoAutorizado(yo.id,para)) falla(403,'Solicitud no disponible');
+    if(q('SELECT 1 FROM solicitudes_mensaje WHERE (de=? AND para=?) OR (de=? AND para=? AND estado=?)').get(yo.id,para,para,yo.id,'pendiente')) falla(409,'Ya existe una solicitud');
+    if(q('SELECT COUNT(*) n FROM solicitudes_mensaje WHERE de=? AND creado>?').get(yo.id,ahora()-86400000).n>=10) falla(429,'Límite diario de solicitudes');
+    const t=String(cuerpo.texto||'').trim().slice(0,1000);
+    if(cuerpo.foto || cuerpo.archivo || cuerpo.foto_subida || cuerpo.archivo_subida || cuerpo.sticker) falla(400,'Solo texto o voz');
+    let audio=null;
+    if(cuerpo.audio){
+        const raw=String(cuerpo.audio);
+        if(raw.length>2800000) falla(400,'Audio demasiado largo');
+        const bytes=Buffer.from(raw,'base64');
+        const mp4=bytes.length>12 && bytes.toString('ascii',4,8)==='ftyp';
+        const ogg=bytes.length>4 && bytes.toString('ascii',0,4)==='OggS';
+        if(!mp4&&!ogg) falla(400,'Formato de voz no válido');
+        audio=JSON.stringify({datos:bytes.toString('base64'),ext:mp4?'m4a':'ogg',mime:mp4?'audio/mp4':'audio/ogg'});
+    }
+    if(!t&&!audio) falla(400,'Envía texto o voz');
+    const id=Number(q('INSERT INTO solicitudes_mensaje(de,para,texto,audio,creado) VALUES(?,?,?,?,?)').run(yo.id,para,t,audio,ahora()).lastInsertRowid);
+    avisar(para,{tipo:'solicitud_mensaje',id});
+    return {id};
+});
+ruta('GET','/api/solicitudes-mensaje',({yo})=>({solicitudes:q("SELECT s.id,s.de,s.para,s.texto,s.audio,s.estado,s.creado,u.nombre,u.usuario FROM solicitudes_mensaje s JOIN usuarios u ON u.id=s.de WHERE s.para=? AND s.estado='pendiente' ORDER BY s.id DESC").all(yo.id)}));
+ruta('POST','/api/solicitudes-mensaje/(\\d+)/resolver',({yo,params,cuerpo})=>{
+    const s=q("SELECT * FROM solicitudes_mensaje WHERE id=? AND para=? AND estado='pendiente'").get(Number(params[1]),yo.id);
+    if(!s) falla(404,'Solicitud no disponible');
+    if(typeof cuerpo.aceptar!=='boolean') falla(400,'Decisión inválida');
+    if(!cuerpo.aceptar){q("UPDATE solicitudes_mensaje SET estado='rechazada', audio=NULL WHERE id=?").run(s.id);return {ok:true};}
+    if(!sinBloqueo(s.de,s.para)) falla(403,'Existe un bloqueo');
+    const clave=[s.de,s.para].sort((a,b)=>a-b).join('-');
+    let chat=q('SELECT * FROM chats WHERE clave_privado=?').get(clave);
+    if(!chat){const id=q('INSERT INTO chats(tipo,clave_privado,creado_por,creado) VALUES(?,?,?,?)').run('privado',clave,s.de,ahora()).lastInsertRowid;for(const uid of [s.de,s.para])q('INSERT INTO miembros(chat_id,usuario_id,unido) VALUES(?,?,?)').run(id,uid,ahora());chat=q('SELECT * FROM chats WHERE id=?').get(id);}
+    for(const [a,b] of [[s.de,s.para],[s.para,s.de]])q('INSERT OR IGNORE INTO contactos(usuario_id,contacto_id,creado) VALUES(?,?,?)').run(a,b,ahora());
+    q("UPDATE solicitudes_mensaje SET estado='aceptada', audio=NULL WHERE id=?").run(s.id);
+    let arch=null;
+    if(s.audio){const a=JSON.parse(s.audio);const bytes=Buffer.from(a.datos,'base64');const url=aleatorio(18)+'.'+a.ext;fs.writeFileSync(path.join(ARCHIVOS,url),bytes);arch={url,nombre:'Nota de voz.'+a.ext,mime:a.mime,tipo:'voz',tam:bytes.length};}
+    guardarMensaje(chat.id,s.de,s.texto,null,0,null,arch);
+    return {chat:chatParaApp(chat,yo.id)};
+});
+
 ruta('POST', '/api/privado', ({ yo, cuerpo }) => {
     const otro = q('SELECT * FROM usuarios WHERE usuario = ?').get(String(cuerpo.usuario ?? '').trim().toLowerCase());
+    if (cuerpo.grupo_id != null) {
+        if (!Number.isSafeInteger(cuerpo.grupo_id) || !Number.isSafeInteger(cuerpo.usuario_id) ||
+            q('SELECT tipo FROM chats WHERE id=?').get(cuerpo.grupo_id)?.tipo !== 'grupo' ||
+            !miembro(cuerpo.grupo_id, yo.id) || !miembro(cuerpo.grupo_id, cuerpo.usuario_id))
+            falla(403, 'El contacto ya no está en el grupo');
+        if (otro?.id !== cuerpo.usuario_id) falla(409, 'El usuario cambió. Actualiza el grupo');
+    }
     if (!otro) falla(404, 'No existe ese usuario');
     if (otro.id === yo.id) falla(400, 'No puedes abrir un chat contigo mismo');
+    if (!sinBloqueo(yo.id,otro.id) || !contactoAutorizado(yo.id,otro.id)) falla(403,'Primero debes enviar una solicitud de mensaje');
     const clave = [yo.id, otro.id].sort((a, b) => a - b).join('-');
     let chat = q('SELECT * FROM chats WHERE clave_privado = ?').get(clave);
     if (!chat) {
@@ -437,6 +599,13 @@ ruta('GET', '/api/chats/(\\d+)', ({ yo, params }) => {
     return { chat: chatParaApp(chat, yo.id), miembros: gente, invitacion: chat.invitacion };
 });
 
+ruta('POST', '/api/chats/(\\\\d+)/racha', ({ yo, params, cuerpo }) => {
+    const chat=chatDe(params,yo); soloAdmin(chat,yo);
+    if(chat.tipo!=='grupo' || typeof cuerpo.activa!=='boolean') falla(400,'Ajuste de racha inválido');
+    q('INSERT INTO racha_config VALUES(?,?) ON CONFLICT(chat_id) DO UPDATE SET activa=excluded.activa').run(chat.id,cuerpo.activa?1:0);
+    return { racha: rachaGrupo(chat.id) };
+});
+
 ruta('GET', '/api/chats/(\\d+)/mensajes', ({ yo, params, url }) => {
     const chat = chatDe(params, yo);
     const antes = parseInt(url.searchParams.get('antes'), 10) || 0;
@@ -445,17 +614,20 @@ ruta('GET', '/api/chats/(\\d+)/mensajes', ({ yo, params, url }) => {
     if (despues) filas = q('SELECT * FROM mensajes WHERE chat_id = ? AND id > ? ORDER BY id LIMIT 200').all(chat.id, despues);
     else filas = q(`SELECT * FROM mensajes WHERE chat_id = ? ${antes ? 'AND id < ?' : ''} ORDER BY id DESC LIMIT 50`)
         .all(...(antes ? [chat.id, antes] : [chat.id])).reverse();
+    // Los grupos también confirman la entrega al recuperar mensajes por HTTP,
+    // incluso si el canal de eventos se desconectó. No implica que se hayan leído.
+    if (chat.tipo === 'grupo' && !antes && filas.length) {
+        const hasta = Math.max(...filas.map(m => m.id));
+        const cambio = q('UPDATE miembros SET entregado = MAX(entregado, ?) WHERE chat_id = ? AND usuario_id = ? AND entregado < ?')
+            .run(hasta, chat.id, yo.id, hasta);
+        if (cambio.changes) avisarChat(chat.id, { tipo: 'entregado', chat: chat.id, usuario: yo.id, hasta });
+    }
     return { mensajes: filas.map(mensajeParaApp) };
 });
 
 ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
     const chat = chatDe(params, yo);
-    if (chat.tipo === 'privado') {
-        const otro = q('SELECT usuario_id u FROM miembros WHERE chat_id = ? AND usuario_id != ?').get(chat.id, yo.id);
-        if (otro && q('SELECT 1 FROM bloqueos WHERE (usuario_id = ? AND bloqueado_id = ?) OR (usuario_id = ? AND bloqueado_id = ?)').get(yo.id, otro.u, otro.u, yo.id))
-            falla(403, 'No se puede enviar: hay un bloqueo en este chat');
-    }
-    if (chat.tipo === 'grupo' && chat.aj_enviar === 'admins' && !esAdmin(chat.id, yo.id)) falla(403, 'Solo los admins pueden enviar mensajes en este grupo');
+    comprobarEnvio(chat, yo);
     const t = String(cuerpo.texto ?? '').trim().slice(0, MAX_TEXTO);
     if (!t && !cuerpo.foto && !cuerpo.archivo && !cuerpo.foto_subida && !cuerpo.archivo_subida) falla(400, 'El mensaje está vacío');
     // 📤 Fotos y archivos que ya se subieron por /api/subir (sin base64: rápido y sin gastar memoria)
@@ -481,7 +653,9 @@ ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
     const respondeA = resp && q('SELECT id FROM mensajes WHERE id = ? AND chat_id = ?').get(resp, chat.id) ? resp : null;
     const m0 = guardarMensaje(chat.id, yo.id, t, foto, 0, respondeA, arch, cuerpo.sticker && foto ? 1 : 0, foto ? Math.min(2, Math.max(0, cuerpo.una_vez === true ? 1 : parseInt(cuerpo.una_vez, 10) || 0)) : 0);
     const m = m0;
+    // Enviar también confirma la lectura de los mensajes anteriores.
     q('UPDATE miembros SET leido = ? WHERE chat_id = ? AND usuario_id = ?').run(m.id, chat.id, yo.id);
+    avisarChat(chat.id, { tipo: 'leido', chat: chat.id, usuario: yo.id, hasta: m.id });
     if (chat.tipo === 'privado' && q('SELECT 1 FROM miembros WHERE chat_id = ? AND usuario_id = ?').get(chat.id, IA_ID)) responderIA(chat.id);
     return { mensaje: m };
 });
@@ -513,7 +687,7 @@ const BOT_ID = (() => {
     guardarAjuste('bot_id', id);
     return id;
 })();
-const BOT_USUARIO = q('SELECT usuario FROM usuarios WHERE id = ?').get(BOT_ID).usuario;
+const usuarioBot = () => q('SELECT usuario FROM usuarios WHERE id = ?').get(BOT_ID).usuario;
 // El bot se llama "Asuna Bot" (antes salía "Bot Camaleón"); el owner lo puede cambiar en el panel 👑
 q("UPDATE usuarios SET nombre = 'Asuna Bot 🤖' WHERE id = ? AND nombre = 'Bot Camaleón 🤖'").run(BOT_ID);
 ruta('POST', '/api/owner/bot/nombre', ({ yo, cuerpo }) => {
@@ -521,6 +695,22 @@ ruta('POST', '/api/owner/bot/nombre', ({ yo, cuerpo }) => {
     const nombre = texto(cuerpo.nombre, 1, 40, 'Nombre');
     q('UPDATE usuarios SET nombre = ? WHERE id = ?').run(nombre, BOT_ID);
     return { ok: true, nombre };
+});
+ruta('POST', '/api/owner/bot/perfil', ({ yo, cuerpo }) => {
+    soloOwner(yo);
+    const actual = q('SELECT * FROM usuarios WHERE id = ?').get(BOT_ID);
+    const nombre = cuerpo.nombre == null ? actual.nombre : texto(cuerpo.nombre, 1, 40, 'Nombre');
+    const usuario = cuerpo.usuario == null ? actual.usuario : texto(cuerpo.usuario, 3, 20, 'Usuario').toLowerCase();
+    if (usuario !== actual.usuario) {
+        if (!/^[a-z0-9_.]+$/.test(usuario) || usuario === 'todos' || usuario.startsWith('eliminada_') || pareceTelefono(usuario) || usuario.endsWith('.')) falla(400, 'Usuario reservado o inválido');
+        if (q('SELECT 1 FROM usuarios WHERE usuario = ? AND id <> ?').get(usuario, BOT_ID)) falla(409, 'Ese usuario ya existe');
+    }
+    const clave = cuerpo.clave == null ? null : String(cuerpo.clave);
+    if (clave !== null && (clave.length < 8 || clave.length > 128)) falla(400, 'Contraseña: entre 8 y 128 caracteres');
+    const hash = clave === null ? actual.clave : cifrarClave(clave);
+    const foto = cuerpo.foto == null ? actual.foto : guardarFoto(cuerpo.foto);
+    q('UPDATE usuarios SET nombre=?, usuario=?, clave=?, foto=? WHERE id=?').run(nombre, usuario, hash, foto, BOT_ID);
+    return { ok: true, nombre, usuario, foto };
 });
 const codigosBot = new Map();   // código → vence (ms)
 ruta('POST', '/api/owner/bot/codigo', ({ yo }) => {
@@ -531,8 +721,8 @@ ruta('POST', '/api/owner/bot/codigo', ({ yo }) => {
 });
 ruta('GET', '/api/owner/bot', ({ yo }) => {
     soloOwner(yo);
-    return { vinculado: !!q('SELECT 1 FROM sesiones WHERE usuario_id = ?').get(BOT_ID), conectado: conexiones.has(BOT_ID), usuario: BOT_USUARIO,
-        nombre: q('SELECT nombre FROM usuarios WHERE id = ?').get(BOT_ID)?.nombre };
+    return { vinculado: !!q('SELECT 1 FROM sesiones WHERE usuario_id = ?').get(BOT_ID), conectado: conexiones.has(BOT_ID), usuario: usuarioBot(),
+        nombre: q('SELECT nombre FROM usuarios WHERE id = ?').get(BOT_ID)?.nombre, foto: q('SELECT foto FROM usuarios WHERE id = ?').get(BOT_ID)?.foto };
 });
 ruta('POST', '/api/owner/bot/desvincular', ({ yo }) => {
     soloOwner(yo);
@@ -547,7 +737,7 @@ ruta('POST', '/api/bot/vincular', ({ cuerpo, ip }) => {
     q('DELETE FROM sesiones WHERE usuario_id = ?').run(BOT_ID);   // solo un bot vinculado a la vez
     const token = aleatorio();
     q('INSERT INTO sesiones (token, usuario_id, creado) VALUES (?,?,?)').run(token, BOT_ID, ahora());
-    return { token, bot: { id: BOT_ID, usuario: BOT_USUARIO } };
+    return { token, bot: { id: BOT_ID, usuario: usuarioBot() } };
 }, true);
 function soloBot(yo) { if (yo.id !== BOT_ID) falla(403, 'Solo para el bot'); }
 // 👑 El bot avisa cuál cuenta es la del Owner (por su número de WhatsApp): esa queda con la corona y el chulito
@@ -710,6 +900,78 @@ function servidoresICE(uid) {
     }
     return l;
 }
+// Group call signaling, isolated from private calls. Rooms expire without heartbeats.
+const salasGrupo = new Map();
+function quitarParticipante(sala, id) {
+    sala.gente.delete(id);
+    for (const participante of sala.gente.values()) {
+        participante.cola = participante.cola?.filter(s => s.de !== id);
+    }
+}
+// Libera también las señales de salas abandonadas sin una petición de salida.
+setInterval(() => {
+    const limite = Date.now() - 60000;
+    for (const [chat, sala] of salasGrupo) {
+        for (const [id, participante] of sala.gente) {
+            if (participante.ultimo < limite) quitarParticipante(sala, id);
+        }
+        if (!sala.gente.size) salasGrupo.delete(chat);
+    }
+}, 30000).unref();
+
+function salaGrupo(chatId, uid) {
+    const chat = q("SELECT * FROM chats WHERE id=? AND tipo='grupo'").get(chatId);
+    if (!chat || !miembro(chatId, uid)) falla(403, 'No perteneces al grupo');
+    let sala = salasGrupo.get(chatId);
+    if (sala) {
+        for (const [id, t] of sala.gente) if (Date.now()-t.ultimo > 60000 || !miembro(chatId,id)) quitarParticipante(sala,id);
+        if (!sala.gente.size) { salasGrupo.delete(chatId); sala = null; }
+    }
+    return sala;
+}
+ruta('POST', '/api/grupollamada/unir', ({yo,cuerpo}) => {
+    const chatId = Number(cuerpo.chat);
+    let sala = salaGrupo(chatId,yo.id);
+    if (!sala) { sala = {video: !!cuerpo.video, gente: new Map(), secuencia: 0, id: crypto.randomUUID()}; salasGrupo.set(chatId,sala); }
+    if (!sala.gente.has(yo.id) && sala.gente.size >= 8) falla(409,'Llamada llena');
+    if (sala.gente.has(yo.id)) quitarParticipante(sala, yo.id);
+    sala.gente.set(yo.id, {ultimo: Date.now(), cola: cuerpo.confirmar === true ? [] : null});
+    return {id:sala.id, video:sala.video, participantes:[...sala.gente.keys()], ice:servidoresICE(yo.id)};
+});
+ruta('POST', '/api/grupollamada/estado', ({yo,cuerpo}) => {
+    const sala = salaGrupo(Number(cuerpo.chat),yo.id);
+    if (!sala) return {activa:false};
+    const participante = sala.gente.get(yo.id);
+    if (cuerpo.id === sala.id && participante) {
+        participante.ultimo = Date.now();
+        if (participante.cola) {
+            const recibido = Number.isSafeInteger(cuerpo.recibido) ? cuerpo.recibido : 0;
+            participante.cola = participante.cola.filter(s => s.numero > recibido);
+            return {activa:true,id:sala.id,video:sala.video,participantes:[...sala.gente.keys()],senales:participante.cola};
+        }
+    }
+    return {activa:true,id:sala.id,video:sala.video,participantes:[...sala.gente.keys()]};
+});
+ruta('POST', '/api/grupollamada/senal', ({yo,cuerpo}) => {
+    const chat = Number(cuerpo.chat), para = Number(cuerpo.para), sala = salaGrupo(chat,yo.id);
+    if (!sala || sala.id !== cuerpo.id || !sala.gente.has(yo.id) || !sala.gente.has(para) || para === yo.id) falla(403,'Participante no disponible');
+    if (!cuerpo.datos || JSON.stringify(cuerpo.datos).length > 100000) falla(400,'Señal inválida');
+    // Los clientes anteriores siguen recibiendo las señales por SSE.
+    const cola = sala.gente.get(para).cola;
+    if (cola) {
+        if (cola.length >= 256 || JSON.stringify(cola).length > 512000) falla(429,'Demasiadas señales pendientes');
+        cola.push({numero: ++sala.secuencia, de:yo.id, datos:cuerpo.datos});
+    } else avisar(para,{tipo:'senal_grupo',chat,sala:sala.id,de:yo.id,datos:cuerpo.datos});
+    return {ok:true};
+});
+ruta('POST', '/api/grupollamada/salir', ({yo,cuerpo}) => {
+    const chat = Number(cuerpo.chat), sala = salaGrupo(chat,yo.id);
+    if (sala && sala.id === cuerpo.id) {
+        quitarParticipante(sala, yo.id);
+        if (!sala.gente.size) salasGrupo.delete(chat);
+    }
+    return {ok:true};
+});
 const llamadaMia = (params, yo) => {
     const l = q('SELECT * FROM llamadas WHERE id = ?').get(parseInt(params[1], 10) || 0);
     if (!l || (l.de !== yo.id && l.para !== yo.id)) falla(404, 'Esa llamada no existe');
@@ -718,14 +980,15 @@ const llamadaMia = (params, yo) => {
 ruta('POST', '/api/llamadas', ({ yo, cuerpo }) => {
     const para = q('SELECT * FROM usuarios WHERE id = ?').get(parseInt(cuerpo.para, 10) || 0);
     if (!para || para.id === yo.id) falla(404, 'No encontré a quién llamar');
+    if (!contactoAutorizado(yo.id, para.id)) falla(403, 'Primero debe aceptar tu solicitud');
     if (para.id === IA_ID) falla(400, 'Asuna IA todavía no contesta llamadas');
     if (q('SELECT 1 FROM bloqueos WHERE (usuario_id = ? AND bloqueado_id = ?) OR (usuario_id = ? AND bloqueado_id = ?)').get(yo.id, para.id, para.id, yo.id))
         falla(403, 'No se puede llamar: hay un bloqueo');
     const video = cuerpo.video ? 1 : 0;
     const id = Number(q('INSERT INTO llamadas (de, para, video, creado) VALUES (?,?,?,?)').run(yo.id, para.id, video, ahora()).lastInsertRowid);
-    if (!enLinea(para.id)) q("UPDATE llamadas SET estado = 'perdida' WHERE id = ?").run(id);
+    if (!conexiones.has(para.id) && para.id !== IA_ID) q("UPDATE llamadas SET estado = 'perdida' WHERE id = ?").run(id);
     else avisar(para.id, { tipo: 'llamada_entrante', llamada: id, video: !!video, de: publico(yo) });
-    return { llamada: { id, video: !!video, enLinea: enLinea(para.id) }, ice: servidoresICE(yo.id) };
+    return { llamada: { id, video: !!video, enLinea: conexiones.has(para.id) || para.id === IA_ID }, ice: servidoresICE(yo.id) };
 });
 ruta('POST', '/api/llamadas/(\\d+)/contestar', ({ yo, params }) => {
     const { l, otro } = llamadaMia(params, yo);
@@ -909,7 +1172,8 @@ ruta('POST', '/api/bloquear', ({ yo, cuerpo }) => {
 ruta('POST', '/api/chats/(\\d+)/leido', ({ yo, params }) => {
     const chat = chatDe(params, yo);
     const ultimo = q('SELECT MAX(id) id FROM mensajes WHERE chat_id = ?').get(chat.id).id || 0;
-    q('UPDATE miembros SET leido = ? WHERE chat_id = ? AND usuario_id = ?').run(ultimo, chat.id, yo.id);
+    const cambio = q('UPDATE miembros SET leido = ? WHERE chat_id = ? AND usuario_id = ? AND leido < ?').run(ultimo, chat.id, yo.id, ultimo);
+    if (!cambio.changes) return { ok: true };
     avisarChat(chat.id, { tipo: 'leido', chat: chat.id, usuario: yo.id, hasta: ultimo });
     return { ok: true };
 });
@@ -1039,12 +1303,38 @@ ruta('POST', '/api/chats/(\\d+)/escribiendo', ({ yo, params }) => {
     return { ok: true };
 });
 
-// 🗑️ Borrar un mensaje para todos (el que lo mandó, o un admin del grupo)
+// Al editar se aplican las mismas restricciones que al enviar.
+function comprobarEnvio(chat, yo) {
+    if (chat.tipo === 'privado') {
+        const otro = q('SELECT usuario_id u FROM miembros WHERE chat_id = ? AND usuario_id != ?').get(chat.id, yo.id);
+        if (otro && q('SELECT 1 FROM bloqueos WHERE (usuario_id = ? AND bloqueado_id = ?) OR (usuario_id = ? AND bloqueado_id = ?)').get(yo.id, otro.u, otro.u, yo.id))
+            falla(403, 'No se puede enviar: hay un bloqueo en este chat');
+    }
+    if (chat.tipo === 'grupo' && chat.aj_enviar === 'admins' && !esAdmin(chat.id, yo.id)) falla(403, 'Solo los admins pueden enviar mensajes en este grupo');
+}
+
+ruta('POST', '/api/mensajes/(\\d+)/editar', ({ yo, params, cuerpo }) => {
+    const m = q('SELECT * FROM mensajes WHERE id=?').get(Number(params[1]));
+    if (!m || !miembro(m.chat_id, yo.id) || m.borrado || m.sistema) falla(404, 'Mensaje no disponible');
+    if (m.usuario_id !== yo.id) falla(403, 'Solo puedes editar tus mensajes');
+    if (m.sticker || m.una_vez) falla(400, 'Este mensaje no se puede editar');
+    comprobarEnvio(q('SELECT * FROM chats WHERE id=?').get(m.chat_id), yo);
+    const nuevo = texto(cuerpo.texto, 1, MAX_TEXTO, 'Mensaje');
+    q('UPDATE mensajes SET texto=?, editado=?, menciones=? WHERE id=?')
+        .run(nuevo, Math.max(ahora(), (m.editado || 0) + 1), menciones(m.chat_id, yo.id, nuevo), m.id);
+    const mensaje = mensajeParaApp(q('SELECT * FROM mensajes WHERE id=?').get(m.id));
+    avisarChat(m.chat_id, { tipo: 'editado', chat: m.chat_id, mensaje });
+    return { mensaje };
+});
+
 ruta('POST', '/api/mensajes/(\\d+)/borrar', ({ yo, params }) => {
     const m = q('SELECT * FROM mensajes WHERE id = ?').get(parseInt(params[1], 10) || 0);
     if (!m || !miembro(m.chat_id, yo.id) || m.sistema) falla(404, 'Ese mensaje no existe');
-    if (m.usuario_id !== yo.id && !esAdmin(m.chat_id, yo.id)) falla(403, 'Solo puedes borrar tus mensajes');
-    q('UPDATE mensajes SET borrado = 1, texto = NULL, foto = NULL, archivo = NULL WHERE id = ?').run(m.id);
+    if (m.usuario_id !== yo.id) {
+        const grupo = q('SELECT tipo FROM chats WHERE id=?').get(m.chat_id).tipo === 'grupo';
+        if (!grupo || !esAdmin(m.chat_id, yo.id)) falla(403, 'Solo puedes borrar tus mensajes');
+    }
+    q('UPDATE mensajes SET borrado = 1, menciones = NULL, texto = NULL, foto = NULL, archivo = NULL WHERE id = ?').run(m.id);
     borrarFoto(m.foto);
     if (m.archivo) fs.rm(path.join(ARCHIVOS, m.archivo), { force: true }, () => {});
     avisarChat(m.chat_id, { tipo: 'borrado', chat: m.chat_id, id: m.id });
@@ -1055,7 +1345,22 @@ ruta('POST', '/api/mensajes/(\\d+)/borrar', ({ yo, params }) => {
 ruta('POST', '/api/mensajes/(\\d+)/reaccion', ({ yo, params, cuerpo }) => {
     const m = q('SELECT * FROM mensajes WHERE id = ?').get(parseInt(params[1], 10) || 0);
     if (!m || !miembro(m.chat_id, yo.id) || m.sistema || m.borrado) falla(404, 'Ese mensaje no existe');
-    const emoji = String(cuerpo.emoji ?? '').trim().slice(0, 16);
+    let entrada = String(cuerpo.emoji ?? '').trim();
+    let nueva = false;
+    if (cuerpo.foto_subida) {
+        const f = tomarSubida(cuerpo.foto_subida, yo, 'foto');
+        const a = cuerpo.archivo_subida ? tomarSubida(cuerpo.archivo_subida, yo, 'archivo') : null;
+        entrada = 'sticker:local:' + f.url + (a ? '|' + a.url : '');
+        nueva = true;
+    }
+    const personalizado = entrada.match(/^sticker:local:([A-Za-z0-9_-]{1,128}\.(?:jpg|png|webp))(?:\|([A-Za-z0-9_-]{1,128}\.[A-Za-z0-9]{1,8}))?$/);
+    if (entrada.startsWith('sticker:local:') && (!personalizado || !fs.existsSync(path.join(FOTOS, personalizado[1])) || (personalizado[2] && !fs.existsSync(path.join(ARCHIVOS, personalizado[2]))))) falla(400, 'Sticker no disponible');
+    if (personalizado?.[2] && !nueva) {
+        const permitido = q('SELECT 1 FROM mensajes WHERE foto = ? AND archivo = ? AND borrado = 0 AND chat_id IN (SELECT chat_id FROM miembros WHERE usuario_id = ?)').get(personalizado[1], personalizado[2], yo.id)
+            || q('SELECT 1 FROM reacciones r JOIN mensajes m ON m.id = r.mensaje_id JOIN miembros b ON b.chat_id = m.chat_id WHERE r.emoji = ? AND b.usuario_id = ? AND m.borrado = 0').get(entrada, yo.id);
+        if (!permitido) falla(403, 'Audio del sticker no disponible');
+    }
+    const emoji = personalizado ? entrada : entrada.slice(0, 16);
     const ya = q('SELECT emoji FROM reacciones WHERE mensaje_id = ? AND usuario_id = ?').get(m.id, yo.id);
     if (!emoji || ya?.emoji === emoji) q('DELETE FROM reacciones WHERE mensaje_id = ? AND usuario_id = ?').run(m.id, yo.id);
     else q('INSERT OR REPLACE INTO reacciones (mensaje_id, usuario_id, emoji) VALUES (?,?,?)').run(m.id, yo.id, emoji);
@@ -1081,6 +1386,8 @@ function musicaValida(m) {
     const url = (x) => typeof x === 'string' && /^https:\/\/[^\s]{1,400}$/.test(x) ? x : null;
     const audio = url(m.audio); if (!audio) return null;
     return JSON.stringify({ titulo: String(m.titulo ?? '').slice(0, 120), artista: String(m.artista ?? '').slice(0, 120),
+        ...(Number.isFinite(m.x) && Number.isFinite(m.y) ?
+            { x: Math.max(0, Math.min(1, m.x)), y: Math.max(0, Math.min(1, m.y)) } : {}),
         portada: url(m.portada), audio, duracion: Math.max(0, Math.min(3600, parseInt(m.duracion, 10) || 0)),
         inicio: Math.max(0, Math.min(3600, parseInt(m.inicio, 10) || 0)) });
 }
@@ -1109,13 +1416,16 @@ ruta('POST', '/api/chats/(\\d+)/foto', ({ yo, params, cuerpo }) => {
 });
 
 // 📸 Estados / instantáneas (duran 24 horas, los ven las personas con las que compartes un chat)
+if (!q('PRAGMA table_info(estados)').all().some(c=>c.name==='video')) db.exec('ALTER TABLE estados ADD COLUMN video TEXT');
 ruta('POST', '/api/estados', ({ yo, cuerpo }) => {
-    const t = String(cuerpo.texto ?? '').trim().slice(0, 300);
+    const t = String(cuerpo.texto ?? '').trim();
+    if ([...t].length > 300) falla(400,'Máximo 300 caracteres');
     const musica = musicaValida(cuerpo.musica);
-    if (!t && !cuerpo.foto && !musica) falla(400, 'El estado está vacío');
+    if (!t && !cuerpo.foto && !musica && !cuerpo.video_subida) falla(400, 'El estado está vacío');
     const color = /^#[0-9a-fA-F]{6}$/.test(cuerpo.color || '') ? cuerpo.color : '#1A1A1A';
     const foto = cuerpo.foto ? guardarFoto(cuerpo.foto) : null;
-    const r = q('INSERT INTO estados (usuario_id, foto, texto, color, creado, musica) VALUES (?,?,?,?,?,?)').run(yo.id, foto, t, color, ahora(), musica);
+    const video=cuerpo.video_subida ? tomarSubida(cuerpo.video_subida,yo,'archivo').url : null;
+    const r = q('INSERT INTO estados (usuario_id, foto, texto, color, creado, musica, video) VALUES (?,?,?,?,?,?,?)').run(yo.id, foto, t, color, ahora(), musica,video);
     for (const uid of contactosDe(yo.id)) avisar(uid, { tipo: 'estado', usuario: yo.id });
     return { id: Number(r.lastInsertRowid) };
 });
@@ -1127,7 +1437,7 @@ ruta('GET', '/api/estados', ({ yo }) => {
         if (!est.length) continue;
         const u = q('SELECT * FROM usuarios WHERE id = ?').get(uid);
         lista.push({ usuario: publico(u), mio: uid === yo.id, estados: est.map(e => ({
-            id: e.id, foto: e.foto, texto: e.texto || '', color: e.color, creado: e.creado, musica: leerMusica(e.musica), oculto: !!e.oculto,
+            id: e.id, video:e.video?'/archivos/'+e.video:'', foto: e.foto, texto: e.texto || '', color: e.color, creado: e.creado, musica: leerMusica(e.musica), oculto: !!e.oculto,
             visto: !!q('SELECT 1 FROM vistas WHERE estado_id = ? AND usuario_id = ?').get(e.id, yo.id),
             vistas: uid === yo.id ? q('SELECT u.nombre FROM vistas v JOIN usuarios u ON u.id = v.usuario_id WHERE v.estado_id = ? ORDER BY v.creado DESC').all(e.id).map(v => v.nombre) : undefined,
             // 👁 Quién lo vio, con foto, hora y su reacción (solo para el dueño)
@@ -1195,6 +1505,7 @@ ruta('POST', '/api/contactos', ({ yo, cuerpo }) => {
         : q('SELECT * FROM usuarios WHERE usuario = ?').get(dato.toLowerCase().replace(/^@/, ''));
     if (!otro) falla(404, pareceTelefono(dato) ? 'Ese número no tiene AsunaChat todavía' : 'No existe ese usuario');
     if (otro.id === yo.id) falla(400, 'No puedes agregarte a ti mismo');
+    if (!sinBloqueo(yo.id, otro.id) || !contactoAutorizado(yo.id, otro.id)) falla(403, 'Primero debe aceptar tu solicitud');
     const alias = String(cuerpo.nombre ?? '').trim().slice(0, 50) || null;
     q('INSERT INTO contactos (usuario_id, contacto_id, nombre, creado) VALUES (?,?,?,?) ON CONFLICT(usuario_id, contacto_id) DO UPDATE SET nombre = excluded.nombre').run(yo.id, otro.id, alias, ahora());
     return { contacto: { ...publico(otro), alias } };
@@ -1207,8 +1518,9 @@ ruta('POST', '/api/contactos/(\\d+)/borrar', ({ yo, params }) => {
 ruta('POST', '/api/estados/(\\d+)/editar', ({ yo, params, cuerpo }) => {
     const e = q('SELECT * FROM estados WHERE id = ? AND usuario_id = ?').get(parseInt(params[1], 10) || 0, yo.id);
     if (!e) falla(404, 'Ese estado no existe');
-    const texto = cuerpo.texto === undefined ? e.texto : String(cuerpo.texto).trim().slice(0, 300);
-    if (!texto && !e.foto && !e.musica) falla(400, 'El estado quedaría vacío');
+    const texto = cuerpo.texto === undefined ? e.texto : String(cuerpo.texto).trim();
+    if ([...texto].length > 300) falla(400, 'Máximo 300 caracteres');
+    if (!texto && !e.foto && !e.musica && !e.video) falla(400, 'El estado quedaría vacío');
     const oculto = cuerpo.oculto === undefined ? e.oculto : (cuerpo.oculto ? 1 : 0);
     q('UPDATE estados SET texto = ?, oculto = ? WHERE id = ?').run(texto, oculto, e.id);
     return { ok: true, texto, oculto: !!oculto };
@@ -1216,15 +1528,23 @@ ruta('POST', '/api/estados/(\\d+)/editar', ({ yo, params, cuerpo }) => {
 ruta('POST', '/api/estados/(\\d+)/borrar', ({ yo, params }) => {
     const e = q('SELECT * FROM estados WHERE id = ? AND usuario_id = ?').get(parseInt(params[1], 10) || 0, yo.id);
     if (!e) falla(404, 'Ese estado no existe');
-    q('DELETE FROM estados WHERE id = ?').run(e.id); borrarFoto(e.foto);
+    q('DELETE FROM estados WHERE id = ?').run(e.id); limpiarInst(e);
     return { ok: true };
 });
 // ---------- 📸 Instantáneas (como Instagram): foto rápida, sin editar, se borra al verla y dura 24 h ----------
-const instParaApp = (i) => ({ id: i.id, foto: i.foto, texto: i.texto || '', creado: i.creado, audiencia: i.audiencia || 'amigos' });
+require('./espacios')({db,q,ruta,falla,esAdmin,miembro,avisar,tomarSubida,ahora});
+if (!q('PRAGMA table_info(instantaneas)').all().some(c=>c.name==='video')) db.exec('ALTER TABLE instantaneas ADD COLUMN video TEXT');
+function limpiarInst(i) {
+    borrarFoto(i.foto);
+    if (i.video) fs.rm(path.join(ARCHIVOS,i.video),{force:true},()=>{});
+}
+const instParaApp = (i) => ({ video:i.video ? '/archivos/'+i.video : '', id: i.id, foto: i.foto, texto: i.texto || '', creado: i.creado, audiencia: i.audiencia || 'amigos' });
 ruta('POST', '/api/instantaneas', ({ yo, cuerpo }) => {
-    const foto = cuerpo.foto_subida ? tomarSubida(cuerpo.foto_subida, yo, 'foto').url : guardarFoto(cuerpo.foto);
+    if (cuerpo.video_subida && !(Number(cuerpo.duracion)>0 && Number(cuerpo.duracion)<=6000)) falla(400,'Máximo 6 segundos');
+    const video = cuerpo.video_subida ? tomarSubida(cuerpo.video_subida,yo,'archivo').url : null;
+    const foto = video ? '' : cuerpo.foto_subida ? tomarSubida(cuerpo.foto_subida, yo, 'foto').url : guardarFoto(cuerpo.foto);
     const audiencia = cuerpo.audiencia === 'contactos' ? 'contactos' : 'amigos';
-    const r = q('INSERT INTO instantaneas (usuario_id, foto, texto, creado, audiencia) VALUES (?,?,?,?,?)').run(yo.id, foto, String(cuerpo.texto ?? '').trim().slice(0, 80) || null, ahora(), audiencia);
+    const r = q('INSERT INTO instantaneas (usuario_id, foto, texto, creado, audiencia, video) VALUES (?,?,?,?,?,?)').run(yo.id, foto, String(cuerpo.texto ?? '').trim().slice(0, 80) || null, ahora(), audiencia, video);
     const nueva = q('SELECT * FROM instantaneas WHERE id = ?').get(r.lastInsertRowid);
     for (const uid of contactosDe(yo.id)) if (puedeVerInst(nueva, uid)) avisar(uid, { tipo: 'instantanea', de: yo.id });
     return { instantanea: instParaApp(q('SELECT * FROM instantaneas WHERE id = ?').get(r.lastInsertRowid)) };
@@ -1262,16 +1582,16 @@ ruta('POST', '/api/instantaneas/(\\d+)/responder', ({ yo, params, cuerpo }) => {
 ruta('POST', '/api/instantaneas/(\\d+)/borrar', ({ yo, params }) => {
     const i = q('SELECT * FROM instantaneas WHERE id = ? AND usuario_id = ?').get(parseInt(params[1], 10) || 0, yo.id);
     if (!i) falla(404, 'Esa instantánea no existe');
-    q('DELETE FROM instantaneas WHERE id = ?').run(i.id); borrarFoto(i.foto);
+    q('DELETE FROM instantaneas WHERE id = ?').run(i.id); limpiarInst(i);
     return { ok: true };
 });
 
 // Cada hora se borran los estados de más de 24 h (y sus fotos)
 setInterval(() => {
-    for (const e of q('SELECT * FROM estados WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM estados WHERE id = ?').run(e.id); borrarFoto(e.foto); }
+    for (const e of q('SELECT * FROM estados WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM estados WHERE id = ?').run(e.id); limpiarInst(e); }
     for (const u of q('SELECT id, instantanea FROM usuarios WHERE instantanea IS NOT NULL AND instantanea_creado < ?').all(ahora() - DIA)) {
         q('UPDATE usuarios SET instantanea = NULL WHERE id = ?').run(u.id); borrarFoto(u.instantanea); }
-    for (const i of q('SELECT * FROM instantaneas WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM instantaneas WHERE id = ?').run(i.id); borrarFoto(i.foto); }
+    for (const i of q('SELECT * FROM instantaneas WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM instantaneas WHERE id = ?').run(i.id); limpiarInst(i); }
 }, 60 * 60 * 1000).unref();
 
 // ---------- 🌐 Servidor HTTP ----------
@@ -1317,8 +1637,13 @@ function recibirSubida(req, res, url, yo) {
             let final = temporal;
             if (tipo === 'foto') {
                 const jpg = primeros[0] === 0xff && primeros[1] === 0xd8, png = primeros[0] === 0x89 && primeros[1] === 0x50;
-                if (!jpg && !png) { fs.rm(destino, { force: true }, () => {}); return responder(res, 400, { error: 'Solo fotos JPG o PNG' }); }
-                final = temporal.replace(/\.tmp$/, jpg ? '.jpg' : '.png');
+                const cabecera = Buffer.alloc(12);
+                const fd = fs.openSync(destino, 'r');
+                let leidos;
+                try { leidos = fs.readSync(fd, cabecera, 0, 12, 0); } finally { fs.closeSync(fd); }
+                const webp = leidos === 12 && cabecera.toString('ascii', 0, 4) === 'RIFF' && cabecera.toString('ascii', 8, 12) === 'WEBP';
+                if (!jpg && !png && !webp) { fs.rm(destino, { force: true }, () => {}); return responder(res, 400, { error: 'Solo fotos JPG, PNG o WEBP' }); }
+                final = temporal.replace(/\.tmp$/, jpg ? '.jpg' : png ? '.png' : '.webp');
                 fs.renameSync(destino, path.join(dir, final));
             }
             const id = aleatorio(24);
@@ -1345,12 +1670,28 @@ const servidor = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     const ip = req.socket.remoteAddress || '';
     try {
+        const avatar = url.pathname.match(/^\/api\/avatar-protegido\/(\d+)$/);
+        if(req.method==='GET' && avatar){
+            const yo=usuarioDelToken((req.headers.authorization||'').replace(/^Bearer\s+/i,''));
+            if(!yo)return responder(res,401,{error:'Sesión requerida'});
+            const u=q('SELECT id,foto FROM usuarios WHERE id=?').get(Number(avatar[1]));
+            if(!u||!sinBloqueo(yo.id,u.id)||!u.foto||!(/^[A-Za-z0-9_-]+\.(jpg|png|webp)$/).test(u.foto))return responder(res,404,{error:'No disponible'});
+            const archivo=path.join(FOTOS,u.foto);
+            if(!fs.existsSync(archivo))return responder(res,404,{error:'No disponible'});
+            res.writeHead(200,{'Content-Type':u.foto.endsWith('.png')?'image/png':u.foto.endsWith('.webp')?'image/webp':'image/jpeg','Cache-Control':'private, no-store'});
+            return fs.createReadStream(archivo).pipe(res);
+        }
         // 🖼️ Fotos: nombre aleatorio largo (imposible de adivinar)
         const foto = url.pathname.match(/^\/fotos\/([A-Za-z0-9_-]+\.(jpg|png|webp))$/);
         if (req.method === 'GET' && foto) {
+            const perfil=q('SELECT id FROM usuarios WHERE foto=?').get(foto[1]);
+            if(perfil){
+                const yo=usuarioDelToken((req.headers.authorization||'').replace(/^Bearer\s+/i,''));
+                if(!yo||!sinBloqueo(yo.id,perfil.id)||!contactoAutorizado(yo.id,perfil.id))return responder(res,403,{error:'Foto de perfil protegida'});
+            }
             const archivo = path.join(FOTOS, foto[1]);
             if (!fs.existsSync(archivo)) return responder(res, 404, { error: 'No existe' });
-            res.writeHead(200, { 'Content-Type': foto[2] === 'png' ? 'image/png' : foto[2] === 'webp' ? 'image/webp' : 'image/jpeg', 'Cache-Control': 'public, max-age=31536000' });
+            res.writeHead(200, { 'Content-Type': foto[2] === 'png' ? 'image/png' : foto[2] === 'webp' ? 'image/webp' : 'image/jpeg', 'Cache-Control': perfil ? 'private, no-store' : 'public, max-age=31536000' });
             return fs.createReadStream(archivo).pipe(res);
         }
         // 📎 Archivos (videos, audios, documentos): también con nombre aleatorio imposible de adivinar
@@ -1380,15 +1721,15 @@ const servidor = http.createServer(async (req, res) => {
             const llega = !conexiones.has(yo.id);
             if (llega) conexiones.set(yo.id, new Set());
             conexiones.get(yo.id).add(res);
-            if (llega) for (const uid of contactosDe(yo.id)) avisar(uid, { tipo: 'presencia', usuario: yo.id, enLinea: true });
+
+            for(const aviso of q("SELECT e.id,e.nombre,e.tipo seccion,a.post FROM avisos_espacio a JOIN espacios e ON e.id=a.espacio WHERE a.uid=? ORDER BY a.post DESC LIMIT 50").all(yo.id))
+                res.write("data: "+JSON.stringify({tipo:"publicacion",...aviso})+"\n\n");
             marcarEntregado(yo.id);
             req.on('close', () => {
                 const s = conexiones.get(yo.id); s?.delete(res);
                 if (s && !s.size) {
                     conexiones.delete(yo.id);
-                    const t = ahora();
-                    q('UPDATE usuarios SET ultima_vez = ? WHERE id = ?').run(t, yo.id);
-                    for (const uid of contactosDe(yo.id)) avisar(uid, { tipo: 'presencia', usuario: yo.id, enLinea: false, ultimaVez: t });
+                    cambiarPresencia(yo.id, false);
                 }
             });
             return;

@@ -31,6 +31,7 @@ object Actualizador {
         repeat(5) { // GitHub redirige a otro servidor para las descargas
             val con = URL(direccion).openConnection() as HttpURLConnection
             con.instanceFollowRedirects = false
+            con.useCaches = false
             con.connectTimeout = 15000
             con.readTimeout = timeoutLectura
             val codigo = con.responseCode
@@ -45,53 +46,121 @@ object Actualizador {
         throw IllegalStateException("demasiadas redirecciones")
     }
 
-    /** El APK que le sirve a este celular (más liviano); si no se sabe, el universal. */
-    private fun archivoApk(): String {
-        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull { it in listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86") }
-        return if (abi != null && BuildConfig.VERSION_CODE > 0) "asunachat-$abi.apk" else "asunachat.apk"
+    private val revisando = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val descargando = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun archivoPendiente(c: android.content.Context) = File(c.filesDir, "actualizacion-pendiente.apk")
+
+    private fun versionApk(c: android.content.Context, f: File): Int {
+        @Suppress("DEPRECATION")
+        val info = c.packageManager.getPackageArchiveInfo(f.absolutePath, 0) ?: return 0
+        return if (info.packageName == c.packageName) info.versionCode else 0
     }
 
-    /** Llamar al abrir la app. avisarSiNoHay = true cuando el usuario lo pide a mano. */
+    /** Descarga la última APK completa sin bloquear la pantalla. */
     fun revisar(act: Activity, avisarSiNoHay: Boolean = false) {
+        programar(act)
+        revisarEnFondo(act.applicationContext, act, avisarSiNoHay)
+    }
+
+    fun programar(c: android.content.Context) {
+        val scheduler = c.getSystemService(android.app.job.JobScheduler::class.java)
+        if (scheduler.getPendingJob(8201) != null) return
+        scheduler.schedule(android.app.job.JobInfo.Builder(8201, android.content.ComponentName(c, ActualizacionJob::class.java))
+            .setRequiredNetworkType(android.app.job.JobInfo.NETWORK_TYPE_ANY)
+            .setPeriodic(30 * 60 * 1000L).setPersisted(true).build())
+    }
+
+    fun revisarEnFondo(c: android.content.Context, act: Activity? = null, avisarSiNoHay: Boolean = false, terminado: () -> Unit = {}) {
+        if (!Api.hayRed() || !revisando.compareAndSet(false, true)) { terminado(); return }
         Thread {
-            // 🧹 Borra instaladores viejos (.apk) que hayan quedado guardados
-            try { listOfNotNull(act.cacheDir, act.externalCacheDir, act.getExternalFilesDir(null), act.filesDir).forEach { d ->
-                d.walkTopDown().filter { it.isFile && it.name.endsWith(".apk") }.forEach { it.delete() } } } catch (_: Exception) {}
             try {
-                val texto = descargar(BASE + "version.json").inputStream.bufferedReader().use { it.readText() }
-                val remota = JSONObject(texto)
+                val con = descargar(BASE + "version.json?t=${System.currentTimeMillis()}")
+                val remota = try { JSONObject(con.inputStream.bufferedReader().use { it.readText() }) } finally { con.disconnect() }
                 val version = remota.optInt("version", 0)
                 if (version > BuildConfig.VERSION_CODE) {
-                    act.runOnUiThread { preguntar(act, remota.optString("nombre", version.toString())) }
-                } else if (avisarSiNoHay) {
-                    act.runOnUiThread { Toast.makeText(act, "Ya tienes la última versión (${BuildConfig.VERSION_NAME})", Toast.LENGTH_SHORT).show() }
+                    val f = archivoPendiente(c)
+                    if (versionApk(c, f) < version && descargando.compareAndSet(false, true)) {
+                        val tmp = File(c.filesDir, "actualizacion-pendiente-temporal.apk")
+                        try {
+                            val apk = descargar(BASE + "asunachat.apk?v=$version", 120000)
+                            try { apk.inputStream.use { entrada -> tmp.outputStream().use { entrada.copyTo(it) } } } finally { apk.disconnect() }
+                            check(versionApk(c, tmp) >= version) { "La publicación aún no está sincronizada" }
+                            check(tmp.renameTo(f)) { "No se pudo guardar la actualización" }
+                        } finally { tmp.delete(); descargando.set(false) }
+                    }
+                    if (versionApk(c, f) >= version && intentarAutomatica(c, f, version)) return@Thread
+                    if (versionApk(c, f) >= version && act == null) avisarLista(c)
+                    if (versionApk(c, f) >= version) act?.runOnUiThread {
+                        if (act != null && !act.isFinishing && !act.isDestroyed) preguntar(act, remota.optString("nombre", version.toString()), version)
+                    }
+                } else if (avisarSiNoHay) act?.runOnUiThread {
+                    Toast.makeText(c, "Ya tienes la última versión", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
-                if (avisarSiNoHay) act.runOnUiThread {
-                    Toast.makeText(act, "No pude revisar actualizaciones: ${e.message}", Toast.LENGTH_LONG).show()
-                }
-            }
+                if (avisarSiNoHay) act?.runOnUiThread { Toast.makeText(c, "No pude revisar actualizaciones: ${e.message}", Toast.LENGTH_LONG).show() }
+            } finally { revisando.set(false); terminado() }
         }.start()
     }
 
-    private fun preguntar(act: Activity, nombre: String) {
+    private fun intentarAutomatica(c: android.content.Context, f: File, version: Int): Boolean {
+        if (Build.VERSION.SDK_INT < 31 || !c.packageManager.canRequestPackageInstalls()) return false
+        val prefs = c.getSharedPreferences("actualizador", android.content.Context.MODE_PRIVATE)
+        if (prefs.getInt("intentoAutomatico", 0) >= version) return false
+        val pi = c.packageManager.packageInstaller
+        var id = -1
+        return try {
+            val params = android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            params.setAppPackageName(c.packageName)
+            params.setSize(f.length())
+            params.setRequireUserAction(android.content.pm.PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            id = pi.createSession(params)
+            pi.openSession(id).use { session ->
+                session.openWrite("asunachat.apk", 0, f.length()).use { out ->
+                    f.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                val intent = Intent(c, InstaladorReceiver::class.java).putExtra("automatica", true)
+                session.commit(android.app.PendingIntent.getBroadcast(c, id, intent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE).intentSender)
+            }
+            prefs.edit().putInt("intentoAutomatico", version).apply()
+            true
+        } catch (_: Exception) {
+            if (id >= 0) try { pi.abandonSession(id) } catch (_: Exception) {}
+            false
+        }
+    }
+
+    internal fun avisarLista(c: android.content.Context) {
+        val nm = c.getSystemService(android.app.NotificationManager::class.java)
+        nm.createNotificationChannel(android.app.NotificationChannel("actualizaciones", "Actualizaciones de AsunaChat", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+        val abrir = android.app.PendingIntent.getActivity(c, 8201, Intent(c, MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        if (Build.VERSION.SDK_INT < 33 || c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            nm.notify(8201, android.app.Notification.Builder(c, "actualizaciones").setSmallIcon(R.drawable.ic_app)
+                .setContentTitle("Actualización lista").setContentText("Toca para instalar la última versión de AsunaChat")
+                .setContentIntent(abrir).setAutoCancel(true).setOnlyAlertOnce(true).build())
+        }
+    }
+
+    private fun preguntar(act: Activity, nombre: String, version: Int) {
         if (act.isFinishing) return
+        act.getSystemService(android.app.NotificationManager::class.java).cancel(8201)
         AlertDialog.Builder(act)
             .setTitle("Actualización de AsunaChat")
-            .setMessage("Hay una versión nueva ($nombre). Tienes la ${BuildConfig.VERSION_NAME}.\n¿Actualizar ahora? No se borra nada.")
-            .setPositiveButton("Actualizar") { _, _ -> instalar(act) }
+            .setMessage("La versión $nombre ya está descargada. Tienes la ${BuildConfig.VERSION_NAME}.\n¿Actualizar ahora? No se borra nada.")
+            .setPositiveButton("Actualizar") { _, _ -> instalar(act, version) }
             .setNegativeButton("Después", null)
             .show()
     }
 
-    private fun instalar(act: Activity) {
+    private fun instalar(act: Activity, version: Int) {
         if (Build.VERSION.SDK_INT >= 26 && !act.packageManager.canRequestPackageInstalls()) {
             Toast.makeText(act, "Activa \"Permitir de esta fuente\" para AsunaChat y vuelve a intentar", Toast.LENGTH_LONG).show()
             act.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${act.packageName}")))
             return
         }
         // Ventana de descarga: ícono, versión, barra redondeada, %, velocidad y tiempo restante
-        var cancelado = false
+        val cancelado = java.util.concurrent.atomic.AtomicBoolean(false)
         val col = Ui.columna(act, 22).apply { background = Ui.fondo(0xFF151517.toInt(), Ui.dp(act, 24).toFloat()).apply { setStroke(1, 0x22FFFFFF) } }
         col.addView(Ui.fila(act).apply {
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -110,7 +179,7 @@ object Actualizador {
         col.addView(pista, android.widget.LinearLayout.LayoutParams(-1, Ui.dp(act, 8)))
         val detalle = Ui.texto(act, "Conectando…", 13f, Ui.GRIS).apply { setPadding(0, Ui.dp(act, 10), 0, Ui.dp(act, 14)) }
         col.addView(detalle)
-        col.addView(Ui.boton(act, "Cancelar", false) { cancelado = true })
+        col.addView(Ui.boton(act, "Cancelar", false) { cancelado.set(true) })
         val dialogo = AlertDialog.Builder(act).setView(col).setCancelable(false).create()
         dialogo.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         dialogo.show()
@@ -127,22 +196,22 @@ object Actualizador {
         }
         Thread {
             try {
-                // Si el APK de este tipo de celular no está, se usa el universal
-                val con = try { descargar(BASE + archivoApk(), 120000) } catch (e: Exception) { descargar(BASE + "asunachat.apk", 120000) }
-                val total = con.contentLengthLong
+                val archivo = archivoPendiente(act)
+                check(versionApk(act, archivo) >= version) { "La actualización aún no está lista" }
+                val total = archivo.length()
                 val pi = act.packageManager.packageInstaller
                 val params = android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 if (total > 0) params.setSize(total)
                 val id = pi.createSession(params)
                 pi.openSession(id).use { sesion ->
                     sesion.openWrite("asunachat.apk", 0, if (total > 0) total else -1).use { salida ->
-                        con.inputStream.use { entrada ->
+                        archivo.inputStream().use { entrada ->
                             val buf = ByteArray(64 * 1024); var leido = 0L; var ultimo = -1
                             while (true) {
                                 val n = entrada.read(buf); if (n < 0) break
                                 salida.write(buf, 0, n); leido += n
                                 val pct = if (total > 0) (leido * 100 / total).toInt() else -1
-                                if (cancelado) throw IllegalStateException("cancelado")
+                                if (cancelado.get()) throw IllegalStateException("cancelado")
                                 if (pct != ultimo) { ultimo = pct; act.runOnUiThread { pintar(leido, total) } }
                             }
                         }
@@ -155,7 +224,7 @@ object Actualizador {
                 }
                 act.runOnUiThread { act.window.decorView.postDelayed({ try { dialogo.dismiss() } catch (_: Exception) {} }, 1500) }
             } catch (e: Exception) {
-                act.runOnUiThread { try { dialogo.dismiss() } catch (_: Exception) {}; Toast.makeText(act, if (cancelado) "Actualización cancelada" else "No pude actualizar: ${e.message}", Toast.LENGTH_LONG).show() }
+                act.runOnUiThread { try { dialogo.dismiss() } catch (_: Exception) {}; Toast.makeText(act, if (cancelado.get()) "Actualización cancelada" else "No pude actualizar: ${e.message}", Toast.LENGTH_LONG).show() }
             }
         }.start()
     }
@@ -168,10 +237,20 @@ class InstaladorReceiver : android.content.BroadcastReceiver() {
             android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirmar = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
-                c.startActivity(confirmar.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (i.getBooleanExtra("automatica", false)) Actualizador.avisarLista(c) else c.startActivity(confirmar.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
             android.content.pm.PackageInstaller.STATUS_SUCCESS -> {}
-            else -> Toast.makeText(c, "No se pudo instalar: " + (i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""), Toast.LENGTH_LONG).show()
+            else -> if (i.getBooleanExtra("automatica", false)) Actualizador.avisarLista(c) else Toast.makeText(c, "No se pudo instalar: " + (i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""), Toast.LENGTH_LONG).show()
         }
     }
+}
+
+
+class ActualizacionJob : android.app.job.JobService() {
+    override fun onStartJob(params: android.app.job.JobParameters): Boolean {
+        Api.iniciar(this)
+        Actualizador.revisarEnFondo(applicationContext, terminado = { jobFinished(params, false) })
+        return true
+    }
+    override fun onStopJob(params: android.app.job.JobParameters): Boolean = true
 }

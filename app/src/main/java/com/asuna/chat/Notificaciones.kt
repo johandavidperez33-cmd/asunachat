@@ -33,7 +33,7 @@ object Notificaciones {
 
     /** Últimos mensajes de cada chat que todavía no se han abierto (para mostrarlos juntos). */
     /** Un mensaje de la notificación: quién, texto, hora, su foto de perfil y la foto enviada (si mandó una). */
-    private data class Msj(val quien: String, val texto: String, val hora: Long, val foto: String? = null, val imagen: String? = null)
+    private data class Msj(val quien: String, val texto: String, val hora: Long, val foto: String? = null, val imagen: String? = null, val id: Int = 0)
     private val historial = mutableMapOf<Int, MutableList<Msj>>()
     /** Fotos ya listas (redondas) para las notificaciones, por nombre de archivo. */
     private val redondas = android.util.LruCache<String, Bitmap>(60)
@@ -111,7 +111,16 @@ object Notificaciones {
         (0 until lista.length()).map { lista.getJSONObject(it) }.firstOrNull { it.optInt("id") == chat }
     } catch (_: Exception) { null }
 
-    private fun textoDe(m: JSONObject): String = m.optString("texto").ifEmpty {
+    fun actualizarMensaje(c: Context, chat: Int, id: Int, m: JSONObject?) {
+        val lista = historial[chat] ?: return
+        val i = lista.indexOfFirst { it.id == id }
+        if (i < 0) return
+        if (m == null) lista.removeAt(i) else lista[i] = lista[i].copy(texto = textoDe(m))
+        if (lista.isEmpty()) limpiar(c, chat) else pintarMensajes(c, chat, sonar = false)
+    }
+
+    private fun textoDe(m: JSONObject): String =
+        (if (Menciones.paraMi(m)) (if (m.optJSONArray("menciones")?.optString(0) == "todos") "Mencionó a todos · " else "Te mencionó · ") else "") + m.optString("texto").ifEmpty {
         when {
             m.optBoolean("sticker") -> "💟 Sticker"
             !m.isNull("foto") && m.optString("foto").isNotEmpty() -> "📷 Foto"
@@ -127,11 +136,12 @@ object Notificaciones {
     fun mensaje(c: Context, m: JSONObject, de: JSONObject) {
         val chat = m.optInt("chat")
         val callados = c.getSharedPreferences("asunachat", Context.MODE_PRIVATE).getStringSet("silenciadosChats", emptySet()) ?: emptySet()
-        if (chat.toString() in callados) return
+        if (chat.toString() in callados && !Menciones.paraMi(m)) return
+        if(Acceso.privado(chat)) return reservado(c,chat)
         val lista = historial.getOrPut(chat) { mutableListOf() }
         val imagen = m.optString("foto").takeIf { !m.isNull("foto") && it.isNotEmpty() && !m.optBoolean("unaVez") && !m.optBoolean("sticker") }
         val fotoDe = de.optString("foto").takeIf { !de.isNull("foto") && it.isNotEmpty() }
-        lista.add(Msj(de.optString("nombre", "Alguien"), textoDe(m), m.optLong("creado", System.currentTimeMillis()), fotoDe, imagen))
+        lista.add(Msj(de.optString("nombre", "Alguien"), textoDe(m), m.optLong("creado", System.currentTimeMillis()), fotoDe, imagen, m.optInt("id")))
         while (lista.size > 8) lista.removeAt(0)
         val info = infoChat(c, chat)
         val perfiles = listOfNotNull(fotoDe, Api.yo.optString("foto").takeIf { it.isNotEmpty() && it != "null" },
@@ -139,7 +149,42 @@ object Notificaciones {
         conFotos(c, perfiles, imagen) { pintarMensajes(c, chat, sonar = true) }
     }
 
+    fun publicacion(c:Context,e:JSONObject) {
+        val id=e.optInt("id")
+        val clave="publicacion.${Api.miId}.$id"
+        val post=e.optInt("post")
+        if(post<=Api.prefs.getInt(clave,0)) return
+        canales(c)
+        val i=Intent(c,EspaciosActivity::class.java).putExtra("id",id).putExtra("tipo",e.optString("seccion"))
+            .putExtra("cuenta",Api.miId)
+        val abrir=PendingIntent.getActivity(c,id,i,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n=Notification.Builder(c,CANAL_GRUPOS).setSmallIcon(R.drawable.ic_grupo)
+            .setContentTitle(if(Acceso.protegido(0)) "AsunaChat" else e.optString("nombre"))
+            .setContentText("Nueva publicación").setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(abrir).setAutoCancel(true).build()
+        try {
+            if(nm(c).areNotificationsEnabled()) {
+                nm(c).notify("espacio",id,n)
+                Api.prefs.edit().putInt(clave,post).apply()
+            }
+        } catch(_:SecurityException) {}
+    }
+    fun ocultar(c:Context,chat:Int) {
+        if(chat==0) historial.clear() else historial.remove(chat)
+        nm(c).activeNotifications.filter { it.id==RESUMEN || it.id==chat || it.id==300000+chat ||
+            (chat==0 && it.notification.channelId in listOf(CANAL_MENSAJES,CANAL_GRUPOS)) }.forEach { nm(c).cancel(it.tag,it.id) }
+    }
+    private fun reservado(c:Context,chat:Int) {
+        canales(c)
+        val i=Intent(c,if(chat==0) MainActivity::class.java else ChatActivity::class.java).putExtra("chat",chat)
+        val abrir=PendingIntent.getActivity(c,chat,i,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n=Notification.Builder(c,CANAL_MENSAJES).setSmallIcon(R.drawable.ic_chat)
+            .setContentTitle("AsunaChat").setContentText("Nueva actividad privada")
+            .setVisibility(Notification.VISIBILITY_SECRET).setContentIntent(abrir).setAutoCancel(true).build()
+        try { nm(c).notify(if(chat==0) 710001 else chat,n) } catch(_:SecurityException) {}
+    }
     private fun pintarMensajes(c: Context, chat: Int, sonar: Boolean) {
+        if(Acceso.privado(chat)) return reservado(c,chat)
         canales(c)
         val lista = historial[chat] ?: return
         val info = infoChat(c, chat)
@@ -201,6 +246,7 @@ object Notificaciones {
 
     /** 🫧 Abre este chat en una burbuja flotante ahora mismo (desde el menú del chat). */
     fun abrirBurbuja(c: Context, chat: Int, nombre: String): Boolean {
+        if(Acceso.privado(chat)) return false
         if (Build.VERSION.SDK_INT < 30) return false
         canales(c)
         val b = Notification.Builder(c, "burbujas").setSmallIcon(R.drawable.ic_chatburbuja).setColor(ROSA)
@@ -228,7 +274,7 @@ object Notificaciones {
 
     /** 📚 Resumen que agrupa todos los chats en uno solo y ordenado ("3 mensajes de 2 chats"). */
     private fun resumen(c: Context) {
-        val chats = historial.filterValues { l -> l.any { it.quien != "Tú" } }
+        val chats = historial.filterKeys { !Acceso.privado(it) }.filterValues { l -> l.any { it.quien != "Tú" } }
         if (chats.size < 2) { try { nm(c).cancel(RESUMEN) } catch (_: Exception) { }; return }
         val total = chats.values.sumOf { l -> l.count { it.quien != "Tú" } }
         val inbox = Notification.InboxStyle().setSummaryText("$total mensajes de ${chats.size} chats")
@@ -257,10 +303,12 @@ object Notificaciones {
     }
 
     // ---------- 🙋 Avisos de grupos (solicitudes y aprobaciones) ----------
-    fun aviso(c: Context, id: Int, titulo: String, texto: String, chat: Int) {
+    fun aviso(c: Context, id: Int, titulo: String, texto: String, chat: Int, abrirSolicitudes: Boolean = false) {
+        if(Acceso.privado(chat)) return reservado(c,chat)
         canales(c)
         val abrir = PendingIntent.getActivity(c, 300000 + id, Intent(c, if (chat > 0) ChatActivity::class.java else MainActivity::class.java).putExtra("chat", chat)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            .putExtra("abrirSolicitudes", abrirSolicitudes)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (abrirSolicitudes) (Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP) else 0), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(c, CANAL_GRUPOS).setSmallIcon(R.drawable.ic_grupo).setColor(ROSA)
             .setContentTitle(titulo).setContentText(texto).setStyle(Notification.BigTextStyle().bigText(texto))
             .setContentIntent(abrir).setAutoCancel(true).build()
@@ -273,7 +321,7 @@ object Notificaciones {
         val id = e.optInt("llamada")
         val video = e.optBoolean("video")
         val de = e.optJSONObject("de") ?: JSONObject()
-        val nombre = de.optString("nombre", "Alguien")
+        val nombre = if(Acceso.protegido(0)) "AsunaChat" else de.optString("nombre", "Alguien")
         fun pantalla(contestar: Boolean) = Intent(c, LlamadaActivity::class.java).putExtra("entrante", true).putExtra("llamada", id)
             .putExtra("video", video).putExtra("de", de.toString()).putExtra("contestarYa", contestar)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -308,6 +356,7 @@ class AccionNotificacion : BroadcastReceiver() {
         Api.iniciar(c)
         val listo = goAsync()
         val chat = i.getIntExtra("chat", 0)
+        if(chat>0 && Acceso.privado(chat)) { listo.finish(); return }
         when (i.action) {
             RESPONDER -> {
                 val texto = RemoteInput.getResultsFromIntent(i)?.getCharSequence("texto")?.toString()?.trim().orEmpty()

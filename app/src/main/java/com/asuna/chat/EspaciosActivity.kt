@@ -1,0 +1,546 @@
+package com.asuna.chat
+
+import android.app.Activity
+import android.app.Dialog
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.widget.*
+import org.json.JSONObject
+
+private fun JSONObject.filas(key: String) =
+    getJSONArray(key).let { a -> List(a.length()) { a.getJSONObject(it) } }
+
+class EspaciosActivity : Activity() {
+    private val tipo by lazy { intent.getStringExtra("tipo") ?: "Difusión" }
+    private val id by lazy { intent.getIntExtra("id", 0) }
+    private val col by lazy { Ui.columna(this) }
+    private val soloAvisos by lazy { intent.getBooleanExtra("avisos", false) }
+    private val pie by lazy { Ui.columna(this) }
+    private var revision = 0
+    private var adjunto: Uri? = null
+    private val campo by lazy { Ui.campo(this, "Escribe una publicación") }
+    private val adjuntar by lazy {
+        Ui.boton(this, "Adjuntar imagen, vídeo o audio", false) {
+            if (adjunto != null) seleccionar(null)
+            else
+                startActivityForResult(
+                    Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*")
+                        .putExtra(
+                            Intent.EXTRA_MIME_TYPES,
+                            arrayOf("image/*", "video/*", "audio/*"),
+                        ),
+                    17,
+                )
+        }
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        Api.iniciar(this)
+        if (!Api.hayCuenta() || intent.getIntExtra("cuenta", Api.miId) != Api.miId) {
+            finish()
+            return
+        }
+        setContentView(
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(Ui.FONDO)
+                addView(Ui.barra(this@EspaciosActivity, if (soloAvisos) "Avisos" else tipo).first)
+                addView(ScrollView(context).apply { addView(col) }, LinearLayout.LayoutParams(-1, 0, 1f))
+                addView(pie)
+            }
+        )
+    }
+
+    private val evento: (JSONObject) -> Unit = { e ->
+        if (
+            e.optString("tipo") == "publicacion" &&
+                e.optInt("id") == id &&
+                campo.text.isEmpty() &&
+                adjunto == null
+        )
+            cargar()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (isFinishing || Acceso.bloqueada(this)) return
+        Eventos.escuchar(evento)
+        cargar()
+    }
+
+    override fun onPause() {
+        Eventos.dejar(evento)
+        super.onPause()
+    }
+
+    private fun boton(t: String, principal: Boolean = false, accion: () -> Unit) {
+        val v = Ui.boton(this, t, principal, accion)
+        col.addView(v)
+        Ui.margen(v, this, arriba = 8)
+    }
+
+    private fun filaRed(icono: Int, nombre: String, subtitulo: String, foto: String? = null, hora: String = "", accion: () -> Unit) {
+        val fila = Ui.fila(this).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            background = Ui.fondo(Ui.FONDO, 0f)
+            setPadding(Ui.dp(context, 4), Ui.dp(context, 7), Ui.dp(context, 4), Ui.dp(context, 7))
+            isClickable = true
+            setOnClickListener { accion() }
+        }
+        val icon = FrameLayout(this).apply {
+            background = Ui.fondo(if (icono == R.drawable.ic_avisos_red) Ui.ROSA_OSCURO else Ui.PANEL2, Ui.dp(context, if (icono == R.drawable.ic_avisos_red) 12f else 24f))
+            addView(Ui.icono(context, icono, if (icono == R.drawable.ic_avisos_red) Ui.TEXTO else Ui.ROSA, 24), FrameLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24), android.view.Gravity.CENTER))
+        }
+        fila.addView(if (foto.isNullOrBlank()) icon else Ui.avatar(this, 48, nombre, foto), LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
+        val textos = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 8), 0)
+            addView(Ui.texto(context, nombre, 16f, Ui.TEXTO, true))
+            addView(Ui.texto(context, subtitulo, 13f, Ui.GRIS).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+        }
+        fila.addView(textos, LinearLayout.LayoutParams(0, -2, 1f))
+
+        if (hora.isNotBlank()) fila.addView(Ui.texto(this, hora, 11f, Ui.GRIS))
+        col.addView(fila)
+        Ui.margen(fila, this, arriba = 8)
+        fila.alpha = 0f
+        fila.translationY = Ui.dp(this, 6).toFloat()
+        fila.animate().alpha(1f).translationY(0f).setDuration(180).start()
+    }
+
+    private fun crearCanal() {
+        val raiz = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.FONDO) }
+        raiz.addView(Ui.barra(this, "Crear canal").first)
+        val contenido = Ui.columna(this)
+        raiz.addView(contenido, LinearLayout.LayoutParams(-1, 0, 1f))
+        val avatar = Ui.avatar(this, 108, "Difusión", null)
+        contenido.addView(avatar, LinearLayout.LayoutParams(Ui.dp(this,108), Ui.dp(this,108)).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL; topMargin = Ui.dp(this@EspaciosActivity,28); bottomMargin = Ui.dp(this@EspaciosActivity,40) })
+        val nombre = Ui.campo(this, "Nombre del canal")
+        contenido.addView(nombre)
+        val descripcion = Ui.campo(this, "Añade una descripción de tu canal")
+        descripcion.minLines = 3
+        contenido.addView(descripcion)
+        Ui.margen(descripcion, this, arriba = 20)
+        val inferior = Ui.columna(this)
+        inferior.addView(Ui.boton(this, "Crear canal", true) {
+            val n = nombre.text.toString().trim()
+            if (n.isBlank() || n.length > 60 || descripcion.text.length > 500) Ui.aviso(this, "Revisa el nombre y la descripción")
+            else ejecutar("crear", "tipo" to tipo, "nombre" to n, "descripcion" to descripcion.text.toString())
+        })
+        raiz.addView(inferior)
+        setContentView(raiz)
+    }
+
+    private fun titulo(t: String) {
+        col.addView(
+            Ui.texto(this, t, 19f, Ui.TEXTO, true).apply {
+                setPadding(0, Ui.dp(context, 18), 0, Ui.dp(context, 6))
+            }
+        )
+    }
+
+    private fun pedir(op: String, vararg pares: Pair<String, Any?>) =
+        Api.post("/api/espacios", "op" to op, "id" to id, *pares)
+
+    private fun ejecutar(op: String, vararg pares: Pair<String, Any?>) {
+        enFondo({ pedir(op, *pares) }) { r ->
+            if (op == "crear")
+                startActivity(
+                    Intent(this, EspaciosActivity::class.java)
+                        .putExtra("tipo", tipo)
+                        .putExtra("id", r.getInt("id"))
+                )
+            else cargar()
+        }
+    }
+
+    private fun cargar() {
+        val n = ++revision
+        if (col.childCount == 0) titulo("Cargando…")
+        enFondo({
+            try {
+                Api.get("/api/espacios").filas("lista").filter { it.optString("tipo") == tipo }
+            } catch (e: Exception) {
+                if (e is Api.Error && e.codigo == 401) throw e
+                runOnUiThread {
+                    if (n == revision && !isFinishing && !isDestroyed) {
+                        col.removeAllViews()
+                        titulo(
+                            if (e is Api.Error && e.codigo == 404)
+                                "Este servidor aún no admite Red y Difusión. Hace falta actualizar el servidor."
+                            else "No se pudo cargar $tipo. " + Api.motivo(e)
+                        )
+                        boton("Reintentar", true) { cargar() }
+                    }
+                }
+                null
+            }
+        }) { lista ->
+            if (n != revision || lista == null || isDestroyed) return@enFondo
+            col.removeAllViews()
+            pie.removeAllViews()
+            if (id == 0) {
+                val crear = {
+                    Ui.pedirTexto(this, "Nuevo espacio público", "Nombre") {
+                        ejecutar("crear", "tipo" to tipo, "nombre" to it)
+                    }
+                }
+                if (tipo == "Red") filaRed(R.drawable.ic_grupo, "Nueva comunidad", "Reúne tus grupos en un solo lugar", accion = crear)
+                else boton("+ Crear canal", true) { crearCanal() }
+                titulo(if (tipo == "Red") "Mis comunidades" else "Canales")
+                if (lista.isEmpty())
+                    col.addView(
+                        Ui.texto(
+                            this,
+                            if (tipo == "Red") "Crea la primera comunidad para vincular tus grupos."
+                            else "Crea el primer canal para compartir publicaciones.",
+                            15f,
+                            Ui.GRIS,
+                        )
+                    )
+                val ordenadas = if (tipo == "Red") lista.sortedBy { it.isNull("admin") } else lista
+                var explorando = false
+                ordenadas.forEach { e ->
+                    if (tipo == "Red" && e.isNull("admin") && !explorando) { titulo("Explorar comunidades"); explorando = true }
+                    val abrir = {
+                        startActivity(
+                            Intent(this, javaClass)
+                                .putExtra("tipo", tipo)
+                                .putExtra("id", e.getInt("id"))
+                        )
+                    }
+                    if (tipo == "Red") filaRed(R.drawable.ic_grupo, e.getString("nombre"), e.getInt("total").toString() + " miembros · " + if (e.isNull("admin")) "Explorar" else "Mi comunidad", accion = abrir)
+                    else boton(e.getString("nombre") + " · " + e.getInt("total"), false, abrir)
+                }
+            } else
+                lista
+                    .find { it.optInt("id") == id }
+                    ?.let { e ->
+                        if (tipo == "Red" && !soloAvisos) { /* La cabecera se construye con los grupos reales. */ }
+                        else if (tipo != "Red") {
+                            filaRed(R.drawable.ic_avisos_red, e.getString("nombre"), e.getInt("total").toString() + " seguidores", e.optString("foto").takeIf { it.isNotBlank() && it != "null" }) {
+                                Ui.aviso(this, e.optString("descripcion").ifBlank { "Canal público de Asuna" })
+                            }
+                        }
+                        if (e.isNull("admin"))
+                            boton(if (tipo == "Red") "Unirme" else "Seguir", true) {
+                                ejecutar("seguir")
+                            }
+                        else detalle(e, n)
+                    } ?: titulo("Este espacio ya no está disponible")
+        }
+    }
+
+    private fun detalle(e: JSONObject, n: Int) {
+        enFondo({ pedir("ver").apply { if (tipo == "Red" && !soloAvisos) put("misChats", try { Api.get("/api/chats").getJSONArray("chats") } catch (_: Exception) { org.json.JSONArray() }) } }) { r ->
+            if (n != revision) return@enFondo
+            getSystemService(android.app.NotificationManager::class.java).cancel("espacio", id)
+            val admin = e.optInt("admin") == 1
+            if (tipo == "Red" && !soloAvisos) {
+                val cabecera = Ui.fila(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+                val avatar = Ui.texto(this, e.getString("nombre").take(1).uppercase(), 28f, Ui.ROSA, true).apply { gravity = android.view.Gravity.CENTER; background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 12f)) }
+                cabecera.addView(avatar, LinearLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 64)))
+                val datos = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 16), 0, 0, 0); addView(Ui.texto(context, e.getString("nombre"), 21f, Ui.TEXTO, true)); addView(Ui.texto(context, "Comunidad · " + (r.filas("grupos").size + 1) + " grupos", 14f, Ui.GRIS)) }
+                cabecera.addView(datos, LinearLayout.LayoutParams(0, -2, 1f))
+                col.addView(cabecera)
+                val opciones = Ui.texto(this, "⋮", 26f, Ui.TEXTO, true)
+                cabecera.addView(opciones, LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 48)))
+                opciones.gravity = android.view.Gravity.END
+                opciones.setOnClickListener {
+                    PopupMenu(this, opciones).apply {
+                        if (e.optInt("propietario") == Api.miId) menu.add("Administrar permisos").setOnMenuItemClickListener {
+                            val personas = r.filas("personas")
+                            if (personas.isEmpty()) Ui.aviso(this@EspaciosActivity, "Todavía no hay otros miembros")
+                            else Ui.elegir(this@EspaciosActivity, "Cambiar rol", personas.map { it.getString("nombre") to if (it.optInt("admin") == 1) "Retirar administrador" else "Hacer administrador" }, -1) { i ->
+                                ejecutar("admin", "uid" to personas[i].getInt("id"), "admin" to (personas[i].optInt("admin") == 0))
+                            }
+                            true
+                        } else menu.add("Salir de la comunidad").setOnMenuItemClickListener { ejecutar("salir"); true }
+                        if (admin) r.filas("grupos").forEach { g ->
+                            menu.add("Desvincular " + g.getString("nombre")).setOnMenuItemClickListener { ejecutar("quitar", "chat" to g.getInt("id")); true }
+                        }
+                        show()
+                    }
+                }
+            } else if (tipo != "Red") {
+            if (e.optInt("propietario") != Api.miId) boton(if (tipo == "Red") "Salir de la comunidad" else "Dejar de seguir") { ejecutar("salir") }
+            else
+                boton("Administrar permisos") {
+                    val personas = r.filas("personas")
+                    if (personas.isEmpty()) Ui.aviso(this, "Todavía no hay otros miembros")
+                    else
+                        Ui.elegir(
+                            this,
+                            "Cambiar rol",
+                            personas.map {
+                                it.getString("nombre") to
+                                    (if (it.optInt("admin") == 1) "Retirar administrador"
+                                    else "Hacer administrador")
+                            },
+                            -1,
+                        ) { i ->
+                            ejecutar(
+                                "admin",
+                                "uid" to personas[i].getInt("id"),
+                                "admin" to (personas[i].optInt("admin") == 0),
+                            )
+                        }
+                }
+            }
+            if (tipo == "Red" && !soloAvisos) {
+                titulo("Tus grupos")
+                col.addView(Ui.texto(this, "Grupos vinculados a esta comunidad", 14f, Ui.GRIS))
+                filaRed(R.drawable.ic_avisos_red, "Avisos", r.filas("posts").firstOrNull()?.optString("texto")?.take(80)?.ifBlank { "Publicación multimedia" } ?: "Todavía no hay avisos") {
+                    startActivity(Intent(this, javaClass).putExtra("tipo", tipo).putExtra("id", id).putExtra("avisos", true))
+                }
+
+                if (r.filas("grupos").isEmpty()) col.addView(Ui.texto(this, "Todavía no hay grupos vinculados", 14f, Ui.GRIS))
+                r.filas("grupos").forEach { g ->
+                    val chat = g.getInt("id")
+                    val datosChat = r.optJSONArray("misChats")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.find { it.optInt("id") == chat } }
+                    val ultimo = datosChat?.optJSONObject("ultimo")?.takeIf { g.optBoolean("dentro") && !Acceso.protegido(chat) && (AccionesChat.vaciadoHasta(this, chat) == 0 || it.optInt("id") > AccionesChat.vaciadoHasta(this, chat)) }
+                    val vista = if (Acceso.protegido(chat)) "Chat protegido" else ultimo?.let { m -> (m.optJSONObject("de")?.optString("nombre")?.let { "$it: " } ?: "") + m.optString("texto").ifBlank { "Archivo multimedia" } } ?: if (g.optBoolean("dentro")) "Abrir conversación" else "Unirme al grupo"
+                    filaRed(R.drawable.ic_grupo, g.getString("nombre"), vista, datosChat?.optString("foto")?.takeIf { it.isNotBlank() && it != "null" }, ultimo?.let { Ui.horaCorta(it.optLong("creado")) } ?: "") {
+                        if (g.optBoolean("dentro"))
+                            startActivity(
+                                Intent(this, ChatActivity::class.java).putExtra("chat", chat)
+                            )
+                        else
+                            enFondo({
+                                Api.post("/api/unirse", "codigo" to g.getString("invitacion"))
+                            }) {
+                                Ui.aviso(
+                                    this,
+                                    if (it.has("chat")) "Ya eres miembro" else "Solicitud enviada",
+                                )
+                                cargar()
+                            }
+                    }
+
+                }
+                if (admin)
+                    pie.addView(Ui.boton(this, "+ Añadir grupo", true) {
+                        enFondo({
+                            Api.get("/api/chats").filas("chats").filter {
+                                it.optString("tipo") == "grupo" && it.optString("rol") == "admin"
+                            }
+                        }) { grupos ->
+                            if (grupos.isEmpty()) Ui.aviso(this, "Debes administrar un grupo")
+                            else
+                                Ui.elegir(
+                                    this,
+                                    "Compartir invitación con la comunidad",
+                                    grupos.map { it.getString("nombre") to null },
+                                    -1,
+                                ) {
+                                    ejecutar("vincular", "chat" to grupos[it].getInt("id"))
+                                }
+                        }
+                    })
+                return@enFondo
+            }
+            if (tipo == "Difusión") {
+                val aviso = Ui.texto(this, "Este canal es público. Solo los administradores pueden publicar.", 13f, Ui.GRIS)
+                aviso.gravity = android.view.Gravity.CENTER
+                col.addView(aviso)
+                if (admin && r.filas("posts").isEmpty()) {
+                    val bienvenida = Ui.columna(this).apply { background = Ui.fondo(Ui.PANEL, Ui.dp(context, 18f)) }
+                    bienvenida.addView(Ui.texto(this, "Aumenta los seguidores de " + e.getString("nombre"), 17f, Ui.TEXTO, true))
+                    bienvenida.addView(Ui.boton(this, "Añadir descripción", false) {
+                        Ui.pedirTexto(this, "Descripción del canal", "Descripción") { ejecutar("perfil", "descripcion" to it) }
+                    })
+                    col.addView(bienvenida)
+                }
+            } else titulo("Avisos oficiales")
+            if (tipo == "Red") col.getChildAt(col.childCount - 1).tag = "avisos-red"
+            if (admin && tipo == "Difusión") {
+                (campo.parent as? android.view.ViewGroup)?.removeView(campo)
+                val fila = Ui.fila(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+                campo.hint = "Escribe algo"
+                fila.addView(Ui.boton(this, "＋", false) { abrirAdjuntos() }, LinearLayout.LayoutParams(Ui.dp(this,44), -2))
+                fila.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
+                fila.addView(Ui.boton(this, "📷", false) { elegirGaleria() }, LinearLayout.LayoutParams(Ui.dp(this,44), -2))
+                fila.addView(Ui.boton(this, "➤", true) { publicar() }, LinearLayout.LayoutParams(Ui.dp(this,48), -2))
+                pie.addView(fila)
+            } else if (admin) {
+                col.addView(campo)
+                col.addView(adjuntar)
+                boton("Publicar", true) { publicar() }
+            }
+            publicaciones(r, n)
+        }
+    }
+
+    private fun publicaciones(r: JSONObject, n: Int) {
+        val posts = r.filas("posts")
+        posts.forEach { p ->
+            val tarjeta =
+                Ui.columna(this).apply { background = Ui.fondo(Ui.PANEL, Ui.dp(context, 20f)) }
+            col.addView(tarjeta)
+            Ui.margen(tarjeta, this, arriba = 16)
+            tarjeta.addView(Ui.texto(this, Ui.haceCuanto(p.getLong("creado")), 12f, Ui.GRIS))
+            tarjeta.addView(Ui.texto(this, p.getString("texto"), 17f))
+            val url = p.getString("url")
+            when (val medio = p.getString("medio")) {
+                "foto" ->
+                    tarjeta.addView(
+                        ImageView(this).apply {
+                            adjustViewBounds = true
+                            Imagenes.poner(this, url, 1200)
+                        }
+                    )
+                "video",
+                "audio" ->
+                    tarjeta.addView(
+                        Ui.boton(this, "▶ Reproducir " + medio, false) {
+                            enFondo({ CacheEstados.obtener(this, "/archivos/" + url) }) { f ->
+                                val d = Dialog(this)
+                                val v = VideoView(this)
+                                d.setContentView(v)
+                                d.window?.setLayout(-1, Ui.dp(this, 320))
+                                v.setMediaController(MediaController(this))
+                                v.setVideoPath(f.path)
+                                v.setOnPreparedListener {
+                                    ServicioMusica.interrumpir()
+                                    v.start()
+                                }
+                                d.setOnDismissListener { v.stopPlayback() }
+                                d.show()
+                            }
+                        }
+                    )
+            }
+            val conteo =
+                p.filas("reacciones").joinToString("  ") {
+                    it.getString("emoji") + " " + it.getInt("n")
+                }
+            tarjeta.addView(
+                Ui.boton(this, conteo.ifEmpty { "Reaccionar" }, false) {
+                    val opciones = listOf("❤️", "👍", "😂", "🔥", "😮", "Quitar reacción")
+                    Ui.elegir(
+                        this,
+                        "Reacción",
+                        opciones.map { it to null },
+                        opciones.indexOf(p.optString("mia")),
+                    ) {
+                        ejecutar(
+                            "reaccion",
+                            "post" to p.getInt("id"),
+                            "emoji" to if (it == 5) "" else opciones[it],
+                        )
+                    }
+                }
+            )
+        }
+        if (posts.size == 30) {
+            val mas =
+                Ui.boton(this, "Anteriores", false) {
+                    enFondo({ pedir("ver", "antes" to posts.last().getInt("id")) }) {
+                        if (n == revision) {
+                            col.removeViewAt(col.childCount - 1)
+                            publicaciones(it, n)
+                        }
+                    }
+                }
+            col.addView(mas)
+        }
+    }
+
+    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        super.onActivityResult(req, res, data)
+        if (req == 17 && res == RESULT_OK) seleccionar(data?.data)
+    }
+
+    private fun elegirGaleria() {
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")), 17)
+    }
+
+    private fun abrirAdjuntos() {
+        val existente = pie.findViewWithTag<LinearLayout>("adjuntos-canal")
+        if (existente != null) { pie.removeView(existente); return }
+        val panel = Ui.columna(this).apply { tag = "adjuntos-canal"; background = Ui.fondo(Ui.PANEL, Ui.dp(context, 24f)) }
+        val nombres = listOf("Cámara", "Galería", "Encuesta", "Cuestionario", "Pregunta")
+        val simbolos = listOf("📷", "▧", "☷", "🏆", "?")
+        val colores = listOf(0xffff367c.toInt(), 0xff168fff.toInt(), 0xffffbf47.toInt(), 0xff9875ff.toInt(), 0xff18b9b2.toInt())
+        for (inicio in listOf(0, 4)) {
+            val fila = Ui.fila(this)
+            for (i in inicio until inicio + 4) {
+                val celda = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER; setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 10)) }
+                fila.addView(celda, LinearLayout.LayoutParams(0, -2, 1f))
+                if (i >= nombres.size) continue
+                celda.addView(Ui.texto(this, simbolos[i], 27f, colores[i], true).apply { gravity = android.view.Gravity.CENTER; background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 16f)) }, LinearLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 52)))
+                celda.addView(Ui.texto(this, nombres[i], 11f, Ui.GRIS).apply { gravity = android.view.Gravity.CENTER })
+                celda.setOnClickListener {
+                    pie.removeView(panel)
+                    when (i) {
+                        0, 1 -> elegirGaleria()
+                        else -> Ui.pedirTexto(this, nombres[i], "Escribe la pregunta") { campo.setText(nombres[i] + ": " + it) }
+                    }
+                }
+            }
+            panel.addView(fila)
+        }
+        pie.addView(panel, 0)
+    }
+
+    private fun seleccionar(uri: Uri?) {
+        adjunto = uri
+        adjuntar.text =
+            if (uri == null) "Adjuntar imagen, vídeo o audio"
+            else "Quitar adjunto · " + contentResolver.getType(uri)
+    }
+
+    private var enviando = false
+
+    private fun publicar() {
+        if (enviando) return
+        if (campo.text.length > 4000) return Ui.aviso(this, "Máximo 4000 caracteres")
+        val t = campo.text.toString()
+        val uri = adjunto
+        enviando = true
+        enFondo({
+            try {
+                if (uri == null) pedir("publicar", "texto" to t)
+                else {
+                    val mime = contentResolver.getType(uri).orEmpty()
+                    val medio =
+                        when (mime.substringBefore('/')) {
+                            "video" -> "video"
+                            "audio" -> "audio"
+                            "image" -> "foto"
+                            else -> error("Formato no admitido")
+                        }
+                    val tam =
+                        contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                    require(tam in 1L..150L * 1024 * 1024) {
+                        "Selecciona un archivo local de hasta 150 MB"
+                    }
+                    val ext =
+                        android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+                            ?: "bin"
+                    val subida =
+                        if (Api.esLocal) ServidorLocal.guardarAdjuntoEspacio(uri, ext)
+                        else
+                            Api.subir(
+                                if (medio == "foto") "foto" else "archivo",
+                                { contentResolver.openInputStream(uri)!! },
+                                tam,
+                                "medio." + ext,
+                                mime,
+                            )
+                    pedir("publicar", "texto" to t, "medio" to medio, "subida" to subida)
+                }
+            } finally {
+                runOnUiThread { enviando = false }
+            }
+        }) {
+            campo.setText("")
+            seleccionar(null)
+            cargar()
+        }
+    }
+}

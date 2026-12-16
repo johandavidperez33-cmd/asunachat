@@ -29,6 +29,12 @@ object ServidorLocal {
         carpetaFotos = File(c.filesDir, "fotos_prueba").apply { mkdirs() }
         d = try { JSONObject(archivo.readText()) } catch (e: Exception) { JSONObject() }
         if (!d.has("usuarios")) sembrar()
+        val antiguas=cada("usuarios").filter { it.has("clave") }
+        antiguas.forEach { u ->
+            if(!u.optBoolean("demo")) u.put("verificador",Verificador.crear(u.getString("clave")))
+            u.remove("clave")
+        }
+        if(antiguas.isNotEmpty()) guardar()
         // 💭 Notas de prueba (nunca vencen)
         mapOf("asuna" to "Maratón de anime 🍿", "kirito" to "Entrenando ⚔️").forEach { (u, n) -> usuarioPorNombre(u)?.let { if (!it.has("nota")) it.put("nota", n) } }
     }
@@ -53,7 +59,7 @@ object ServidorLocal {
     private fun esDemo(uid: Int) = usuario(uid)?.optBoolean("demo") == true
 
     private fun crearUsuario(u: String, nombre: String, clave: String, demo: Boolean = false): JSONObject {
-        val o = JSONObject().put("id", nuevoId()).put("usuario", u).put("nombre", nombre).put("clave", clave).put("info", if (demo) "Usuario de prueba 🧪" else "")
+        val o = JSONObject().put("id", nuevoId()).put("usuario", u).put("nombre", nombre).put("verificador", if(demo) "" else Verificador.crear(clave)).put("info", if (demo) "Usuario de prueba 🧪" else "")
             .put("demo", demo)
         lista("usuarios").put(o); return o
     }
@@ -94,11 +100,20 @@ object ServidorLocal {
             .put("instantanea", it.optString("instantanea").takeIf { n -> n.isNotEmpty() && it.optLong("instCreado") > ahora() - DIA } ?: JSONObject.NULL)
     } ?: JSONObject.NULL
 
+    private fun menciones(id: Int, autor: Int, texto: String): JSONArray {
+        if ('@' !in texto || chat(id)?.optString("tipo") != "grupo") return JSONArray()
+        val nombres = Menciones.nombres(texto)
+        if ("todos" in nombres) return JSONArray().put("todos")
+        return JSONArray(miembros(id).map { it.optInt("usuario") }
+            .filter { it != autor && usuario(it)?.optString("usuario") in nombres })
+    }
+
     private fun mensajeApp(m: JSONObject?): Any {
         if (m == null) return JSONObject.NULL
         val u = usuario(m.optInt("usuario"))
         val o = JSONObject().put("id", m.optInt("id")).put("chat", m.optInt("chat")).put("de", if (u == null) JSONObject.NULL else publico(u))
             .put("texto", if (m.optBoolean("borrado")) "" else m.optString("texto")).put("foto", if (m.optBoolean("borrado") || m.optString("foto").isEmpty()) JSONObject.NULL else m.optString("foto"))
+            .put("editado", m.optLong("editado")).put("menciones", m.optJSONArray("menciones") ?: JSONArray())
             .put("borrado", m.optBoolean("borrado")).put("sistema", m.optBoolean("sistema")).put("creado", m.optLong("creado")).put("responde", JSONObject.NULL)
             .put("archivo", m.optJSONObject("archivo")?.takeIf { !m.optBoolean("borrado") } ?: JSONObject.NULL)
             .put("reacciones", reaccionesApp(m)).put("sticker", m.optBoolean("sticker") && !m.optBoolean("borrado")).put("unaVez", m.optInt("veces") > 0 && !m.optBoolean("borrado")).put("veces", if (m.optBoolean("borrado")) 0 else m.optInt("veces"))
@@ -136,6 +151,7 @@ object ServidorLocal {
         val m = JSONObject().put("sticker", sticker).put("veces", veces).put("id", nuevoId()).put("chat", chatId).put("usuario", uid ?: 0).put("texto", texto).put("foto", foto ?: "")
             .put("sistema", sistema).put("borrado", false).put("responde_a", respondeA).put("creado", ahora())
         if (archivo != null) m.put("archivo", archivo)
+        if (!sistema) m.put("menciones", menciones(chatId, uid ?: 0, texto))
         lista("mensajes").put(m)
         avisar(JSONObject().put("tipo", "mensaje").put("mensaje", mensajeApp(m)))
         return m
@@ -149,6 +165,14 @@ object ServidorLocal {
         if (bytes.size > 12 * 1024 * 1024) throw Api.Error(400, "La foto es muy pesada (máximo 12 MB)")
         val n = codigo() + codigo() + ".jpg"
         File(carpetaFotos, n).writeBytes(bytes); return n
+    }
+    fun guardarAdjuntoEspacio(uri: android.net.Uri, ext:String):String {
+        val nombre="local-${Api.miId}-${java.util.UUID.randomUUID()}."+ext
+        val destino=File(carpetaFotos,nombre)
+        try {
+            Api.contextoApp!!.contentResolver.openInputStream(uri)!!.use { input -> destino.outputStream().use { input.copyTo(it) } }
+            return nombre
+        } catch(e:Exception) { destino.delete(); throw e }
     }
     fun foto(ruta: String): ByteArray = File(carpetaFotos, ruta.substringAfterLast('/')).takeIf { it.exists() }?.readBytes() ?: throw Api.Error(404, "No existe")
 
@@ -195,7 +219,7 @@ object ServidorLocal {
             camino == "/api/salud" -> JSONObject().put("ok", true)
             camino == "/api/registro" -> {
                 val u = b.optString("usuario").trim().lowercase()
-                if (u.length < 3 || !Regex("^[a-z0-9_.]+$").matches(u)) throw Api.Error(400, "Usuario: mínimo 3 (letras, números, punto o guion bajo)")
+                if (Menciones.reservado(u) || u.length !in 3..20 || !Regex("^[a-z0-9_.]+$").matches(u)) throw Api.Error(400, "Usuario: mínimo 3 (letras, números, punto o guion bajo)")
                 if (b.optString("clave").length < 6) throw Api.Error(400, "Contraseña: mínimo 6 caracteres")
                 if (usuarioPorNombre(u) != null) throw Api.Error(409, "Ese usuario ya existe")
                 val yo = crearUsuario(u, b.optString("nombre").trim().ifEmpty { u }, b.optString("clave"))
@@ -204,7 +228,7 @@ object ServidorLocal {
             }
             camino == "/api/entrar" -> {
                 val yo = usuarioPorNombre(b.optString("usuario"))
-                if (yo == null || yo.optBoolean("demo") || yo.optString("clave") != b.optString("clave")) throw Api.Error(401, "Usuario o contraseña incorrectos")
+                if (yo == null || yo.optBoolean("demo") || !Verificador.valido(b.optString("clave"),yo.optString("verificador"))) throw Api.Error(401, "Usuario o contraseña incorrectos")
                 JSONObject().put("token", "local-" + yo.optInt("id")).put("yo", publico(yo))
             }
             else -> conSesion(metodo, camino, partes, b, ::param)
@@ -237,9 +261,21 @@ object ServidorLocal {
         }
         val ok = JSONObject().put("ok", true)
         return when {
+            camino == "/api/espacios" -> EspaciosLocales(lista("espacios"),::nuevoId,::usuario,::chat,::miembro).pedir(uid,metodo,b)
             camino == "/api/salir" -> ok
             camino == "/api/yo" && metodo == "GET" -> JSONObject().put("yo", publico(yo))
             camino == "/api/yo" -> { yo.put("nombre", b.optString("nombre").trim().ifEmpty { yo.optString("nombre") }); JSONObject().put("yo", publico(yo)) }
+            camino == "/api/yo/perfil" && metodo == "POST" -> {
+                val u = b.optString("usuario").trim().lowercase()
+                val n = b.optString("nombre").trim()
+                val info = b.optString("info").trim()
+                if (n.length !in 1..40 || info.length > 140 || !u.matches(Regex("[a-z0-9_.]{3,20}")) ||
+                    (u != yo.optString("usuario") && (Menciones.reservado(u))))
+                    throw Api.Error(400, "Revisa el nombre, usuario e información")
+                if (usuarioPorNombre(u)?.optInt("id")?.let { it != uid } == true) throw Api.Error(409, "Ese usuario ya existe")
+                yo.put("usuario", u).put("nombre", n).put("info", info)
+                JSONObject().put("yo", publico(yo))
+            }
             camino == "/api/yo/instantanea" -> { yo.put("instantanea", if (b.has("foto")) guardarFoto(b.getString("foto")) else "").put("instCreado", ahora()); JSONObject().put("yo", publico(yo)) }
             camino == "/api/yo/nota" -> { yo.put("nota", b.optString("nota").trim().take(60)).put("notaCreado", ahora()); JSONObject().put("yo", publico(yo)) }
             camino == "/api/yo/info" -> { yo.put("info", b.optString("info").take(140)); JSONObject().put("yo", publico(yo)) }
@@ -265,6 +301,11 @@ object ServidorLocal {
                 .sortedByDescending { it.optJSONObject("ultimo")?.optLong("creado") ?: 0L }))
             camino == "/api/privado" -> {
                 val otro = usuarioPorNombre(b.optString("usuario")) ?: throw Api.Error(404, "No existe ese usuario")
+                if (b.has("grupo_id")) {
+                    val grupo = b.optInt("grupo_id")
+                    if (miembro(grupo, uid) == null || miembro(grupo, otro.optInt("id")) == null ||
+                        otro.optInt("id") != b.optInt("usuario_id")) throw Api.Error(409, "Actualiza los miembros")
+                }
                 if (otro.optInt("id") == uid) throw Api.Error(400, "No puedes abrir un chat contigo mismo")
                 val clave = listOf(uid, otro.optInt("id")).sorted().joinToString("-")
                 val c = cada("chats").firstOrNull { it.optString("clave") == clave } ?: crearChat("privado", null, uid, listOf(uid, otro.optInt("id")))
@@ -286,9 +327,12 @@ object ServidorLocal {
                 JSONObject().put("chat", chatApp(c, uid))
             }
             camino == "/api/estados" && metodo == "POST" -> {
-                if (b.optString("texto").isBlank() && !b.has("foto")) throw Api.Error(400, "El estado está vacío")
-                val e = JSONObject().put("id", nuevoId()).put("usuario", uid).put("texto", b.optString("texto").take(300)).put("color", b.optString("color", "#1A1A1A"))
+                if (b.optString("texto").isBlank() && !b.has("foto") && !b.has("musica")) throw Api.Error(400, "El estado está vacío")
+                val texto=b.optString("texto")
+                if(texto.codePointCount(0,texto.length)>300) throw Api.Error(400,"Máximo 300 caracteres")
+                val e = JSONObject().put("id", nuevoId()).put("usuario", uid).put("texto", texto).put("color", b.optString("color", "#1A1A1A"))
                     .put("foto", if (b.has("foto")) guardarFoto(b.getString("foto")) else "").put("creado", ahora()).put("vistas", JSONArray())
+                e.put("musica", b.optJSONObject("musica"))
                 lista("estados").put(e)
                 // La gente de prueba lo ve al rato
                 principal.postDelayed({ synchronized(this) { listOf("asuna", "yui").forEach { n -> usuarioPorNombre(n)?.let { e.getJSONArray("vistas").put(it.optInt("id")) } }; guardar() } }, 4000)
@@ -303,7 +347,7 @@ object ServidorLocal {
                         val ids = (0 until vistas.length()).map { vistas.getInt(it) }
                         JSONObject().put("id", e.optInt("id")).put("texto", e.optString("texto")).put("color", e.optString("color"))
                             .put("foto", e.optString("foto").ifEmpty { null } ?: JSONObject.NULL).put("creado", e.optLong("creado"))
-                            .put("visto", uid in ids).apply { if (mio) put("vistas", JSONArray(ids.mapNotNull { usuario(it)?.optString("nombre") })) }
+                            .put("musica", e.optJSONObject("musica")).put("visto", uid in ids).apply { if (mio) put("vistas", JSONArray(ids.mapNotNull { usuario(it)?.optString("nombre") })) }
                     }))
                 }.sortedWith(compareByDescending<JSONObject> { it.optBoolean("mio") }
                     .thenByDescending { g -> g.getJSONArray("estados").let { a -> (0 until a.length()).any { !a.getJSONObject(it).optBoolean("visto") } } })
@@ -325,11 +369,29 @@ object ServidorLocal {
                 avisar(JSONObject().put("tipo", "reaccion").put("chat", m.optInt("chat")).put("id", m.optInt("id")).put("reacciones", lista))
                 JSONObject().put("reacciones", lista)
             }
-            p.size == 4 && p[1] == "mensajes" && p[3] == "borrar" -> {
+            metodo == "POST" && p.size == 4 && p[1] == "mensajes" && p[3] in listOf("editar", "borrar") -> {
                 val m = cada("mensajes").firstOrNull { it.optInt("id") == p[2].toIntOrNull() } ?: throw Api.Error(404, "Ese mensaje no existe")
-                if (m.optInt("usuario") != uid && miembro(m.optInt("chat"), uid)?.optString("rol") != "admin") throw Api.Error(403, "Solo puedes borrar tus mensajes")
-                m.put("borrado", true).put("texto", "").put("foto", "")
-                avisar(JSONObject().put("tipo", "borrado").put("chat", m.optInt("chat")).put("id", m.optInt("id"))); ok
+                val id = m.optInt("chat")
+                val c = chatDe(id.toString())
+                if (m.optBoolean("sistema") || m.optBoolean("borrado")) throw Api.Error(404, "Mensaje no disponible")
+                if (p[3] == "editar") {
+                    if (m.optInt("usuario") != uid) throw Api.Error(403, "Solo puedes editar tus mensajes")
+                    if (c.optString("tipo") == "privado") {
+                        val otro = miembros(id).firstOrNull { it.optInt("usuario") != uid }?.optInt("usuario") ?: 0
+                        if (bloqueo(uid, otro) || bloqueo(otro, uid)) throw Api.Error(403, "Hay un bloqueo en este chat")
+                    }
+                    val t = b.optString("texto").trim()
+                    if (t.length !in 1..4000 || m.optBoolean("sticker") || m.optInt("veces") > 0) throw Api.Error(400, "Edición inválida")
+                    m.put("texto", t).put("editado", maxOf(ahora(), m.optLong("editado") + 1)).put("menciones", menciones(id, uid, t))
+                    avisar(JSONObject().put("tipo", "editado").put("chat", id).put("mensaje", mensajeApp(m)))
+                    JSONObject().put("mensaje", mensajeApp(m))
+                } else {
+                    if (m.optInt("usuario") != uid) soloAdmin(c)
+                    m.put("borrado", true).put("texto", "").put("foto", "").remove("archivo")
+                    m.remove("menciones")
+                    avisar(JSONObject().put("tipo", "borrado").put("chat", id).put("id", m.optInt("id")))
+                    ok
+                }
             }
             p.size >= 3 && p[1] == "chats" -> {
                 val c = chatDe(p[2]); val id = c.optInt("id")

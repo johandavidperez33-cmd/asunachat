@@ -82,9 +82,62 @@ object Eventos {
     /** Modo prueba: el servidor interno entrega aquí sus eventos. */
     fun repartirLocal(e: JSONObject) { if (::app.isInitialized) repartir(e) else oyentes.toList().forEach { it(e) } }
 
+    private val descargas = java.util.concurrent.Executors.newFixedThreadPool(3)
+    private val pendientes = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun descargarAdjunto(c: Context, m: JSONObject) {
+        if (m.optBoolean("borrado") || m.optBoolean("unaVez") || m.optJSONObject("de")?.optInt("id") == Api.miId) return
+        val contexto = c.applicationContext
+        val foto = m.optString("foto").takeIf { !m.isNull("foto") && it.isNotBlank() }
+        if (foto != null) {
+            Imagenes.iniciar(contexto)
+            Imagenes.cargar(foto, 1600) { }
+        }
+        val a = m.optJSONObject("archivo") ?: return
+        val nombre = a.optString("url")
+        if (nombre.isBlank() || nombre == "." || nombre == ".." || nombre.contains('/') || nombre.contains(92.toChar())) return
+        val destino = java.io.File(java.io.File(contexto.cacheDir, "adjuntos").apply { mkdirs() }, nombre)
+        if (destino.exists() || !pendientes.add(nombre)) return
+        val usuario = Api.miId
+        descargas.execute {
+            try {
+                for (intento in 0..2) {
+                    if (Api.miId != usuario || !Api.hayCuenta()) break
+                    try {
+                        if (!destino.exists()) Api.descargar("/archivos/" + nombre, destino) { }
+                        principal.post {
+                            if (Api.miId == usuario) {
+                                val evento = JSONObject().put("tipo", "adjunto_listo").put("chat", m.optInt("chat")).put("id", m.optInt("id"))
+                                oyentes.toList().forEach { it(evento) }
+                            }
+                        }
+                        break
+                    } catch (_: Exception) { if (intento < 2) Thread.sleep(500L * (intento + 1)) }
+                }
+            } finally { pendientes.remove(nombre) }
+        }
+    }
+
+    fun descargandoAdjunto(nombre: String) = pendientes.contains(nombre)
+
     private fun repartir(e: JSONObject) {
+        when(e.optString("tipo")) {
+            "publicacion" -> Notificaciones.publicacion(app,e)
+            "instantanea","estado","hola" -> if(Api.prefs.getBoolean("precargar",true)) Api.enFondoSimple {
+                CacheEstados.anticipar(app,Api.get("/api/estados").getJSONArray("estados"))
+                CacheEstados.anticipar(app,Api.get("/api/instantaneas").getJSONArray("recibidas"))
+            }
+        }
+        if (e.optString("tipo") == "mensaje") e.optJSONObject("mensaje")?.let { descargarAdjunto(app, it) }
         oyentes.toList().forEach { it(e) }
         if (e.optString("tipo").let { it.startsWith("llamada") || it == "senal" }) Llamadas.evento(app, e)
+        if (e.optString("tipo") in listOf("editado", "borrado")) {
+            val chat = e.optInt("chat")
+            val m = e.optJSONObject("mensaje")
+            if (chat != chatAbierto) CacheMensajes.corregir(java.io.File(app.filesDir, "chat_${chat}_mensajes.json"),
+                m?.optInt("id") ?: e.optInt("id"), m)
+            Notificaciones.actualizarMensaje(app, chat, m?.optInt("id") ?: e.optInt("id"), m)
+        }
         if (e.optString("tipo") == "mensaje") {
             val m = e.getJSONObject("mensaje")
             val de = m.optJSONObject("de")
@@ -94,6 +147,7 @@ object Eventos {
         if (e.optString("tipo") == "solicitud") Notificaciones.aviso(app, e.optInt("chat"), "🙋 Solicitud para entrar",
             "${e.optJSONObject("de")?.optString("nombre") ?: "Alguien"} quiere entrar a \"${e.optString("nombre")}\". Ábrelo en Info del grupo para aprobarlo.", e.optInt("chat"))
         // 🚩 Al owner le avisa cada reporte nuevo; 📢 a todos les llegan los anuncios del owner
+        if (e.optString("tipo") == "solicitud_mensaje") Notificaciones.aviso(app, 600000 + e.optInt("id"), "Nueva solicitud de mensaje", "Alguien quiere conversar contigo en AsunaChat", 0, abrirSolicitudes = true)
         if (e.optString("tipo") == "reporte") Notificaciones.aviso(app, 400000 + (System.currentTimeMillis() % 1000).toInt(), "🚩 Nuevo reporte",
             "${e.optJSONObject("de")?.optString("nombre") ?: "Alguien"} reportó un ${if (e.optString("que") == "grupo") "grupo" else if (e.optString("que") == "mensaje") "mensaje" else "usuario"}. Ábrelo en el panel 👑", 0)
         if (e.optString("tipo") == "anuncio") Notificaciones.aviso(app, 500000 + (System.currentTimeMillis() % 1000).toInt(), "📢 AsunaChat", e.optString("texto"), 0)

@@ -23,6 +23,63 @@ import org.json.JSONObject
 open class ChatActivity : Activity() {
     private var chatId = 0
     private var chat = JSONObject()
+    private var participantes = org.json.JSONArray()
+    private lateinit var arroba: TextView
+
+    private var sugerenciasMencion: ScrollView? = null
+    private fun mencionar() {
+        val pos = campo.selectionStart.coerceIn(0, campo.length())
+        val previo = campo.text.take(pos)
+        if (!Regex("(?:^|\\s)@[a-zA-Z0-9_.]*$").containsMatchIn(previo)) {
+            campo.text.insert(pos, if (pos > 0 && !previo.last().isWhitespace()) " @" else "@")
+        }
+        campo.requestFocus()
+        actualizarMenciones()
+    }
+
+    private fun actualizarMenciones() {
+        val panel = sugerenciasMencion ?: return
+        val pos = campo.selectionStart.coerceIn(0, campo.length())
+        val token = Regex("(?:^|\\s)@([a-zA-Z0-9_.]*)$").find(campo.text.take(pos))
+        if (chat.optString("tipo") != "grupo" || token == null) {
+            panel.visibility = View.GONE
+            return
+        }
+        val consulta = token.groupValues[1]
+        val opciones = panel.getChildAt(0) as LinearLayout
+        opciones.removeAllViews()
+        val gente = (0 until participantes.length()).map { participantes.getJSONObject(it) }
+            .filter { it.optInt("id") != Api.miId && it.optString("usuario").isNotBlank() }
+        val candidatos = listOf(JSONObject().put("usuario", "todos").put("nombre", "Todo el grupo")) + gente
+        val filtrados = candidatos.filter { it.optString("usuario").contains(consulta, true) || it.optString("nombre").contains(consulta, true) }
+        for (persona in filtrados) {
+            val usuario = persona.optString("usuario")
+            val nombre = persona.optString("nombre")
+            val fila = Ui.fila(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(Ui.dp(context, 10), Ui.dp(context, 4), Ui.dp(context, 10), Ui.dp(context, 4))
+                addView(Ui.avatar(context, 30, if (usuario == "todos") "@" else nombre, persona.optString("foto").takeIf { it.isNotBlank() && it != "null" }), LinearLayout.LayoutParams(Ui.dp(context, 30), Ui.dp(context, 30)))
+                addView(Ui.columna(context, 0).apply {
+                    setPadding(Ui.dp(context, 10), 0, 0, 0)
+                    addView(Ui.texto(context, nombre, 14f, Ui.TEXTO, true).apply { maxLines = 1 })
+                    addView(Ui.texto(context, "@$usuario", 11f, 0xFF4295FF.toInt()).apply { maxLines = 1 })
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                setOnClickListener {
+                    val desde = pos - consulta.length - 1
+                    if (desde >= 0 && pos <= campo.length()) {
+                        val nuevo = "@$usuario "
+                        campo.text.replace(desde, pos, nuevo)
+                        campo.setSelection(desde + nuevo.length)
+                    }
+                    panel.visibility = View.GONE
+                }
+            }
+            opciones.addView(fila, LinearLayout.LayoutParams(-1, Ui.dp(this, 46)))
+        }
+        panel.layoutParams = panel.layoutParams.apply { height = Ui.dp(this@ChatActivity, minOf(184, filtrados.size * 46)) }
+        panel.visibility = if (filtrados.isEmpty()) View.GONE else View.VISIBLE
+    }
+
     private lateinit var titulo: TextView
     private lateinit var subtitulo: TextView
     private lateinit var fotoBarra: FrameLayout
@@ -49,10 +106,22 @@ open class ChatActivity : Activity() {
     private var subtituloBase = ""
     private val oyente: (JSONObject) -> Unit = { e -> alEvento(e) }
 
+    private var bovedaBloqueada = false
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Api.iniciar(this)
         chatId = intent.getIntExtra("chat", 0)
+        if (chatId.toString() in getSharedPreferences("asunachat", MODE_PRIVATE).getStringSet("boveda:" + Api.miId, emptySet()).orEmpty()) {
+            if (MainActivity.consumirPermisoBoveda(chatId)) { iniciarChat(); return }
+            bovedaBloqueada = true
+            val km = getSystemService(android.app.KeyguardManager::class.java)
+            val clave = if (Api.yo.optBoolean("creador")) km.createConfirmDeviceCredentialIntent("Chat privado", "Introduce la clave del dispositivo") else null
+            if (clave == null) finish() else startActivityForResult(clave, 7320)
+            return
+        }
+        if(!Acceso.privado(chatId)) iniciarChat()
+    }
+    private fun iniciarChat() {
         leerEstilo(); firma = firmaEstilo()
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -72,11 +141,12 @@ open class ChatActivity : Activity() {
         fun iconoBarra(ic: Int, hacer: (View) -> Unit) = barra.addView(Ui.icono(this, ic, Ui.TEXTO, 22).apply {
             setPadding(Ui.dp(context, 9), Ui.dp(context, 8), Ui.dp(context, 9), Ui.dp(context, 8)); setOnClickListener { hacer(it) }
         })
-        iconoBarra(R.drawable.ic_video) { Llamadas.llamar(this, chat.optJSONObject("otro")?.takeIf { chat.optString("tipo") != "grupo" }, true) }
-        iconoBarra(R.drawable.ic_llamada) { Llamadas.llamar(this, chat.optJSONObject("otro")?.takeIf { chat.optString("tipo") != "grupo" }, false) }
+        iconoBarra(R.drawable.ic_video) { if (chat.optString("tipo") == "grupo") startActivity(android.content.Intent(this, GrupoLlamadaActivity::class.java).putExtra("chat", chatId).putExtra("video", true)) else Llamadas.llamar(this, chat.optJSONObject("otro"), true) }
+        iconoBarra(R.drawable.ic_llamada) { if (chat.optString("tipo") == "grupo") startActivity(android.content.Intent(this, GrupoLlamadaActivity::class.java).putExtra("chat", chatId).putExtra("video", false)) else Llamadas.llamar(this, chat.optJSONObject("otro"), false) }
         iconoBarra(R.drawable.ic_puntos) { menuChat(it) }
         barra.setOnClickListener { startActivity(Intent(this, InfoChatActivity::class.java).putExtra("chat", chatId)) }
         col.addView(barra)
+        col.addView(MiniMusica(this))
 
         // Mensajes
         lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 8), Ui.dp(context, 8), Ui.dp(context, 8), Ui.dp(context, 8)) }
@@ -111,6 +181,7 @@ open class ChatActivity : Activity() {
         campo.setOnFocusChangeListener { _, f -> if (f) cerrarPanel() }
         campo.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) {
+                campo.post { actualizarMenciones() }
                 if (::iconoEnviar.isInitialized) iconoEnviar.setImageResource(if (s.isNullOrBlank()) R.drawable.ic_mic else R.drawable.ic_enviar)
                 val t2 = System.currentTimeMillis()
                 if (!s.isNullOrBlank() && t2 - ultimoEscribiendo > 3000) { ultimoEscribiendo = t2; Thread { try { Api.post("/api/chats/$chatId/escribiendo") } catch (_: Exception) {} }.start() }
@@ -125,6 +196,13 @@ open class ChatActivity : Activity() {
             setOnClickListener { startActivity(Intent(this@ChatActivity, PerfilActivity::class.java)) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 28), Ui.dp(this, 28)).apply { leftMargin = Ui.dp(this@ChatActivity, 2); rightMargin = Ui.dp(this@ChatActivity, 2) })
         cajaCampo.addView(botonEmoji)
+        arroba = Ui.texto(this, "@", 21f, Ui.TEXTO, true).apply {
+            gravity = Gravity.CENTER
+            contentDescription = "Mencionar miembros"
+            visibility = View.GONE
+            setOnClickListener { mencionar() }
+        }
+        cajaCampo.addView(arroba, LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 44)))
         cajaCampo.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
         cajaCampo.addView(botonSticker)
         abajo.addView(cajaCampo, LinearLayout.LayoutParams(0, -2, 1f))
@@ -147,6 +225,11 @@ open class ChatActivity : Activity() {
         }
         abajo.addView(cajaGrabando, abajo.indexOfChild(cajaCampo) + 1, LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f))
         this.cajaCampo = cajaCampo
+        sugerenciasMencion = ScrollView(this).apply {
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 18).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x30FFFFFF) }
+            clipToOutline = true; elevation = Ui.dp(context, 5).toFloat(); visibility = View.GONE
+            addView(Ui.columna(context, 0))
+        }.also { col.addView(it, LinearLayout.LayoutParams(-1, 0).apply { setMargins(Ui.dp(this@ChatActivity, 36), 0, Ui.dp(this@ChatActivity, 48), Ui.dp(this@ChatActivity, 3)) }) }
         col.addView(abajo)
         barraEscribir = abajo
         // 🔒 Grupo donde solo los admins envían: en vez de la caja de texto sale este aviso
@@ -160,12 +243,14 @@ open class ChatActivity : Activity() {
         setContentView(raiz)
 
         Eventos.escuchar(oyente)
-        cargarInfo()
         cargarMensajes()
     }
 
     override fun onResume() {
-        super.onResume(); Eventos.chatAbierto = chatId; Eventos.iniciar(this); marcarLeido(); Notificaciones.limpiar(this, chatId)
+        super.onResume()
+        if (bovedaBloqueada || Acceso.bloqueada(this) || isFinishing) return
+        if (!::scroll.isInitialized) iniciarChat()
+         Eventos.chatAbierto = chatId; Eventos.iniciar(this); marcarLeido(); cargarInfo(); Notificaciones.limpiar(this, chatId)
         // Si cambió la personalización, se vuelve a dibujar todo
         val f = firmaEstilo()
         if (f != firma) { firma = f; leerEstilo(); Estilo.ponerFondo(scroll); mensajes.keys.toList().forEach { rehacer(it) } }
@@ -193,11 +278,183 @@ open class ChatActivity : Activity() {
         if (Notificaciones.abrirBurbuja(this, chatId, nombre)) moveTaskToBack(true) else Ui.aviso(this, "No se pudo abrir la burbuja")
     }
 
+    private fun textoInteractivo(valor: String): CharSequence {
+        val sb = android.text.SpannableString(valor)
+        val azul = 0xFF4295FF.toInt()
+        val flags = android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        val links = android.util.Patterns.WEB_URL.matcher(valor)
+        val rangos = mutableListOf<IntRange>()
+        while (links.find()) {
+            val inicio = links.start()
+            val fin = links.end()
+            val raw = links.group() ?: continue
+            val url = if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) raw else "https://$raw"
+            rangos.add(inicio until fin)
+            sb.setSpan(object : android.text.style.ClickableSpan() {
+                override fun onClick(widget: View) {
+                    if (AsunaBrowser.segura(url)) startActivity(Intent(this@ChatActivity, AsunaBrowserActivity::class.java).putExtra("url", url))
+                    else Ui.aviso(this@ChatActivity, "Asuna Browser requiere un enlace HTTPS")
+                }
+                override fun updateDrawState(ds: android.text.TextPaint) { ds.color = azul; ds.isUnderlineText = true }
+            }, inicio, fin, flags)
+        }
+        val menciones = Regex("(?<![\\p{L}\\p{N}_.@])@[a-zA-Z0-9_]+(?:\\.[a-zA-Z0-9_]+)*")
+        for (m in menciones.findAll(valor)) {
+            if (rangos.any { it.first <= m.range.last && m.range.first <= it.last }) continue
+            sb.setSpan(android.text.style.ForegroundColorSpan(azul), m.range.first, m.range.last + 1, flags)
+            sb.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), m.range.first, m.range.last + 1, flags)
+        }
+        return sb
+    }
+
+    private fun abrirMenuAsuna(url: String, navegador: Boolean = false) {
+        val inicial = android.net.Uri.parse(url)
+        if (inicial.scheme !in listOf("https", "http") || inicial.host.isNullOrBlank() || inicial.userInfo != null) return
+        if (!navegador && inicial.scheme != "https") return
+        val web = runCatching { android.webkit.WebView(this) }.getOrNull()
+            ?: return Ui.aviso(this, "Actualiza Android System WebView")
+        web.settings.apply {
+            javaScriptEnabled = true
+            if (navegador) { setSupportMultipleWindows(false); allowFileAccessFromFileURLs = false; allowUniversalAccessFromFileURLs = false }
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            javaScriptCanOpenWindowsAutomatically = false
+        }
+        web.webViewClient = object : android.webkit.WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: android.webkit.WebView, req: android.webkit.WebResourceRequest): Boolean {
+                val u = req.url
+                if (navegador) return u.scheme !in listOf("https", "http") || u.host.isNullOrBlank() || u.userInfo != null
+                return u.scheme != "https" || u.host != "asunabot.com" ||
+                    u.port != -1 || u.userInfo != null || !(u.path ?: "").startsWith("/menu/")
+            }
+        }
+        val dialog = android.app.Dialog(this)
+        val dp = { n: Int -> Ui.dp(this, n) }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Ui.FONDO)
+                cornerRadii = floatArrayOf(dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat(), 0f, 0f, 0f, 0f)
+            }
+            clipToOutline = true
+        }
+        val handle = FrameLayout(this).apply {
+            contentDescription = "Arrastrar para ampliar o cerrar"
+            addView(View(context).apply {
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xFF999999.toInt()); cornerRadius = dp(3).toFloat()
+                }
+            }, FrameLayout.LayoutParams(dp(42), dp(5), Gravity.CENTER))
+        }
+        if (!navegador) panel.addView(handle, LinearLayout.LayoutParams(-1, dp(32)))
+        val header = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(12), 0)
+            if (navegador) addView(Ui.texto(context, "‹", 26f, Ui.TEXTO).apply { gravity = Gravity.CENTER; contentDescription = "Atrás"; setOnClickListener { if (web.canGoBack()) web.goBack() else dialog.dismiss() } }, LinearLayout.LayoutParams(dp(40), dp(44)))
+            addView(Ui.texto(context, if (navegador) inicial.host.orEmpty() else "Menú de Asuna", 17f, Ui.TEXTO, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Ui.texto(context, "×", 26f, Ui.TEXTO).apply {
+                gravity = Gravity.CENTER
+                contentDescription = if (navegador) "Cerrar navegador" else "Cerrar menú"
+                setOnClickListener { dialog.dismiss() }
+            }, LinearLayout.LayoutParams(dp(48), dp(44)))
+        }
+        panel.addView(header)
+        panel.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+        val chatRoot = findViewById<View>(android.R.id.content)
+        val maxHeight = chatRoot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val middle = (maxHeight * 0.65f).toInt()
+        val offset = if (navegador) 0f else (maxHeight - middle).toFloat()
+        val contenedor = FrameLayout(this).apply {
+            clipChildren = true
+            addView(panel, FrameLayout.LayoutParams(-1, if (navegador) -1 else maxHeight))
+            setOnClickListener { dialog.dismiss() }
+        }
+        panel.isClickable = true
+        dialog.setContentView(contenedor)
+        var initialY = 0f
+        var initialOffset = offset
+        fun ajustar(destino: Float, cerrar: Boolean = false) {
+            panel.animate().cancel()
+            panel.animate().translationY(destino).setDuration(280)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.7f))
+                .withEndAction { if (cerrar) dialog.dismiss() }.start()
+        }
+        handle.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    panel.animate().cancel()
+                    initialY = event.rawY
+                    initialOffset = panel.translationY
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    panel.translationY = (initialOffset + event.rawY - initialY).coerceIn(0f, maxHeight.toFloat())
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    val y = panel.translationY
+                    if (y > maxHeight * 0.70f) ajustar(maxHeight.toFloat(), true)
+                    else ajustar(if (y < offset * 0.5f) 0f else offset)
+                    true
+                }
+                else -> false
+            }
+        }
+        dialog.setOnDismissListener {
+            if (android.os.Build.VERSION.SDK_INT >= 31) chatRoot.setRenderEffect(null)
+            web.stopLoading()
+            (web.parent as? android.view.ViewGroup)?.removeView(web)
+            web.destroy()
+        }
+        dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setGravity(Gravity.BOTTOM)
+            addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.35f)
+            setLayout(-1, if (navegador) -1 else maxHeight)
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            chatRoot.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(8).toFloat(), dp(8).toFloat(), android.graphics.Shader.TileMode.CLAMP))
+        }
+        panel.translationY = maxHeight.toFloat()
+        ajustar(offset)
+        web.loadUrl(url)
+    }
+
+    private fun verRacha(): Unit {
+        enFondo({ Api.get("/api/chats/$chatId").getJSONObject("chat") }) { grupo ->
+            val r = grupo.optJSONObject("racha")
+            if (r == null) { Ui.aviso(this, "Actualiza el servidor para activar las rachas"); return@enFondo }
+            val c = Ui.columna(this)
+            c.addView(Ui.texto(this, grupo.optString("nombre"), 18f, Color.WHITE, true))
+            c.addView(Ui.texto(this, "Racha del grupo", 14f, Ui.GRIS).apply { gravity = Gravity.CENTER })
+            c.addView(Ui.texto(this, "🔥 ${r.optInt("dias")} días", 34f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
+            c.addView(Ui.texto(this, "Récord: ${r.optInt("record")} días consecutivos", 13f, Ui.GRIS).apply { gravity = Gravity.CENTER })
+            val n = r.optInt("mensajes")
+            c.addView(Ui.texto(this, "Actividad de hoy · $n/20 mensajes", 15f, Color.WHITE))
+            val progreso = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 20; progress = n.coerceIn(0,20)
+                progressTintList = android.content.res.ColorStateList.valueOf(0xFFFF963F.toInt())
+            }
+            c.addView(progreso, LinearLayout.LayoutParams(-1, Ui.dp(this, 12)))
+            c.addView(Ui.texto(this, "${r.optInt("participantes")}/3 participantes", 13f, Ui.GRIS))
+            c.addView(Ui.texto(this, if (!r.optBoolean("activa")) "Racha desactivada" else if (r.optBoolean("cumplida")) "¡Racha de hoy completada!" else "Faltan ${(20-n).coerceAtLeast(0)} mensajes y ${(3-r.optInt("participantes")).coerceAtLeast(0)} participantes.", 13f, Ui.GRIS))
+            val admin = grupo.optString("rol") == "admin"
+            Ui.dialogo(this, "🔥 Racha del grupo", c, if (admin) if (r.optBoolean("activa")) "Desactivar" else "Activar" else null, "Cerrar", alPrimario = {
+                enFondo({ Api.post("/api/chats/$chatId/racha", "activa" to !r.optBoolean("activa")) }) { cargarInfo(); verRacha() }
+            })
+        }
+    }
+
     private fun menuChat(ancla: View) {
         val grupo = chat.optString("tipo") == "grupo"
         val ops = mutableListOf(
             AccionesChat.Op(R.drawable.ic_info, if (grupo) "Info del grupo" else "Ver contacto") { startActivity(Intent(this, InfoChatActivity::class.java).putExtra("chat", chatId)) },
             AccionesChat.Op(R.drawable.ic_chatburbuja, "Abrir en burbuja") { abrirEnBurbuja() },
+            AccionesChat.Op(R.drawable.ic_info, if(Acceso.protegido(chatId)) "Cambiar bloqueo del chat" else "Bloquear chat") { Acceso.configurar(this,chatId) },
             AccionesChat.Op(R.drawable.ic_paleta, "Personalizar chat") { startActivity(Intent(this, PersonalizarActivity::class.java)) },
             AccionesChat.Op(R.drawable.ic_silenciar, if (AccionesChat.esta(this, "silenciadosChats", chatId)) "Activar notificaciones" else "Silenciar") { AccionesChat.silenciar(this, chatId) },
             AccionesChat.Op(R.drawable.ic_archivo, if (AccionesChat.esta(this, "archivados", chatId)) "Desarchivar" else "Archivar") { AccionesChat.archivar(this, chatId) },
@@ -207,6 +464,7 @@ open class ChatActivity : Activity() {
                 if (on) mensajes.values.toList().forEach { mm -> if (mm.optJSONObject("de")?.optInt("id") != Api.miId && mm.optString("texto").isNotEmpty()) traducir(mm, avisar = false) }
             },
             AccionesChat.Op(R.drawable.ic_vaciar, "Vaciar chat", true) { AccionesChat.vaciar(this, chatId) { cargarMensajes() } })
+        if (grupo) ops.add(AccionesChat.Op(R.drawable.ic_info, "🔥 Racha del grupo") { verRacha() })
         ops.add(AccionesChat.Op(R.drawable.ic_reportar, if (grupo) "Reportar grupo" else "Reportar", true) {
             val o = chat.optJSONObject("otro")
             if (grupo || o == null) AccionesChat.reportar(this, "grupo", chatId, chat.optString("nombre")) else AccionesChat.reportar(this, "usuario", o.optInt("id"), o.optString("nombre"))
@@ -216,7 +474,7 @@ open class ChatActivity : Activity() {
         }
         AccionesChat.menu(this, ancla, ops)
     }
-    override fun onPause() { super.onPause(); if (Eventos.chatAbierto == chatId) Eventos.chatAbierto = 0 }
+    override fun onPause() { super.onPause(); turnoAudio++; if (Eventos.chatAbierto == chatId) Eventos.chatAbierto = 0 }
     override fun onDestroy() {
         super.onDestroy(); Eventos.dejar(oyente)
         // Se paran los relojes y se sueltan el audio y la grabadora (si no, la app se cierra sola al salir mientras suena una nota)
@@ -236,14 +494,17 @@ open class ChatActivity : Activity() {
         if (Api.esCaida(e) && f.exists()) { runOnUiThread { avisoSinInternet() }; leer(f.readText()) } else throw e
     }
     private var avisado = false
-    private fun avisoSinInternet() { if (!avisado) { avisado = true; Ui.aviso(this, "📴 Sin internet: ves lo último guardado. Los mensajes no se envían hasta que vuelva la conexión") } }
+    private fun avisoSinInternet() { /* Navegación offline sin avisos intrusivos. */ }
 
     private fun cargarInfo(): Unit = enFondo({ conGuardado("info", { Api.get("/api/chats/$chatId") }) { JSONObject(it) } }) { r ->
         chat = r.getJSONObject("chat")
+        participantes = r.optJSONArray("miembros") ?: org.json.JSONArray()
+        arroba.visibility = if (chat.optString("tipo") == "grupo") View.VISIBLE else View.GONE
         val bloqueado = chat.optJSONObject("ajustes")?.optString("enviar") == "admins" && chat.optString("rol") != "admin"
         barraEscribir?.visibility = if (bloqueado) View.GONE else View.VISIBLE
         avisoSoloAdmins?.visibility = if (bloqueado) View.VISIBLE else View.GONE
         titulo.text = Ui.conInsignia(this, chat.optString("nombre"), chat.optJSONObject("otro")?.takeIf { chat.optString("tipo") != "grupo" }, titulo.textSize / resources.displayMetrics.scaledDensity)
+        chat.optJSONObject("racha")?.takeIf { it.optBoolean("activa") }?.let { titulo.append(" 🔥 ${it.optInt("dias")}") }
         fotoBarra.removeAllViews()
         fotoBarra.addView(Ui.avatar(this, 40, chat.optString("nombre"), chat.optString("foto").ifEmpty { null }))
         chat.optJSONObject("otro")?.takeIf { chat.optString("tipo") != "grupo" }?.let { o ->
@@ -269,11 +530,11 @@ open class ChatActivity : Activity() {
         if (antes > 0) Api.get("/api/chats/$chatId/mensajes?antes=$antes").getJSONArray("mensajes")
         else conGuardado("mensajes", { Api.get("/api/chats/$chatId/mensajes").getJSONArray("mensajes") }) { org.json.JSONArray(it) } }) { ms ->
         val alto = lista.height
-        val nuevos = (0 until ms.length()).map { ms.getJSONObject(it) }
+        val nuevos = (0 until ms.length()).map { ms.getJSONObject(it) }.filter { it.optInt("id") > AccionesChat.vaciadoHasta(this, chatId) }
         if (antes == 0) { lista.removeAllViews(); vistas.clear(); mensajes.clear() }
         lista.findViewWithTag<View>("mas")?.let { lista.removeView(it) }
         nuevos.reversed().forEach { agregar(it, alInicio = true) }
-        if (nuevos.isNotEmpty()) primero = nuevos.first().optInt("id")
+        if (nuevos.isNotEmpty()) primero = nuevos.first().optInt("id") else if (antes == 0) primero = 0
         if (nuevos.size >= 50) lista.addView(Ui.texto(this, "Cargar mensajes anteriores", 13f, Ui.ROSA).apply {
             tag = "mas"; gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 12)); setOnClickListener { cargarMensajes(primero) }
         }, 0)
@@ -287,14 +548,18 @@ open class ChatActivity : Activity() {
         val id = m.optInt("id")
         if (vistas.containsKey(id) || id <= AccionesChat.vaciadoHasta(this, chatId)) return
         mensajes[id] = m
+        Eventos.descargarAdjunto(this, m)
         val v = burbuja(m)
         vistas[id] = v
-        if (alInicio) lista.addView(v, 0) else {
+        if (alInicio) lista.addView(v, 0) else if (m.optJSONObject("de")?.optBoolean("bot") == true) {
+            lista.addView(v) // Respuestas del bot visibles desde el primer fotograma.
+        } else {
             lista.addView(v)
             v.alpha = 0f; v.translationY = Ui.dp(this, 18).toFloat(); v.scaleX = 0.96f; v.scaleY = 0.96f
             v.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         }
         val mio = m.optJSONObject("de")?.optInt("id") == Api.miId
+        if (mio && !alInicio) pintarChecks(id)
         if (!mio && m.optString("texto").isNotEmpty() && AccionesChat.esta(this, "traducirAuto", chatId)) traducir(m, avisar = false)
     }
 
@@ -303,8 +568,10 @@ open class ChatActivity : Activity() {
         if (Traductor.hechas.containsKey(id)) { if (avisar) { Traductor.hechas.remove(id); rehacer(id) }; return }
         if (!Traductor.pedidas.add(id)) return
         if (avisar) Ui.aviso(this, "🌐 Traduciendo…")
-        Traductor.traducir(m.optString("texto")) { tr ->
+        val original = m.optString("texto")
+        Traductor.traducir(original) { tr ->
             Traductor.pedidas.remove(id)
+            if (mensajes[id]?.optString("texto") != original) return@traducir
             if (tr == null) { if (avisar) Ui.aviso(this, "Ya está en tu idioma o no se pudo traducir"); return@traducir }
             Traductor.hechas[id] = tr; rehacer(id)
         }
@@ -356,7 +623,8 @@ open class ChatActivity : Activity() {
         val tinta = (if (mio) estiloMio else estiloOtro).texto
         if (!mio && chat.optString("tipo") == "grupo" && de != null) caja.addView(Ui.texto(this, "", 13f, Ui.colorNombre(de.optString("nombre")), true).apply {
             text = Ui.conInsignia(context, de.optString("nombre"), de, 13f).let { n -> if (de.optBoolean("creador")) android.text.SpannableStringBuilder(n).append(" · 👑 Creador") else n } })
-        m.optJSONObject("responde")?.let { r ->
+        if (Menciones.paraMi(m)) caja.addView(Ui.texto(this, "@ Te mencionaron", 13f, tinta, true))
+        if (!m.optBoolean("borrado")) m.optJSONObject("responde")?.let { r ->
             caja.addView(Ui.texto(this, r.optString("nombre") + "\n" + r.optString("texto"), 13f, tinta).apply {
                 maxLines = 3; background = Ui.fondo(if (mio) 0x14000000 else 0x22FFFFFF, Ui.dp(context, 8).toFloat())
                 setPadding(Ui.dp(context, 8), Ui.dp(context, 4), Ui.dp(context, 8), Ui.dp(context, 4))
@@ -369,11 +637,31 @@ open class ChatActivity : Activity() {
             if (foto != null && m.optBoolean("sticker")) {
                 val a = m.optJSONObject("archivo")
                 val marco = FrameLayout(this)
-                marco.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; Imagenes.poner(this, foto, 512) }, FrameLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150)))
+                marco.addView(StickerAsunaView(this, foto), FrameLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150)))
                 if (a != null) {
-                    val parlante = Ui.texto(this, "🔊", 14f).apply { background = Ui.fondo(0xAA000000.toInt(), Ui.dp(context, 12).toFloat()); setPadding(Ui.dp(context, 5), Ui.dp(context, 2), Ui.dp(context, 5), Ui.dp(context, 2)) }
+                    val parlante = Ui.texto(this, if (stickersSilenciados()) "🔇" else "🔊", 16f).apply { tag = "controlAudio"; minWidth = Ui.dp(context, 36); minHeight = Ui.dp(context, 36); gravity = Gravity.CENTER; background = Ui.fondo(0xAA000000.toInt(), Ui.dp(context, 12).toFloat()); setPadding(Ui.dp(context, 5), Ui.dp(context, 2), Ui.dp(context, 5), Ui.dp(context, 2)) }
                     marco.addView(parlante, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END))
-                    marco.setOnClickListener { sonarSticker(a) }
+                    // Los hijos también reciben pulsación larga para las reacciones.
+                    // Atender el toque corto donde lo consume Android.
+                    val escuchar = View.OnClickListener { sonarSticker(a) }
+                    marco.setOnClickListener(escuchar)
+                    marco.getChildAt(0).setOnClickListener(escuchar)
+                    parlante.setOnClickListener {
+                        val silenciar = !stickersSilenciados()
+                        prefs.edit().putBoolean("stickers_silenciados", silenciar).apply()
+                        if (silenciar && audioStickerActivo) { ++turnoAudio; reproductor?.release(); reproductor = null; audioStickerActivo = false }
+                        parlante.text = if (silenciar) "🔇" else "🔊"
+                        if (!silenciar) sonarSticker(a)
+                    }
+                }
+                if (a == null) {
+                    marco.setOnClickListener { menuGuardado(foto, "Sticker", true) }
+                    marco.getChildAt(0).setOnClickListener { menuGuardado(foto, "Sticker", true) }
+                } else {
+                    marco.addView(Ui.texto(this, "⋮", 22f).apply {
+                        gravity = Gravity.CENTER; tag = "controlAudio"; contentDescription = "Guardar sticker con audio"
+                        setOnClickListener { menuGuardado(foto, "Sticker", true, a) }
+                    }, FrameLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48), Gravity.TOP or Gravity.END))
                 }
                 caja.addView(marco)
             } else if (foto != null && m.optBoolean("unaVez")) {
@@ -398,56 +686,70 @@ open class ChatActivity : Activity() {
                         }
                     }
                 })
-            } else if (foto != null && m.optJSONObject("archivo")?.optString("tipo") == "video") {
-                val a = m.getJSONObject("archivo")
-                caja.addView(FrameLayout(this).apply {
-                    tag = "medio"; background = Ui.fondo(0xFF000000.toInt(), Ui.dp(context, 7).toFloat()); clipToOutline = true
-                    addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this, foto, 720) }, FrameLayout.LayoutParams(-1, -1))
-                    val icBoton = Ui.icono(context, if (archivoLocal(a).exists()) R.drawable.ic_play else R.drawable.ic_descargar, Color.WHITE, 30)
-                    addView(FrameLayout(context).apply {
-                        background = Ui.fondo(0x99000000.toInt(), Ui.dp(context, 28).toFloat())
-                        addView(icBoton, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-                    }, FrameLayout.LayoutParams(Ui.dp(context, 56), Ui.dp(context, 56), Gravity.CENTER))
-                    val etiqueta = Ui.texto(context, "🎬 " + tamano(a.optLong("tam")), 11f, Color.WHITE).apply {
-                        background = Ui.fondo(0x88000000.toInt(), Ui.dp(context, 8).toFloat()); setPadding(Ui.dp(context, 6), Ui.dp(context, 2), Ui.dp(context, 6), Ui.dp(context, 2)) }
-                    addView(etiqueta, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(Ui.dp(context, 6), 0, 0, Ui.dp(context, 14)) })
-                    val barra = barraFina(true)
-                    addView(barra, FrameLayout.LayoutParams(-1, Ui.dp(context, 4), Gravity.BOTTOM).apply { setMargins(Ui.dp(context, 8), 0, Ui.dp(context, 8), Ui.dp(context, 6)) })
-                    setOnClickListener {
-                        if (archivoLocal(a).exists()) startActivity(Intent(this@ChatActivity, VideoActivity::class.java).putExtra("url", a.optString("url")))
-                        else descargarCon(a.optString("url"), barra, etiqueta, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }) { icBoton.setImageResource(R.drawable.ic_play) }
-                    }
-                }, LinearLayout.LayoutParams(Ui.dp(this, 250), Ui.dp(this, 300)))
-            } else if (foto != null) caja.addView(FrameLayout(this).apply {
-                tag = "medio"; background = Ui.fondo(0xFF1A1A1A.toInt(), Ui.dp(context, 7).toFloat()); clipToOutline = true
-                val img = ImageView(context).apply {
-                    adjustViewBounds = true; maxHeight = Ui.dp(context, 340); scaleType = ImageView.ScaleType.CENTER_CROP
-                    minimumHeight = Ui.dp(context, 150)
+            } else if (foto != null) {
+                Imagenes.iniciar(this)
+                val a = m.optJSONObject("archivo")
+                val video = a?.optString("tipo") == "video"
+                val destino = if (video && a != null) archivoLocal(a) else Imagenes.destino(foto)
+                val clave = if (video && a != null) a.optString("url") else "f:$foto"
+                val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                val marco = FrameLayout(this).apply {
+                    tag = "medio"; background = Ui.fondo(0xFF202026.toInt(), Ui.dp(context, 12).toFloat()); clipToOutline = true
                 }
-                addView(img, FrameLayout.LayoutParams(-1, -2))
-                // Mis fotos y las ya bajadas se ven solas; las recibidas se bajan tocando ⬇️ (con barra)
-                if (mio || Imagenes.descargada(foto)) Imagenes.poner(img, foto, 900) else {
-                    img.minimumHeight = Ui.dp(context, 200)
-                    val capa = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
-                    capa.addView(FrameLayout(context).apply { background = Ui.fondo(0x99000000.toInt(), Ui.dp(context, 28).toFloat())
-                        addView(Ui.icono(context, R.drawable.ic_descargar, Color.WHITE, 28), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)) },
-                        LinearLayout.LayoutParams(Ui.dp(context, 56), Ui.dp(context, 56)))
-                    val pctF = Ui.texto(context, "Foto", 12f, Color.WHITE).apply { setPadding(0, Ui.dp(context, 6), 0, 0) }
-                    capa.addView(pctF)
-                    addView(capa, FrameLayout.LayoutParams(-1, Ui.dp(context, 200)))
-                    val barra = barraFina(true)
-                    addView(barra, FrameLayout.LayoutParams(-1, Ui.dp(context, 4), Gravity.BOTTOM).apply { setMargins(Ui.dp(context, 8), 0, Ui.dp(context, 8), Ui.dp(context, 6)) })
-                    capa.setOnClickListener {
-                        val dest = Imagenes.destino(foto) ?: return@setOnClickListener
-                        descargarCon("f:$foto", barra, pctF, { p -> Api.descargar("/fotos/$foto", dest, p) }) {
-                            removeView(capa); img.minimumHeight = Ui.dp(context, 150); Imagenes.poner(img, foto, 900) }
+                val img = ImageView(this).apply {
+                    scaleType = if (video) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+                }
+                marco.addView(img, FrameLayout.LayoutParams(-1, -1))
+                val boton = FrameLayout(this).apply { background = Ui.fondo(0xAA000000.toInt(), Ui.dp(context, 28).toFloat()) }
+                val icono = Ui.icono(this, R.drawable.ic_descargar, Color.WHITE, 28)
+                boton.addView(icono, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                marco.addView(boton, FrameLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 56), Gravity.CENTER))
+                panel.addView(marco, LinearLayout.LayoutParams(-1, Ui.dp(this, if (video) 280 else 220)))
+                val info = Ui.texto(this, "", 12f, tinta).apply {
+                    gravity = Gravity.END; visibility = View.GONE; setPadding(Ui.dp(context, 8), Ui.dp(context, 6), Ui.dp(context, 8), Ui.dp(context, 3))
+                }
+                val barra = barraFina(true)
+                panel.addView(info, LinearLayout.LayoutParams(-1, -2))
+                panel.addView(barra, LinearLayout.LayoutParams(-1, Ui.dp(this, 6)).apply { setMargins(Ui.dp(this@ChatActivity, 8), 0, Ui.dp(this@ChatActivity, 8), Ui.dp(this@ChatActivity, 6)) })
+                fun pintar() {
+                    val listo = destino?.exists() == true
+                    boton.visibility = if (!video && listo) View.GONE else View.VISIBLE
+                    icono.setImageResource(if (video && listo) R.drawable.ic_play else R.drawable.ic_descargar)
+                    if (video) Imagenes.poner(img, foto, 900)
+                    else Imagenes.cargar(foto, 1600) { bm ->
+                        if (bm != null) {
+                            val ancho = Ui.dp(this, 250)
+                            val alto = (ancho.toDouble() * bm.height / bm.width.coerceAtLeast(1)).toInt().coerceIn(1, Ui.dp(this, 420))
+                            val anchoReal = minOf(ancho, (alto.toDouble() * bm.width / bm.height.coerceAtLeast(1)).toInt().coerceAtLeast(1))
+                            marco.layoutParams = marco.layoutParams.apply { width = anchoReal; height = alto }
+                            img.setImageBitmap(bm)
+                            boton.visibility = View.GONE
+                        }
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= 31) img.setRenderEffect(
+                        if (video && !listo) android.graphics.RenderEffect.createBlurEffect(12f, 12f, android.graphics.Shader.TileMode.CLAMP) else null)
+                }
+                fun tocar() {
+                    if (destino == null) { Ui.aviso(this, "No se pudo preparar la descarga"); return }
+                    if (destino.exists()) {
+                        val intent = if (video && a != null) Intent(this, VideoActivity::class.java).putExtra("url", a.optString("url"))
+                            else Intent(this, FotoActivity::class.java).putExtra("foto", foto)
+                        startActivityForResult(intent.putExtra("mensaje", m.optInt("id")), 60)
+                    } else {
+                        val ruta = if (video && a != null) "/archivos/" + a.optString("url") else "/fotos/$foto"
+                        descargarCon(clave, barra, info, { p -> Api.descargar(ruta, destino, p) }, total = a?.optLong("tam") ?: 0L) { pintar() }
                     }
                 }
-                setOnClickListener { if (mio || Imagenes.descargada(foto)) startActivityForResult(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto).putExtra("mensaje", m.optInt("id")), 60) }
-            }, LinearLayout.LayoutParams(Ui.dp(this, 250), -2))
+                pintar()
+                boton.setOnClickListener { tocar() }
+                icono.setOnClickListener { tocar() }
+                marco.setOnClickListener { tocar() }
+                img.setOnClickListener { tocar() }
+                caja.addView(panel, LinearLayout.LayoutParams(Ui.dp(this, 250), -2))
+            }
             if (!m.optBoolean("sticker")) m.optJSONObject("archivo")?.let { a ->
                 when {
-                    a.optString("tipo") == "video" && foto != null -> {}
+                    a.optString("tipo") in listOf("video", "foto", "imagen") && foto != null -> {}
                     a.optString("tipo") == "voz" -> caja.addView(notaVoz(a, tinta, de))
                     else -> caja.addView(vistaArchivo(a, tinta))
                 }
@@ -464,9 +766,22 @@ open class ChatActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(context, 4); topMargin = Ui.dp(context, 1) }
             })
             val textoVisible = cita?.second ?: m.optString("texto")
+            // Menú del bot: solo el catálogo HTTPS conocido, nunca HTML arbitrario del chat.
+            val catalogo = "https://asunabot.com/menu/"
+            val esMenuAsuna = !mio && de?.optBoolean("bot") == true &&
+                (textoVisible.contains(catalogo) || Regex("(?i)(click|clic|toca|pulsa)\\s+(aqu[ií]|ak[ií])").containsMatchIn(textoVisible))
+            val portadaMenu = esMenuAsuna && foto != null && textoVisible.trim() == catalogo
             if (cita?.third == true) caja.addView(Ui.texto(this, textoVisible, 34f, tinta).apply { setPadding(Ui.dp(context, 2), 0, 0, 0) })
-            else if (textoVisible.isNotEmpty()) caja.addView(Ui.texto(this, textoVisible, tamLetra, tinta).apply { typeface = letra; tag = "texto"; setLineSpacing(0f, 1.05f)
+            else if (!portadaMenu && textoVisible.isNotEmpty()) caja.addView(Ui.texto(this, textoVisible, tamLetra, tinta).apply { typeface = letra; tag = "texto"; setLineSpacing(0f, 1.05f)
+                text = textoInteractivo(textoVisible)
+                movementMethod = android.text.method.LinkMovementMethod.getInstance()
+                setOnLongClickListener { menuMensaje(m); true }
                 if (esMedia) { maxWidth = Ui.dp(context, 244); setPadding(Ui.dp(context, 6), Ui.dp(context, 5), Ui.dp(context, 6), 0) } })
+            if (esMenuAsuna) {
+                caja.addView(BotonMenuNeon(this).apply {
+                    setOnClickListener { abrirMenuAsuna(catalogo) }
+                })
+            }
             Traductor.hechas[m.optInt("id")]?.let { tr ->
                 caja.addView(Ui.texto(this, "🌐 $tr", tamLetra - 2f, (tinta and 0x00FFFFFF) or 0xCC000000.toInt()).apply {
                     setTypeface(letra, android.graphics.Typeface.ITALIC); setPadding(0, Ui.dp(context, 4), 0, 0) })
@@ -479,15 +794,14 @@ open class ChatActivity : Activity() {
         if (soloTexto && textoV != null) {
             val idx = caja.indexOfChild(textoV); caja.removeView(textoV)
             val ch = Estilo.chulito(this)
-            val relleno = estrella(m) + Ui.hora12(m.optLong("creado")) + (if (mio) "\u2009" + (if (ch.leido.length > ch.enviado.length) ch.leido else ch.enviado) else "")
-            textoV.text = android.text.SpannableStringBuilder(textoV.text.toString()).append("\u2004\u2004").append(relleno,
+            val relleno = estrella(m) + Ui.hora12(m.optLong("creado")) + (if (mio) "\u2002" + (if (ch.leido.length > ch.enviado.length) ch.leido else ch.enviado) else "")
+            textoV.text = android.text.SpannableStringBuilder(textoV.text).append("\u2004\u2004").append(relleno,
                 android.text.style.ForegroundColorSpan(Color.TRANSPARENT), android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE).also {
-                if (mio && ch.leido.none { c -> c.isLetter() }) { val nCh = maxOf(ch.leido.length, ch.enviado.length); it.setSpan(Ui.Pegado(), it.length - nCh, it.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
                 it.setSpan(android.text.style.RelativeSizeSpan(11f / tamLetra), it.length - relleno.length, it.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
             textoV.maxWidth = (resources.displayMetrics.widthPixels * 0.72f).toInt()
             caja.addView(FrameLayout(this).apply {
                 addView(textoV, FrameLayout.LayoutParams(-2, -2))
-                addView(pie, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { bottomMargin = -Ui.dp(this@ChatActivity, 1) })
+                addView(pie, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { bottomMargin = 0 })
             }, idx)
         } else if (esMedia && m.optString("texto").isEmpty() && caja.findViewWithTag<FrameLayout>("medio") != null) {
             // Hora y chulitos encima de la foto, abajo a la derecha (con sombra suave), como WhatsApp
@@ -505,6 +819,16 @@ open class ChatActivity : Activity() {
             addView(cuerpo)
         }) else envoltura.addView(cuerpo)
         caja.setOnLongClickListener { menuMensaje(m); true }
+        if (m.optJSONObject("archivo") != null || !m.isNull("foto")) {
+            fun habilitarReacciones(v: View) {
+                if (v.tag == "controlAudio") return
+                if (!v.isClickable || v === caja) v.setOnLongClickListener { menuMensaje(m); true }
+                if (v is android.view.ViewGroup) {
+                    for (i in 0 until v.childCount) habilitarReacciones(v.getChildAt(i))
+                }
+            }
+            habilitarReacciones(caja)
+        }
         // Reacciones debajo de la burbuja (tocar = quitar / poner la mía)
         val reac = m.optJSONArray("reacciones")
         if (reac != null && reac.length() > 0 && !m.optBoolean("borrado")) {
@@ -514,7 +838,15 @@ open class ChatActivity : Activity() {
             val texto = soloEmojis.distinct().take(4).joinToString("") + if (emojis.size > 1) " ${emojis.size}" else ""
             if (conSticker.isNotEmpty()) envoltura.addView(Ui.fila(this).apply {
                 layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = -Ui.dp(context, 14); if (mio) rightMargin = Ui.dp(context, 4) else leftMargin = Ui.dp(context, 4) }
-                for (id in conSticker) addView(ImageView(context).apply { setImageBitmap(Stickers.imagen(context, id)) }, LinearLayout.LayoutParams(Ui.dp(context, 44), Ui.dp(context, 44)))
+                for (id in conSticker) {
+                    val vista = if (id.startsWith("local:")) StickerAsunaView(context, id.removePrefix("local:").substringBefore("|"))
+                        else ImageView(context).apply { setImageBitmap(Stickers.imagen(context, id)) }
+                    addView(vista, LinearLayout.LayoutParams(Ui.dp(context, 52), Ui.dp(context, 52)))
+                    vista.setOnClickListener {
+                        val audio = id.substringAfter("|", "")
+                        if (audio.isNotEmpty()) sonarSticker(JSONObject().put("url", audio)) else reaccionar(m, "sticker:" + id)
+                    }
+                }
                 setOnClickListener { reaccionar(m, "sticker:" + conSticker[0]) }
             })
             if (soloEmojis.isNotEmpty()) envoltura.addView(Ui.texto(this, texto, 13f, Ui.TEXTO).apply {
@@ -531,23 +863,35 @@ open class ChatActivity : Activity() {
     }
 
     /** ✓ enviado, ✓✓ azul = leído por todos. */
-    private fun pintarChecks() {
+    private fun pintarChecks(solo: Int? = null) {
         val hasta = chat.optInt("leidoPorTodos")
         // ✓ enviado · ✓✓ gris = ya le llegó · ✓✓ azul = ya lo leyó
         val llego = maxOf(hasta, chat.optInt("entregadoPorTodos", hasta))
-        for ((id, m) in mensajes) {
+        val ch = Estilo.chulito(this)
+        val ids = if (solo == null) mensajes.keys else listOf(solo)
+        for (id in ids) {
+            val m = mensajes[id] ?: continue
             if (m.optJSONObject("de")?.optInt("id") != Api.miId || m.optBoolean("borrado")) continue
             val pie = vistas[id]?.findViewWithTag<TextView>("pie") ?: continue
             val leido = id <= hasta
-            val ch = Estilo.chulito(this)
             // Como WhatsApp: la hora en gris y los chulitos pegaditos, de color solo si ya se leyó
             val gris = if (pie.currentTextColor == Color.WHITE) Color.WHITE else (estiloMio.texto and 0x00FFFFFF) or 0x99000000.toInt()
             val marca = if (leido || id <= llego) ch.leido else ch.enviado
-            pie.text = android.text.SpannableStringBuilder(estrella(m) + Ui.hora12(m.optLong("creado")) + "\u2009").also { sb ->
+            pie.text = android.text.SpannableStringBuilder(estrella(m) + Ui.hora12(m.optLong("creado")) + "\u2002").also { sb ->
                 val i = sb.length; sb.append(marca)
                 sb.setSpan(android.text.style.ForegroundColorSpan(if (leido) ch.color else gris), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                sb.setSpan(android.text.style.RelativeSizeSpan(1.12f), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                if (marca.none { c -> c.isLetter() }) sb.setSpan(Ui.Pegado(), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }   // ✓✓ montados, como WhatsApp
+                sb.setSpan(android.text.style.RelativeSizeSpan(1f), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (marca == "✓✓") sb.setSpan(object : android.text.style.ReplacementSpan() {
+                    override fun getSize(paint: android.graphics.Paint, text: CharSequence, start: Int, end: Int, fm: android.graphics.Paint.FontMetricsInt?): Int = kotlin.math.ceil(paint.measureText("✓") * 1.48f).toInt()
+                    override fun draw(canvas: android.graphics.Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: android.graphics.Paint) {
+                        val anterior = paint.color
+                        paint.color = if (leido) ch.color else gris
+                        canvas.drawText("✓", x, y.toFloat(), paint)
+                        canvas.drawText("✓", x + paint.measureText("✓") * 0.48f, y.toFloat(), paint)
+                        paint.color = anterior
+                    }
+                }, i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
             pie.setTextColor(gris)
         }
     }
@@ -556,7 +900,27 @@ open class ChatActivity : Activity() {
     private var menuMsg: FrameLayout? = null
     private val prefs by lazy { getSharedPreferences("asunachat", MODE_PRIVATE) }
     private fun destacados(): Set<String> = prefs.getStringSet("destacados", emptySet()) ?: emptySet()
-    private fun estrella(m: JSONObject) = if (m.optInt("id").toString() in destacados()) "★ " else ""
+    private fun estrella(m: JSONObject) =
+        (if (m.optInt("id").toString() in destacados()) "★ " else "") +
+        (if (m.optLong("editado") > 0 && !m.optBoolean("borrado")) "Editado · " else "")
+
+    private fun actualizarMensaje(id: Int, nuevo: JSONObject?) {
+        val anterior = mensajes[id] ?: return
+        if (anterior.optBoolean("borrado") || (nuevo != null && nuevo.optLong("editado") <= anterior.optLong("editado"))) return
+        val actualizado = nuevo ?: CacheMensajes.eliminado(anterior)
+        mensajes[id] = actualizado
+        Traductor.hechas.remove(id)
+        rehacer(id)
+        if (respondeA == id) responder(nuevo)
+        for ((otroId, otro) in mensajes) {
+            val cita = otro.optJSONObject("responde") ?: continue
+            if (cita.optInt("id") == id) {
+                cita.put("texto", nuevo?.optString("texto") ?: "🚫 Mensaje eliminado")
+                rehacer(otroId)
+            }
+        }
+        CacheMensajes.corregir(guardado("mensajes"), id, nuevo)
+    }
 
     private fun menuMensaje(m: JSONObject) {
         if (menuMsg != null || m.optBoolean("borrado")) return
@@ -593,11 +957,18 @@ open class ChatActivity : Activity() {
             setImageBitmap(Stickers.imagen(context, id)); setPadding(Ui.dp(context, 3), 0, Ui.dp(context, 3), 0)
             setOnClickListener { reaccionar(m, "sticker:$id"); cerrarMenu() }
         }, LinearLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 46)))
-        val stickersReac = android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false; visibility = View.GONE; elevation = 12f
+        fun carrusel() = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isHorizontalFadingEdgeEnabled = true
+            setFadingEdgeLength(Ui.dp(context, 36))
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val stickersReac = carrusel().apply {
+            clipToOutline = true
+            visibility = View.GONE; elevation = 12f
             background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 26).toFloat()); addView(filaSt)
         }
-        pila.addView(stickersReac, LinearLayout.LayoutParams(Ui.dp(this, 300), -2).apply { bottomMargin = Ui.dp(this@ChatActivity, 8) })
+        pila.addView(stickersReac, LinearLayout.LayoutParams(Ui.dp(this, 300).coerceAtMost((resources.displayMetrics.widthPixels - Ui.dp(this, 32)).coerceAtLeast(1)), -2).apply { bottomMargin = Ui.dp(this@ChatActivity, 8) })
 
         // El mensaje, nítido
         val copia = burbuja(m)
@@ -608,7 +979,7 @@ open class ChatActivity : Activity() {
         pila.addView(mas)
 
         // Acciones: círculos blancos con nombre
-        val acciones = Ui.fila(this).apply { visibility = View.GONE; setPadding(0, Ui.dp(context, 10), 0, 0) }
+        val acciones = Ui.fila(this).apply { visibility = View.GONE; setPadding(Ui.dp(context, 16), Ui.dp(context, 10), Ui.dp(context, 16), Ui.dp(context, 8)) }
         fun accion(icono: Int, nombre: String, hacer: () -> Unit) = acciones.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(Ui.dp(context, 4), 0, Ui.dp(context, 4), 0)
             addView(FrameLayout(context).apply {
@@ -619,10 +990,27 @@ open class ChatActivity : Activity() {
             setOnClickListener { cerrarMenu(); hacer() }
         })
         accion(R.drawable.ic_responder, "Responder") { responder(m) }
+        if (mio && !m.optBoolean("sistema") && !m.optBoolean("sticker") && !m.optBoolean("unaVez")) {
+            accion(R.drawable.ic_editar, "Editar") {
+                Ui.pedirTexto(this, "Editar mensaje", "Mensaje", m.optString("texto")) { texto ->
+                    if (texto.isBlank() || texto.trim().length > 4000) Ui.aviso(this, "Escribe entre 1 y 4000 caracteres")
+                    else enFondo({ Api.post("/api/mensajes/${m.optInt("id")}/editar", "texto" to texto.trim()).getJSONObject("mensaje") }) {
+                        actualizarMensaje(m.optInt("id"), it)
+                    }
+                }
+            }
+        }
+        if (!m.optBoolean("sistema") && (mio || (chat.optString("tipo") == "grupo" && chat.optString("rol") in listOf("admin", "owner")))) {
+            accion(R.drawable.ic_borrar, "Eliminar") {
+                Ui.confirmar(this, "Eliminar para todos", "¿Eliminar este mensaje para todos los participantes?", "Eliminar") {
+                    enFondo({ Api.post("/api/mensajes/${m.optInt("id")}/borrar") }) { actualizarMensaje(m.optInt("id"), null) }
+                }
+            }
+        }
         accion(R.drawable.ic_copiar, "Copiar") {
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("mensaje", m.optString("texto"))); Ui.aviso(this, "Copiado")
         }
-        accion(R.drawable.ic_reenviar, "Reenviar") { reenviar(m) }
+        if (!m.optBoolean("unaVez")) accion(R.drawable.ic_reenviar, "Reenviar") { reenviar(m) }
         if (!mio && !m.optBoolean("sistema")) accion(R.drawable.ic_reportar, "Reportar") { AccionesChat.reportar(this, "mensaje", m.optInt("id"), "este mensaje") }
         if (m.optString("texto").isNotEmpty()) accion(R.drawable.ic_traducir, if (Traductor.hechas.containsKey(m.optInt("id"))) "Original" else "Traducir") { traducir(m) }
         val ya = m.optInt("id").toString() in destacados()
@@ -631,17 +1019,44 @@ open class ChatActivity : Activity() {
             prefs.edit().putStringSet("destacados", n).apply(); rehacer(m.optInt("id"))
             Ui.aviso(this, if (ya) "Ya no está destacado" else "★ Destacado")
         }
-        if (mio || chat.optString("rol") == "admin") accion(R.drawable.ic_borrar, "Borrar") {
-            AlertDialog.Builder(this).setMessage("¿Borrar este mensaje para todos?")
-                .setPositiveButton("Borrar") { _, _ -> enFondo({ Api.post("/api/mensajes/${m.optInt("id")}/borrar") }) }
-                .setNegativeButton("Cancelar", null).show()
+        // Máscara de transparencia sobre toda la fila, sin pintar encima del fondo.
+        val accionesPanel = object : android.widget.HorizontalScrollView(this) {
+            private val mascara = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN)
+            }
+            override fun dispatchDraw(canvas: android.graphics.Canvas) {
+                val x = scrollX.toFloat()
+                val y = scrollY.toFloat()
+                val w = width.toFloat()
+                val h = height.toFloat()
+                if (w <= 0f || h <= 0f) { super.dispatchDraw(canvas); return }
+                val izquierda = canScrollHorizontally(-1)
+                val derecha = canScrollHorizontally(1)
+                if (!izquierda && !derecha) { super.dispatchDraw(canvas); return }
+                val borde = Ui.dp(context, 48).toFloat().coerceAtMost(w / 3f)
+                val capa = canvas.saveLayer(x, y, x + w, y + h, null)
+                super.dispatchDraw(canvas)
+                mascara.shader = android.graphics.LinearGradient(x, y, x + w, y,
+                    intArrayOf(if (izquierda) Color.TRANSPARENT else Color.WHITE, Color.WHITE, Color.WHITE, if (derecha) Color.TRANSPARENT else Color.WHITE),
+                    floatArrayOf(0f, borde / w, 1f - borde / w, 1f), android.graphics.Shader.TileMode.CLAMP)
+                canvas.drawRect(x, y, x + w, y + h, mascara)
+                canvas.restoreToCount(capa)
+            }
+            override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+                super.onScrollChanged(l, t, oldl, oldt)
+                invalidate()
+            }
+        }.apply {
+            visibility = View.GONE
+            isHorizontalScrollBarEnabled = false
+            isHorizontalFadingEdgeEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            acciones.visibility = View.VISIBLE
+            addView(acciones, android.widget.FrameLayout.LayoutParams(-2, -2))
         }
-        pila.addView(android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false; clipToPadding = false
-            addView(acciones)
-        }, LinearLayout.LayoutParams(-2, -2))
+        pila.addView(accionesPanel, LinearLayout.LayoutParams((resources.displayMetrics.widthPixels - Ui.dp(this, 32)).coerceAtLeast(1), -2))
 
-        capa.addView(pila, FrameLayout.LayoutParams(-2, -2, lado or Gravity.TOP))
+        capa.addView(pila, FrameLayout.LayoutParams(-2, -2, lado or Gravity.TOP).apply { leftMargin = Ui.dp(this@ChatActivity, 8); rightMargin = Ui.dp(this@ChatActivity, 8) })
         raiz.addView(capa, FrameLayout.LayoutParams(-1, -1))
         // Empieza en el mismo lugar donde estaba el mensaje
         val p = IntArray(2); orig.getLocationInWindow(p); val r = IntArray(2); raiz.getLocationInWindow(r)
@@ -654,8 +1069,8 @@ open class ChatActivity : Activity() {
         }
         acomodar()
         mas.setOnClickListener {
-            mas.visibility = View.GONE; emojis.visibility = View.VISIBLE; stickersReac.visibility = View.VISIBLE; acciones.visibility = View.VISIBLE
-            for (v in listOf(emojis, stickersReac, acciones)) { v.alpha = 0f; v.scaleX = 0.85f; v.scaleY = 0.85f; v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start() }
+            mas.visibility = View.GONE; emojis.visibility = View.VISIBLE; stickersReac.visibility = View.VISIBLE; accionesPanel.visibility = View.VISIBLE
+            for (v in listOf(emojis, stickersReac)) { v.alpha = 0f; v.scaleX = 0.85f; v.scaleY = 0.85f; v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start() }
             acomodar()
         }
         capa.animate().alpha(1f).setDuration(160).start()
@@ -680,8 +1095,29 @@ open class ChatActivity : Activity() {
     }
 
     private fun reaccionar(m: JSONObject, emoji: String) =
-        enFondo({ Api.post("/api/mensajes/${m.optInt("id")}/reaccion", "emoji" to emoji) }) { r ->
-            m.put("reacciones", r.optJSONArray("reacciones") ?: org.json.JSONArray()); rehacer(m.optInt("id"))
+        enFondo({
+            val id = emoji.removePrefix("sticker:local:")
+            val audio = if (emoji.startsWith("sticker:local:") && !id.contains("|")) getSharedPreferences("biblioteca_guardada", MODE_PRIVATE).getString("stickers_guardados:$id:audio", null)?.let { JSONObject(it).optString("url") } else null
+            val valor = if (!audio.isNullOrBlank()) "$emoji|$audio" else emoji
+            try {
+                Api.post("/api/mensajes/${m.optInt("id")}/reaccion", "emoji" to valor)
+            } catch (e: Api.Error) {
+                if (!emoji.startsWith("sticker:local:") || id.contains("|") || !(e.message.orEmpty().contains("no disponible", true))) throw e
+                val img = Stickers.bytes(this, "local:$id")
+                val meta = getSharedPreferences("biblioteca_guardada", MODE_PRIVATE).getString("stickers_guardados:$id:audio", null)?.let { JSONObject(it) }
+                val fotoId = Api.subir("foto", { img.inputStream() }, img.size.toLong(), "sticker.png", "image/png")
+                val audioId = meta?.let {
+                    val f = guardarAudioSticker(it, java.io.File(java.io.File(filesDir, "stickers_audio"), id))
+                    Api.subir("archivo", { f.inputStream() }, f.length(), it.optString("nombre", "audio.mp3"), it.optString("mime", "audio/mpeg"))
+                }
+                Api.post("/api/mensajes/${m.optInt("id")}/reaccion", "emoji" to valor, "foto_subida" to fotoId, "archivo_subida" to audioId)
+            }
+        }) { r ->
+            val nuevas = r.optJSONArray("reacciones") ?: org.json.JSONArray()
+            m.put("reacciones", nuevas); rehacer(m.optInt("id"))
+            val mia = (0 until nuevas.length()).map { nuevas.getJSONObject(it) }.firstOrNull { it.optInt("usuario") == Api.miId }
+            val sonido = mia?.optString("emoji")?.substringAfter("|", "").orEmpty()
+            if (sonido.isNotBlank()) sonarSticker(JSONObject().put("url", sonido))
         }
 
     /** Vuelve a dibujar una burbuja en su mismo lugar. */
@@ -690,10 +1126,11 @@ open class ChatActivity : Activity() {
         val viejo = vistas[id] ?: return
         val pos = lista.indexOfChild(viejo); if (pos < 0) return
         lista.removeView(viejo); val nuevo = burbuja(m); vistas[id] = nuevo; lista.addView(nuevo, pos)
-        pintarChecks()
+        pintarChecks(id)
     }
 
     private fun reenviar(m: JSONObject) {
+        if (m.optBoolean("unaVez")) return
         enFondo({ Api.get("/api/chats").getJSONArray("chats") }) { chats ->
             val lista = (0 until chats.length()).map { chats.getJSONObject(it) }
             if (lista.isEmpty()) { Ui.aviso(this, "No tienes chats"); return@enFondo }
@@ -730,7 +1167,7 @@ open class ChatActivity : Activity() {
             try {
                 val r = Api.post("/api/chats/$chatId/mensajes", "texto" to texto, "foto" to foto, "responde_a" to (if (resp > 0) resp else null),
                     "archivo" to archivo?.base64, "nombre" to archivo?.nombre, "mime" to archivo?.mime, "tipo" to archivo?.tipo, "una_vez" to (if (veces > 0) veces else null))
-                runOnUiThread { temporal?.let { lista.removeView(it) }; agregar(r.getJSONObject("mensaje")); pintarChecks(); bajar() }
+                runOnUiThread { temporal?.let { lista.removeView(it) }; agregar(r.getJSONObject("mensaje")); bajar() }
             } catch (e: Exception) {
                 runOnUiThread {
                     temporal?.findViewWithTag<TextView>("pie")?.let { it.text = "⚠️ No enviado · toca para reintentar"; it.setTextColor(0xFFFF6B6B.toInt()) }
@@ -930,6 +1367,7 @@ open class ChatActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
+        if (req == 7320) { if (res == RESULT_OK && Api.yo.optBoolean("creador")) { bovedaBloqueada = false; iniciarChat() } else finish(); return }
         if (res != RESULT_OK) return
         if (req == 50 && data != null) { desdePrevia(data); return }
         // 🖼️ Desde la foto en grande: editar, responder o reenviar
@@ -938,6 +1376,7 @@ open class ChatActivity : Activity() {
             when (data.getStringExtra("accion")) {
                 "responder" -> responder(m)
                 "reenviar" -> m?.let { reenviar(it) }
+                "reaccionar" -> m?.let { menuMensaje(it) }
                 "editar" -> data.data?.let { u -> startActivityForResult(Intent(this, PreviaActivity::class.java).setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     .putExtra("video", false).putExtra("veces", 0).putExtra("texto", ""), 50) }
             }
@@ -976,7 +1415,7 @@ open class ChatActivity : Activity() {
                 try { val arch = r.getJSONObject("mensaje").optJSONObject("archivo")
                     if (arch != null && uri != null) contentResolver.openInputStream(uri)?.use { e -> archivoLocal(arch).outputStream().use { e.copyTo(it) } } } catch (_: Exception) { }
                 if (borrarAlFinal) fotoArchivo?.delete()
-                runOnUiThread { temporal?.let { lista.removeView(it) }; agregar(r.getJSONObject("mensaje")); pintarChecks(); bajar() }
+                runOnUiThread { temporal?.let { lista.removeView(it) }; agregar(r.getJSONObject("mensaje")); bajar() }
             } catch (e: Exception) {
                 runOnUiThread {
                     pct?.text = "⚠️ " + ((e as? Api.Error)?.message ?: "No se pudo enviar") + " · toca para reintentar"
@@ -1206,6 +1645,7 @@ open class ChatActivity : Activity() {
         f.addView(Ui.icono(this, R.drawable.ic_mic, (tinta and 0x00FFFFFF) or 0x99000000.toInt(), 18), LinearLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18)))
         boton.setOnClickListener {
             if (archivoLocal(a).exists()) { sonarVoz(a, boton, barras, tiempo, tinta, seg); return@setOnClickListener }
+            if (Eventos.descargandoAdjunto(a.optString("url"))) return@setOnClickListener
             // ⏳ Círculo cargando mientras baja (como WhatsApp) y luego suena solo
             boton.visibility = View.INVISIBLE; cargando.visibility = View.VISIBLE
             enFondo({ Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a)) { } }) {
@@ -1217,12 +1657,14 @@ open class ChatActivity : Activity() {
     private var vozSonando: ImageView? = null
     private val pintarVoz = android.os.Handler(android.os.Looper.getMainLooper())
     private fun sonarVoz(a: JSONObject, boton: ImageView, barras: LinearLayout, tiempo: TextView, tinta: Int, seg: Int) {
+        val turno = ++turnoAudio
         val mismo = vozSonando == boton
         pintarVoz.removeCallbacksAndMessages(null)
         reproductor?.release(); reproductor = null; vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
-        iconoSonando?.text = "▶️"; iconoSonando = null
+        iconoSonando?.text = "▶︎"; iconoSonando = null
         if (mismo) return
         enFondo({ bajar(a) }) { file ->
+            if (turno != turnoAudio || isDestroyed || isFinishing || reproductor != null) return@enFondo
             try {
                 val mp = android.media.MediaPlayer().apply { setDataSource(file.absolutePath); prepare(); start() }
                 reproductor = mp; vozSonando = boton; boton.setImageResource(R.drawable.ic_pausa)
@@ -1255,7 +1697,7 @@ open class ChatActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 240), -2).apply { bottomMargin = Ui.dp(context, 4) }
         }
         val tenue = if (tinta == Ui.NEGRO) 0xFF6E6E6E.toInt() else Ui.GRIS
-        val ic = Ui.texto(this, icono, 24f, tinta).apply { gravity = Gravity.CENTER }
+        val ic = Ui.texto(this, if (tipo == "audio") "▶︎" else icono, 24f, tinta).apply { gravity = Gravity.CENTER; if (tipo == "audio") { tag = "controlAudio"; contentDescription = "Reproducir o pausar audio" } }
         f.addView(ic, LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36)))
         val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 10), 0, 0, 0) }
         txt.addView(Ui.texto(this, a.optString("nombre"), 14f, tinta, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
@@ -1269,34 +1711,101 @@ open class ChatActivity : Activity() {
             background = Ui.fondo(0, Ui.dp(context, 17).toFloat()).apply { setStroke(Ui.dp(context, 2), tenue) }
             addView(Ui.icono(context, R.drawable.ic_descargar, tinta, 18), FrameLayout.LayoutParams(Ui.dp(context, 18), Ui.dp(context, 18), Gravity.CENTER)) }
         f.addView(bajarBtn, LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)).apply { leftMargin = Ui.dp(this@ChatActivity, 8) })
+        if (tipo == "audio") f.addView(Ui.texto(this, "⋮", 24f, tinta).apply {
+            tag = "controlAudio"
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 48), Ui.dp(context, 48))
+            contentDescription = "Guardar música"
+            setOnClickListener { menuGuardado(a.optString("url"), a.optString("nombre"), false) }
+        })
         fun pintar() { bajarBtn.visibility = if (archivoLocal(a).exists()) View.GONE else View.VISIBLE }
         pintar()
         f.setOnClickListener {
-            if (archivoLocal(a).exists()) { if (tipo == "audio") reproducir(a, ic) else abrirArchivo(a) }
-            else descargarCon(a.optString("url"), barra, info, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }) { pintar() }
+            if (tipo == "audio") { reproducir(a, ic); return@setOnClickListener }
+            if (archivoLocal(a).exists()) { abrirArchivo(a) }
+            else descargarCon(a.optString("url"), barra, info, { p -> Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a), p) }, total = a.optLong("tam")) { pintar(); if (tipo == "audio") reproducir(a, ic) }
         }
+        if (tipo == "audio") ic.setOnClickListener { reproducir(a, ic) }
+        bajarBtn.setOnClickListener { f.performClick() }
         return f
     }
 
     // ---------- ⬇️ Descargas con barra (como WhatsApp) ----------
+    private fun menuGuardado(origen: String, nombre: String, sticker: Boolean, audio: JSONObject? = null) {
+        if (origen.isBlank() || origen.contains("/") || origen.contains("\\")) { Ui.aviso(this, "Archivo no disponible para guardar"); return }
+        val carpeta = java.io.File(filesDir, if (sticker) "stickers_guardados" else "musica_guardada").apply { mkdirs() }
+        val destino = java.io.File(carpeta, origen)
+        val datos = getSharedPreferences("biblioteca_guardada", MODE_PRIVATE)
+        val clave = carpeta.name + ":" + origen
+        fun guardar(titulo: String, favorito: Boolean) {
+            enFondo({
+                if (!destino.isFile || destino.length() == 0L) {
+                    val bytes = Api.bytes((if (sticker) "/fotos/" else "/archivos/") + origen)
+                    destino.writeBytes(bytes)
+                }
+                if (sticker && audio != null) {
+                    val carpetaAudio = java.io.File(filesDir, "stickers_audio").apply { mkdirs() }
+                    guardarAudioSticker(audio, java.io.File(carpetaAudio, origen))
+                    datos.edit().putString(clave + ":audio", audio.toString()).apply()
+                }
+                datos.edit().putString(clave, titulo).putBoolean(clave + ":favorito", favorito).apply()
+            }) { Ui.aviso(this, "Guardado") }
+        }
+        val titulo = datos.getString(clave, nombre) ?: nombre
+        val favorito = datos.getBoolean(clave + ":favorito", false)
+        Ui.elegir(this, titulo, listOf("Guardar" to null, "Editar nombre" to null, (if (favorito) "Quitar de favoritos" else "Añadir a favoritos") to null), -1) { opcion ->
+            when (opcion) {
+                0 -> guardar(titulo, favorito)
+                1 -> Ui.pedirTexto(this, "Editar nombre", "Nombre", titulo) { nuevo -> if (nuevo.isNotBlank()) guardar(nuevo.trim(), favorito) }
+                2 -> guardar(titulo, !favorito)
+            }
+        }
+    }
+
+    private fun guardarAudioSticker(a: JSONObject, destino: java.io.File): java.io.File {
+        val url = a.optString("url")
+        if (!url.matches(Regex("[A-Za-z0-9_-]+[.][A-Za-z0-9]{1,8}"))) throw Api.Error(0, "Audio del sticker inválido")
+        val tam = a.optLong("tam")
+        if (destino.length() > 0 && (tam <= 0 || destino.length() == tam)) return destino
+        val bytes = Api.bytes("/archivos/" + url)
+        if (bytes.isEmpty() || (tam > 0 && bytes.size.toLong() != tam)) throw Api.Error(0, "Audio incompleto")
+        destino.parentFile?.mkdirs()
+        destino.writeBytes(bytes)
+        return destino
+    }
+
     private fun archivoLocal(a: JSONObject) = java.io.File(java.io.File(cacheDir, "adjuntos").apply { mkdirs() }, a.optString("url"))
     private val bajando = mutableSetOf<String>()
 
     private fun barraFina(claro: Boolean) = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-        max = 100; progressTintList = android.content.res.ColorStateList.valueOf(if (claro) Color.WHITE else 0xFF3A3A3C.toInt())
+        max = 100; progressTintList = android.content.res.ColorStateList.valueOf(if (claro) 0xFFA78BFA.toInt() else 0xFF7651C5.toInt())
         progressBackgroundTintList = android.content.res.ColorStateList.valueOf(if (claro) 0x55FFFFFF else 0x33000000); visibility = View.GONE }
 
     /** Baja con la barra y el % visibles; al terminar llama a listo(). */
-    private fun descargarCon(clave: String, barra: ProgressBar, texto: TextView?, hacer: ((Int) -> Unit) -> Unit, listo: () -> Unit) {
-        if (!bajando.add(clave)) return
-        barra.visibility = View.VISIBLE; barra.progress = 0; val antes = texto?.text
+    private fun descargarCon(clave: String, barra: ProgressBar, texto: TextView?, hacer: ((Int) -> Unit) -> Unit, total: Long = 0L, listo: () -> Unit) {
+        if (Eventos.descargandoAdjunto(clave) || !bajando.add(clave)) return
+        val cancelado = java.util.concurrent.atomic.AtomicBoolean(false)
+        barra.visibility = View.VISIBLE; barra.progress = 0
+        val antes = texto?.text; val visAntes = texto?.visibility ?: View.GONE
+        val clickAntes = texto?.isClickable ?: false
+        texto?.apply {
+            visibility = View.VISIBLE; text = "0%  ×"
+            setOnClickListener { cancelado.set(true); text = "Cancelando…" }
+        }
+        fun restaurar() {
+            bajando.remove(clave); barra.visibility = View.GONE
+            texto?.apply { text = antes; visibility = visAntes; setOnClickListener(null); isClickable = clickAntes }
+        }
         Thread {
             try {
-                hacer { p -> runOnUiThread { barra.progress = p; texto?.text = "$p%" } }
-                runOnUiThread { bajando.remove(clave); barra.visibility = View.GONE; texto?.text = antes; if (!isFinishing) listo() }
+                hacer { p ->
+                    if (cancelado.get() && p < 100) throw java.io.InterruptedIOException("Cancelado")
+                    runOnUiThread { if (!cancelado.get()) { barra.progress = p; texto?.text = if (total > 0) "${tamano(total * p / 100)} / ${tamano(total)} · $p%  ×" else "$p%  ×" } }
+                }
+                runOnUiThread { restaurar(); if (!isFinishing) listo() }
             } catch (e: Exception) {
-                runOnUiThread { bajando.remove(clave); barra.visibility = View.GONE; texto?.text = antes
-                    Ui.aviso(this, (e as? Api.Error)?.message ?: "No se pudo descargar") }
+                runOnUiThread { restaurar()
+                    if (!cancelado.get()) Ui.aviso(this, (e as? Api.Error)?.message ?: "No se pudo descargar") }
             }
         }.start()
     }
@@ -1387,62 +1896,200 @@ open class ChatActivity : Activity() {
 
     private fun enviarSticker(id: String) {
         val resp = respondeA; responder(null)
-        enFondo({
-            val img = android.util.Base64.encodeToString(Stickers.bytes(this, id), android.util.Base64.NO_WRAP)
-            Api.post("/api/chats/$chatId/mensajes", "foto" to img, "sticker" to true, "responde_a" to (if (resp > 0) resp else null))
-        }) { r -> agregar(r.getJSONObject("mensaje")); pintarChecks(); bajar() }
+        val temporal = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, 4) }
+            addView(FrameLayout(context).apply {
+                addView(ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setImageBitmap(Stickers.imagen(context, id))
+                }, FrameLayout.LayoutParams(-1, -1))
+                addView(ProgressBar(context).apply {
+                    indeterminateTintList = android.content.res.ColorStateList.valueOf(Ui.TEXTO)
+                }, FrameLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20), Gravity.BOTTOM or Gravity.END))
+            }, LinearLayout.LayoutParams(Ui.dp(context, 150), Ui.dp(context, 150)))
+        }
+        lista.addView(temporal); bajar()
+        Thread {
+            try {
+            val img = Stickers.bytes(this, id)
+            val nombre = id.removePrefix("local:")
+            val sonido = java.io.File(java.io.File(filesDir, "stickers_audio"), nombre)
+            val meta = if (id.startsWith("local:")) getSharedPreferences("biblioteca_guardada", MODE_PRIVATE).getString("stickers_guardados:$nombre:audio", null)?.let { JSONObject(it) } else null
+            val tareaFoto = java.util.concurrent.FutureTask<String> {
+                Api.subir("foto", { img.inputStream() }, img.size.toLong(), "sticker.png", "image/png")
+            }
+            Thread(tareaFoto, "sticker-foto").start()
+            val audioId = meta?.let {
+                val f = guardarAudioSticker(it, sonido)
+                Api.subir("archivo", { f.inputStream() }, f.length(), it.optString("nombre", "audio.mp3"), it.optString("mime", "audio/mpeg"))
+            }
+            val fotoId = tareaFoto.get()
+            val r = Api.post("/api/chats/$chatId/mensajes", "foto_subida" to fotoId, "archivo_subida" to audioId, "sticker" to true, "tipo" to "audio", "responde_a" to (if (resp > 0) resp else null))
+            runOnUiThread { lista.removeView(temporal); agregar(r.getJSONObject("mensaje")); bajar() }
+            } catch (e: Exception) {
+                runOnUiThread { lista.removeView(temporal); Ui.aviso(this, e.message ?: "No se pudo enviar el sticker") }
+            }
+        }.start()
     }
 
+    private var turnoAudio = 0
+    private var audioStickerActivo = false
+    private fun stickersSilenciados() = prefs.getBoolean("stickers_silenciados", false)
     private fun sonarSticker(a: JSONObject) {
-        reproductor?.release(); reproductor = null; iconoSonando?.text = "▶️"; iconoSonando = null
-        enFondo({ bajar(a) }) { f ->
-            try { reproductor = android.media.MediaPlayer().apply { setDataSource(f.absolutePath); prepare(); start(); setOnCompletionListener { release(); reproductor = null } } }
-            catch (e: Exception) { Ui.aviso(this, "No pude reproducir el audio") }
+        if (stickersSilenciados()) return
+        audioStickerActivo = true
+        val turno = ++turnoAudio
+        reproductor?.release(); reproductor = null
+        vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
+        iconoSonando?.text = "▶︎"; iconoSonando = null
+        enFondo({
+            val archivo = archivoLocal(a)
+            val tam = a.optLong("tam")
+            if (archivo.length() == 0L || (tam > 0 && archivo.length() != tam)) {
+                val datos = Api.bytes("/archivos/" + a.getString("url"))
+                if (datos.isEmpty() || (tam > 0 && datos.size.toLong() != tam)) throw Api.Error(0, "Audio incompleto")
+                archivo.writeBytes(datos)
+            }
+            archivo
+        }) { f ->
+            if (turno != turnoAudio || isFinishing || isDestroyed || reproductor != null) return@enFondo
+            val mp = android.media.MediaPlayer()
+            reproductor = mp
+            fun finalizar(error: Boolean) {
+                if (reproductor !== mp) return
+                audioStickerActivo = false
+                reproductor = null
+                mp.release()
+                if (error) {
+                    f.delete()
+                    Ui.aviso(this, "No se pudo reproducir el sticker. Toca para volver a descargar el sonido.")
+                }
+            }
+            try {
+                mp.setAudioAttributes(android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                mp.setOnCompletionListener { finalizar(false) }
+                mp.setOnErrorListener { _, _, _ -> finalizar(true); true }
+                mp.setOnPreparedListener { if (reproductor === it) it.start() }
+                java.io.FileInputStream(f).use { mp.setDataSource(it.fd) }
+                mp.prepareAsync()
+            } catch (_: Exception) { finalizar(true) }
         }
     }
 
     private fun reproducir(a: JSONObject, icono: TextView) {
-        val mismo = iconoSonando == icono
-        reproductor?.release(); reproductor = null; iconoSonando?.text = "▶️"; iconoSonando = null
-        if (mismo) return
-        enFondo({ bajar(a) }) { f ->
+        audioStickerActivo = false
+        val actual = reproductor
+        if (iconoSonando === icono && actual != null) {
             try {
-                reproductor = android.media.MediaPlayer().apply {
-                    setDataSource(f.absolutePath); prepare(); start()
-                    setOnCompletionListener { icono.text = "▶️"; release(); reproductor = null; iconoSonando = null }
+                if (actual.isPlaying) { actual.pause(); icono.text = "▶︎" }
+                else if (icono.text != "…") { actual.start(); icono.text = "Ⅱ" }
+            } catch (_: IllegalStateException) { }
+            return
+        }
+        val turno = ++turnoAudio
+        pintarVoz.removeCallbacksAndMessages(null)
+        reproductor?.release(); reproductor = null
+        vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
+        iconoSonando?.text = "▶︎"; iconoSonando = icono; icono.text = "…"
+        enFondo({ bajar(a) }) { f ->
+            if (turno != turnoAudio || isFinishing || isDestroyed || iconoSonando !== icono || reproductor != null) {
+                if (iconoSonando === icono && reproductor == null) { icono.text = "▶︎"; iconoSonando = null }
+                return@enFondo
+            }
+            val mp = android.media.MediaPlayer()
+            reproductor = mp
+            fun finalizar(error: Boolean) {
+                if (reproductor !== mp) return
+                reproductor = null; iconoSonando = null; icono.text = "▶︎"
+                mp.release()
+                if (error) Ui.aviso(this, "No pude reproducir este audio")
+            }
+            try {
+                mp.setAudioAttributes(android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                mp.setOnCompletionListener { finalizar(false) }
+                mp.setOnErrorListener { _, _, _ -> finalizar(true); true }
+                mp.setOnPreparedListener {
+                    if (reproductor === mp) { mp.start(); icono.text = "Ⅱ" }
                 }
-                icono.text = "⏸️"; iconoSonando = icono
-            } catch (e: Exception) { Ui.aviso(this, "No pude reproducir este audio") }
+                mp.setDataSource(f.absolutePath)
+                mp.prepareAsync()
+            } catch (_: Exception) { finalizar(true) }
         }
     }
 
-    private fun marcarLeido() = Thread { try { Api.post("/api/chats/$chatId/leido") } catch (_: Exception) {} }.start()
+    private var lecturaEnCurso = false
+    private var lecturaPendiente = false
+    private fun marcarLeido() {
+        if (lecturaEnCurso) { lecturaPendiente = true; return }
+        lecturaEnCurso = true
+        Thread {
+            try { Api.post("/api/chats/$chatId/leido") } catch (_: Exception) { }
+            runOnUiThread {
+                lecturaEnCurso = false
+                val repetir = lecturaPendiente
+                lecturaPendiente = false
+                if (repetir && !isDestroyed && Eventos.chatAbierto == chatId) marcarLeido()
+            }
+        }.start()
+    }
+
+    private var checksPendientes = false
+    private val refrescarChecks = Runnable {
+        checksPendientes = false
+        if (!isDestroyed && !isFinishing && Eventos.chatAbierto == chatId) cargarInfo()
+    }
 
     private fun alEvento(e: JSONObject) {
         when (e.optString("tipo")) {
-            "hola" -> { cargarMensajes(); return }   // se reconectó: trae lo que llegó mientras tanto
+            "hola" -> { cargarMensajes(); cargarInfo(); if (Eventos.chatAbierto == chatId) marcarLeido(); return }   // se reconectó: trae lo que llegó mientras tanto
             "mensaje" -> {
                 val m = e.getJSONObject("mensaje")
                 if (m.optInt("chat") != chatId) return
+                m.optJSONObject("racha")?.let { r ->
+                    val antes = chat.optJSONObject("racha")?.optInt("dias") ?: 0
+                    chat.put("racha", r)
+                    titulo.text = chat.optString("nombre") + if (r.optBoolean("activa")) " 🔥 ${r.optInt("dias")}" else ""
+                    if (r.optBoolean("activa") && r.optInt("dias") > antes) {
+                        titulo.animate().scaleX(1.12f).scaleY(1.12f).setDuration(180).withEndAction {
+                            titulo.animate().scaleX(1f).scaleY(1f).setDuration(220).start()
+                        }.start()
+                        Ui.aviso(this, "🔥 ¡Racha de ${r.optInt("dias")} días!")
+                    }
+                }
                 if (m.optBoolean("sistema")) cargarInfo()   // cambió algo del grupo (ajustes, admins…)
                 val abajo = !scroll.canScrollVertically(1)
-                agregar(m); pintarChecks()
+                agregar(m)
                 if (abajo || m.optJSONObject("de")?.optInt("id") == Api.miId) bajar()
                 subtitulo.text = subtituloBase
-                if (m.optJSONObject("de")?.optInt("id") != Api.miId) marcarLeido()
+                if (Eventos.chatAbierto == chatId && m.optJSONObject("de")?.optInt("id") != Api.miId) marcarLeido()
             }
-            "leido", "entregado" -> if (e.optInt("chat") == chatId && e.optInt("usuario") != Api.miId) cargarInfo()
-            "borrado" -> if (e.optInt("chat") == chatId) {
-                val id = e.optInt("id")
-                mensajes[id]?.let { m ->
-                    m.put("borrado", true).put("texto", "").put("foto", JSONObject.NULL)
-                    val viejo = vistas[id] ?: return@let
-                    val pos = lista.indexOfChild(viejo)
-                    lista.removeView(viejo); val nuevo = burbuja(m); vistas[id] = nuevo; lista.addView(nuevo, pos)
-                }
+            "adjunto_listo" -> if (e.optInt("chat") == chatId) rehacer(e.optInt("id"))
+            "leido", "entregado" -> if (e.optInt("chat") == chatId && e.optInt("usuario") != Api.miId) {
+                if (!checksPendientes) { checksPendientes = true; scroll.postDelayed(refrescarChecks, 100L) }
+            }
+            "borrado" -> if (e.optInt("chat") == chatId) actualizarMensaje(e.optInt("id"), null)
+            "editado" -> if (e.optInt("chat") == chatId) {
+                val nuevo = e.getJSONObject("mensaje")
+                actualizarMensaje(nuevo.optInt("id"), nuevo)
             }
             "reaccion" -> if (e.optInt("chat") == chatId) {
-                mensajes[e.optInt("id")]?.put("reacciones", e.optJSONArray("reacciones") ?: org.json.JSONArray()); rehacer(e.optInt("id"))
+                val mensaje = mensajes[e.optInt("id")]
+                val antes = mensaje?.optJSONArray("reacciones") ?: org.json.JSONArray()
+                val nuevas = e.optJSONArray("reacciones") ?: org.json.JSONArray()
+                val previas = (0 until antes.length()).map { antes.getJSONObject(it) }.associate { it.optInt("usuario") to it.optString("emoji") }
+                mensaje?.put("reacciones", nuevas); rehacer(e.optInt("id"))
+                if (mensaje != null) {
+                    val nueva = (0 until nuevas.length()).map { nuevas.getJSONObject(it) }.firstOrNull {
+                        it.optInt("usuario") != Api.miId && previas[it.optInt("usuario")] != it.optString("emoji") && it.optString("emoji").contains("|")
+                    }
+                    val sonido = nueva?.optString("emoji")?.substringAfter("|", "").orEmpty()
+                    if (sonido.isNotBlank()) sonarSticker(JSONObject().put("url", sonido))
+                }
             }
             "escribiendo" -> if (e.optInt("chat") == chatId) {
                 subtitulo.text = if (chat.optString("tipo") == "grupo") "${e.optString("nombre")} está escribiendo…" else "escribiendo…"
@@ -1460,16 +2107,46 @@ class FotoActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Api.iniciar(this)
-        if (intent.getBooleanExtra("unaVez", false)) window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
         val foto = intent.getStringExtra("foto") ?: ""
         val raiz = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
         Imagenes.poner(iv, foto, 1600)
+        var ultimoX = 0f; var ultimoY = 0f
+        var gesto = false
+        val zoom = android.view.ScaleGestureDetector(this, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+                gesto = true
+                val z = (iv.scaleX * d.scaleFactor).coerceIn(1f, 5f)
+                iv.scaleX = z; iv.scaleY = z
+                if (z == 1f) { iv.translationX = 0f; iv.translationY = 0f }
+                return true
+            }
+        })
+        iv.setOnTouchListener { v, e ->
+            zoom.onTouchEvent(e)
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { ultimoX = e.rawX; ultimoY = e.rawY; gesto = false }
+                android.view.MotionEvent.ACTION_POINTER_DOWN -> gesto = true
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (!zoom.isInProgress && e.pointerCount == 1 && iv.scaleX > 1f) {
+                        val dx = e.rawX - ultimoX; val dy = e.rawY - ultimoY
+                        if (kotlin.math.abs(dx) + kotlin.math.abs(dy) > 2f) gesto = true
+                        val mx = iv.width * (iv.scaleX - 1f) / 2f
+                        val my = iv.height * (iv.scaleY - 1f) / 2f
+                        iv.translationX = (iv.translationX + dx).coerceIn(-mx, mx)
+                        iv.translationY = (iv.translationY + dy).coerceIn(-my, my)
+                    }
+                    ultimoX = e.rawX; ultimoY = e.rawY
+                }
+                android.view.MotionEvent.ACTION_UP -> if (!gesto) v.performClick()
+            }
+            true
+        }
         raiz.addView(iv, FrameLayout.LayoutParams(-1, -1))
         // ✕ arriba y, abajo, Editar · Responder · Reenviar · Guardar (como WhatsApp). Tocar la foto = esconderlos.
         val arriba = Ui.fila(this).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 36), Ui.dp(context, 14), Ui.dp(context, 20))
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xAA000000.toInt(), 0))
-            addView(Ui.texto(context, "✕", 22f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0); setOnClickListener { finish() } }) }
+            addView(Ui.texto(context, "✕", 22f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0); minimumWidth = Ui.dp(context, 48); minimumHeight = Ui.dp(context, 48); gravity = Gravity.CENTER; contentDescription = "Cerrar foto"; setOnClickListener { finish() } }) }
         raiz.addView(arriba, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         val id = intent.getIntExtra("mensaje", 0)
         val unaVez = intent.getBooleanExtra("unaVez", false)
@@ -1490,7 +2167,7 @@ class FotoActivity : Activity() {
             boton(R.drawable.ic_responder, "Responder") { setResult(RESULT_OK, Intent().putExtra("accion", "responder").putExtra("mensaje", id)); finish() }
             boton(R.drawable.ic_reenviar, "Reenviar") { setResult(RESULT_OK, Intent().putExtra("accion", "reenviar").putExtra("mensaje", id)); finish() }
         }
-        if (!unaVez) boton(R.drawable.ic_descargar, "Guardar") { guardar(foto) }
+        if (!unaVez) boton(R.drawable.ic_descargar, "Descargar") { guardar(foto) }
         if (abajo.childCount > 0) raiz.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         var visibles = true
         iv.setOnClickListener { visibles = !visibles; val a = if (visibles) 1f else 0f
@@ -1542,6 +2219,60 @@ class VideoActivity : Activity() {
             v.setMediaController(android.widget.MediaController(this).apply { setAnchorView(v) })
             v.setVideoPath(f.absolutePath); v.setOnPreparedListener { v.start() }
             v.setOnErrorListener { _, _, _ -> Ui.aviso(this, "No pude reproducir este video"); true }
+            if (!intent.getBooleanExtra("unaVez", false)) {
+                val id = intent.getIntExtra("mensaje", 0)
+                if (id != 0) {
+                    val acciones = Ui.fila(this).apply {
+                        gravity = Gravity.CENTER
+                        background = Ui.fondo(0xAA222222.toInt(), Ui.dp(context, 22).toFloat())
+                        for ((nombre, accion) in listOf("↩ Responder" to "responder", "➦ Reenviar" to "reenviar", "♡ Reaccionar" to "reaccionar")) {
+                            addView(Ui.texto(context, nombre, 13f, Color.WHITE, true).apply {
+                                gravity = Gravity.CENTER
+                                setPadding(Ui.dp(context, 10), Ui.dp(context, 14), Ui.dp(context, 10), Ui.dp(context, 14))
+                                setOnClickListener {
+                                    setResult(RESULT_OK, Intent().putExtra("accion", accion).putExtra("mensaje", id))
+                                    finish()
+                                }
+                            })
+                        }
+                    }
+                    raiz.addView(acciones, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                        bottomMargin = Ui.dp(this@VideoActivity, 24)
+                    })
+                }
+                raiz.addView(Ui.texto(this, "↓  Guardar en galería", 15f, Color.WHITE, true).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(Ui.dp(context, 18), Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 12))
+                    background = Ui.fondo(0x55333333, Ui.dp(context, 24).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x44FFFFFF) }
+                    setOnClickListener {
+                        if (android.os.Build.VERSION.SDK_INT < 29) {
+                            Ui.aviso(this@VideoActivity, "Esta función requiere Android 10 o superior")
+                        } else {
+                            isEnabled = false
+                            Thread {
+                                val ok = try {
+                                    val values = android.content.ContentValues().apply {
+                                        put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, "AsunaChat_${System.currentTimeMillis()}.mp4")
+                                        put(android.provider.MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                                        put(android.provider.MediaStore.Video.Media.RELATIVE_PATH, "Movies/AsunaChat")
+                                        put(android.provider.MediaStore.Video.Media.IS_PENDING, 1)
+                                    }
+                                    val dest = contentResolver.insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: error("No se pudo crear el archivo")
+                                    try {
+                                        contentResolver.openOutputStream(dest)!!.use { out -> f.inputStream().use { it.copyTo(out) } }
+                                        contentResolver.update(dest, android.content.ContentValues().apply { put(android.provider.MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+                                    } catch (e: Exception) { contentResolver.delete(dest, null, null); throw e }
+                                    true
+                                } catch (_: Exception) { false }
+                                runOnUiThread { isEnabled = true; Ui.aviso(this@VideoActivity, if (ok) "Video guardado en galería" else "No se pudo guardar") }
+                            }.start()
+                        }
+                    }
+                }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                    topMargin = Ui.dp(this@VideoActivity, 42); rightMargin = Ui.dp(this@VideoActivity, 12)
+                })
+            }
+
         }
     }
 }
@@ -1616,5 +2347,113 @@ class FilaDeslizable(c: android.content.Context, private val alResponder: () -> 
         flecha.alpha = (prog * 255).toInt()
         flecha.setBounds((cx - t / 2).toInt(), (cy - t / 2).toInt(), (cx + t / 2).toInt(), (cy + t / 2).toInt())
         cv.save(); if (d < 0) cv.scale(-1f, 1f, cx, cy); flecha.draw(cv); cv.restore()
+    }
+}
+
+private class BotonMenuNeon(ctx: android.content.Context) : android.widget.TextView(ctx) {
+    private val dp = resources.displayMetrics.density
+    private val tinta = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val marco = android.graphics.RectF()
+
+    init {
+        text = "Abrir menú"
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        textSize = 16f
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+        minimumHeight = (58 * dp).toInt()
+        minimumWidth = (196 * dp).toInt()
+        val horizontal = (20 * dp).toInt()
+        val vertical = (12 * dp).toInt()
+        setPadding(horizontal, vertical, horizontal, vertical)
+        isFocusable = true
+    }
+
+    override fun getAccessibilityClassName(): CharSequence = android.widget.Button::class.java.name
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        val margen = 7 * dp
+        val radio = 8 * dp
+        marco.set(margen, margen, width - margen, height - margen)
+        tinta.style = android.graphics.Paint.Style.FILL
+        tinta.color = if (isPressed) 0xFF650016.toInt() else 0xFF200006.toInt()
+        canvas.drawRoundRect(marco, radio, radio, tinta)
+        tinta.style = android.graphics.Paint.Style.STROKE
+        for (i in 6 downTo 1) {
+            tinta.strokeWidth = (2 * i + 1) * dp
+            tinta.color = Color.argb(38 / i, 255, 0, 30)
+            canvas.drawRoundRect(marco, radio, radio, tinta)
+        }
+        tinta.strokeWidth = if (isFocused) 2.5f * dp else 1.7f * dp
+        tinta.color = if (isFocused || isPressed) 0xFFFF7580.toInt() else 0xFFFF0025.toInt()
+        canvas.drawRoundRect(marco, radio, radio, tinta)
+        super.onDraw(canvas)
+    }
+}
+
+/** Los WebP animados necesitan un Drawable, un Bitmap pierde los fotogramas. */
+private class StickerAsunaView(ctx: android.content.Context, private val foto: String) : ImageView(ctx) {
+    private companion object {
+        val lectores = java.util.concurrent.Executors.newFixedThreadPool(2)
+    }
+
+    init {
+        scaleType = ScaleType.FIT_CENTER
+        contentDescription = "Sticker"
+        setImageDrawable(null)
+        if (android.os.Build.VERSION.SDK_INT >= 28 && foto.endsWith(".webp", true)) {
+            cargarWebp()
+        } else {
+            Imagenes.cargar(foto, 512) { imagen ->
+                if (imagen != null) setImageBitmap(imagen)
+                else setImageResource(android.R.drawable.ic_dialog_alert)
+            }
+        }
+    }
+
+    @android.annotation.TargetApi(28)
+    private fun cargarWebp() {
+        lectores.execute {
+            val archivo = Imagenes.destino(foto)
+            fun decodificar(datos: ByteArray) = android.graphics.ImageDecoder.decodeDrawable(
+                android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(datos))
+            ) { decoder, info, _ ->
+                val lado = maxOf(info.size.width, info.size.height)
+                if (lado > 512) decoder.setTargetSampleSize((lado + 511) / 512)
+            }
+            val imagen = try {
+                archivo?.takeIf { it.isFile }?.let { decodificar(it.readBytes()) }
+            } catch (_: Exception) { null } ?: try {
+                val datos = Api.bytes("/fotos/$foto")
+                decodificar(datos).also {
+                    try { archivo?.writeBytes(datos) } catch (_: Exception) { }
+                }
+            } catch (_: Exception) { null }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (imagen != null) {
+                    setImageDrawable(imagen)
+                    if (imagen is android.graphics.drawable.AnimatedImageDrawable) {
+                        imagen.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
+                        if (isShown && windowVisibility == View.VISIBLE) imagen.start()
+                    }
+                } else {
+                    Imagenes.cargar(foto, 512) { bmp ->
+                        if (bmp != null) setImageBitmap(bmp)
+                        else setImageResource(android.R.drawable.ic_dialog_alert)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        val animacion = drawable as? android.graphics.drawable.Animatable ?: return
+        if (isVisible) animacion.start() else animacion.stop()
+    }
+
+    override fun onDetachedFromWindow() {
+        (drawable as? android.graphics.drawable.Animatable)?.stop()
+        super.onDetachedFromWindow()
     }
 }

@@ -70,6 +70,9 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
     private lateinit var raiz: FrameLayout
     private var recibidas = JSONArray()
     private var indice = 0
+    private var pasando = false
+    private var tarjetaActual: View? = null
+    private var tarjetaSiguiente: View? = null
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -98,81 +101,115 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
 
     /** Una instantánea recibida: foto grande tipo polaroid, reacciones y respuesta. Tocar = siguiente. */
     private fun mostrar() {
+        raiz.tag = "recibida"
         raiz.removeAllViews()
+        raiz.setBackgroundColor(Color.BLACK)
         val o = recibidas.getJSONObject(indice)
         val de = o.optJSONObject("de") ?: JSONObject()
-        val cuando = Ui.horaCorta(o.optLong("creado"))
-        raiz.addView(barraArriba(de.optString("nombre"), "Instantánea · $cuando  ·  ${indice + 1} de ${recibidas.length()}", de.optString("foto").ifEmpty { null }, de.optString("nombre")).apply {
-            elevation = 22f; background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x88000000.toInt(), 0)) },
-            FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        val nombre = de.optString("nombre")
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; isFocusableInTouchMode = true; setPadding(d(16), d(12), d(16), d(12)) }
+        raiz.addView(col, FrameLayout.LayoutParams(-1, -1))
+        val arriba = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        arriba.addView(Ui.icono(this, R.drawable.ic_cerrar, Color.WHITE, 24).apply { setOnClickListener { finish() } }, LinearLayout.LayoutParams(d(44), d(44)))
+        arriba.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        arriba.addView(Ui.icono(this, R.drawable.ic_cuadricula, Color.WHITE, 24).apply { setOnClickListener { mias() } }, LinearLayout.LayoutParams(d(44), d(44)))
+        arriba.addView(Ui.icono(this, R.drawable.ic_cam, Color.WHITE, 24).apply { setOnClickListener { fin() } }, LinearLayout.LayoutParams(d(44), d(44)))
+        col.addView(arriba, LinearLayout.LayoutParams(-1, -2))
+        val pila = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
+        tarjetaSiguiente = null
+        col.addView(pila, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = d(8); bottomMargin = d(8) })
         val tarjeta = FrameLayout(this).apply {
-            elevation = 14f
-            outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, ol: android.graphics.Outline) { ol.setRoundRect(0, 0, v.width, v.height, Ui.dp(context, 22).toFloat()) } }
-            clipToOutline = true
-            addView(ImageView(context).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF111114.toInt())
-                outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, ol: android.graphics.Outline) { ol.setRoundRect(0, 0, v.width, v.height, Ui.dp(context, 22).toFloat()) } }
-                clipToOutline = true; Imagenes.poner(this, o.optString("foto"), 1600) }, FrameLayout.LayoutParams(-1, -1))
-            val texto = o.optString("texto")
-            if (texto.isNotEmpty()) addView(Ui.texto(context, texto, 26f, Color.WHITE, true).apply {
-                gravity = Gravity.CENTER; setShadowLayer(10f, 0f, 2f, 0xCC000000.toInt()); setPadding(Ui.dp(context, 20), 0, Ui.dp(context, 20), 0) },
-                FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+            redondo(this, 52)
+            if (o.optString("video").isNotEmpty() && !o.isNull("video")) {
+                val reproductor = android.widget.VideoView(context)
+                addView(reproductor, FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
+                reproductor.setOnTouchListener { _, evento -> if (evento.actionMasked == android.view.MotionEvent.ACTION_UP) siguiente(null); true }
+                enFondo({
+                    CacheEstados.obtener(context,o.getString("video"))
+                }) { archivo ->
+                    if (!reproductor.isAttachedToWindow) return@enFondo
+                    else {
+                        reproductor.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                            override fun onViewAttachedToWindow(v: View) {}
+                            override fun onViewDetachedFromWindow(v: View) { reproductor.stopPlayback() }
+                        })
+                        reproductor.setVideoURI(android.net.Uri.fromFile(archivo))
+                        reproductor.setOnPreparedListener { reproductor.start() }
+                    }
+                }
+            } else {
+                addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF222225.toInt()); Imagenes.poner(this, o.optString("foto"), 1600) }, FrameLayout.LayoutParams(-1, -1))
+            }
+            if (o.optString("texto").isNotEmpty()) addView(Ui.texto(context, o.optString("texto"), 24f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setShadowLayer(8f, 0f, 2f, Color.BLACK); setPadding(d(16),0,d(16),0) }, FrameLayout.LayoutParams(-1,-2,Gravity.CENTER))
             setOnClickListener { siguiente(null) }
         }
-        raiz.addView(tarjeta, 0, FrameLayout.LayoutParams(-1, -1).apply { setMargins(Ui.dp(this@InstantaneasActivity, 8), Ui.dp(this@InstantaneasActivity, 30), Ui.dp(this@InstantaneasActivity, 8), Ui.dp(this@InstantaneasActivity, 86)) })
-        tarjeta.alpha = 0f; tarjeta.scaleX = 0.94f; tarjeta.scaleY = 0.94f
-        tarjeta.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start()
-
-        // Reacciones rápidas (salen al tocar "Enviar mensaje", sobre la foto oscurecida)
-        val rapidas = FrameLayout(this).apply { setBackgroundColor(0xB3000000.toInt()); visibility = View.GONE; elevation = 20f }
-        val grilla = android.widget.GridLayout(this).apply { columnCount = 4 }
-        for (e in listOf("😂", "😮", "😍", "😢", "👏", "🔥", "🎉", "💯")) grilla.addView(Ui.texto(this, e, 40f).apply { gravity = Gravity.CENTER
-            layoutParams = android.widget.GridLayout.LayoutParams().apply { width = Ui.dp(context, 76); height = Ui.dp(context, 76) }
-            setOnClickListener { animate().scaleX(1.8f).scaleY(1.8f).translationY(-Ui.dp(context, 60).toFloat()).alpha(0f).setDuration(280).withEndAction { siguiente(e) }.start() } })
-        rapidas.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            addView(Ui.texto(context, "Reacciones rápidas", 14f, 0xFFDDDDDD.toInt(), true).apply { setPadding(0, 0, 0, Ui.dp(context, 14)) }); addView(grilla) },
-            FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-        raiz.addView(rapidas, FrameLayout.LayoutParams(-1, -1))
-
-        val fila = Ui.fila(this).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 10), Ui.dp(context, 12), Ui.dp(context, 22)); elevation = 22f }
-        val campo = Ui.campo(this, "Enviar mensaje…").apply {
-            background = Ui.fondo(0, Ui.dp(context, 24).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x99FFFFFF.toInt()) }
-            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND; setSingleLine()
+        tarjetaActual = tarjeta
+        if (indice + 1 < recibidas.length()) pila.addView(ImageView(this).apply { tarjetaSiguiente = this; scaleType = ImageView.ScaleType.CENTER_CROP; redondo(this, 52); rotation = 5f; Imagenes.poner(this, recibidas.getJSONObject(indice + 1).optString("foto"), 600) }, FrameLayout.LayoutParams(-1,-1).apply { setMargins(d(16),d(4),d(16),d(20)) })
+        pila.addView(tarjeta, FrameLayout.LayoutParams(-1,-1).apply { setMargins(d(6),d(20),d(6),d(4)) })
+        pila.addView(Ui.texto(this, "${indice + 1} de ${recibidas.length()}", 12f, Color.WHITE, true).apply { background = Ui.fondo(0x88000000.toInt(), d(12).toFloat()); setPadding(d(8),d(4),d(8),d(4)) }, FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.START).apply { leftMargin=d(14); bottomMargin=d(12) })
+        val quien = Ui.fila(this).apply { gravity = Gravity.CENTER; setPadding(0,d(8),0,d(8)) }
+        quien.addView(Ui.avatar(this, 30, nombre, de.optString("foto").ifEmpty { null }))
+        quien.addView(Ui.texto(this, nombre + " · " + Ui.haceCuanto(o.optLong("creado")), 14f, Color.WHITE, true).apply { setPadding(d(8),0,d(8),0); maxLines=1 })
+        col.addView(quien, LinearLayout.LayoutParams(-1,-2))
+        for (grupo in listOf(listOf("😂","❤️","+"),listOf("😍","🦌"))) {
+            val fila = Ui.fila(this).apply { gravity = Gravity.CENTER }
+            for (em in grupo) fila.addView(Ui.texto(this, em, 25f, Color.WHITE).apply {
+                gravity = Gravity.CENTER; background = Ui.fondo(0xFF29292F.toInt(), d(27).toFloat())
+                setOnClickListener {
+                    if (em == "+") {
+                        val opciones = arrayOf("😂","❤️","😍","🦌","😮","😢","👏","🔥","🎉","💯","👍","🙏","🥰")
+                        android.app.AlertDialog.Builder(this@InstantaneasActivity).setItems(opciones) { _, i -> siguiente(opciones[i]) }.show()
+                    } else siguiente(em)
+                }
+            }, LinearLayout.LayoutParams(d(54),d(54)).apply { setMargins(d(7),d(4),d(7),d(4)) })
+            col.addView(fila, LinearLayout.LayoutParams(-1,-2))
         }
-        campo.setOnFocusChangeListener { _, si -> rapidas.visibility = if (si && campo.text.isEmpty()) View.VISIBLE else View.GONE }
-        campo.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(t: android.text.Editable?) { rapidas.visibility = if (campo.hasFocus() && t.isNullOrEmpty()) View.VISIBLE else View.GONE }
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {} })
+        val fila = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; background = Ui.fondo(0xFF29292F.toInt(), d(24).toFloat()); setPadding(d(12),0,d(4),0) }
+        val campo = Ui.campo(this, "Responde a " + nombre + "…").apply { background = null; setSingleLine(); imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND }
         campo.setOnEditorActionListener { _, _, _ -> enviarResp(o, campo); true }
-        rapidas.setOnClickListener { campo.clearFocus(); rapidas.visibility = View.GONE
-            getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(campo.windowToken, 0) }
-        fila.addView(campo, LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f))
-        // ❤️ Me encanta (un toque)
-        fila.addView(Ui.texto(this, "♡", 30f, Color.WHITE).apply { gravity = Gravity.CENTER
-            setOnClickListener { text = "❤️"; animate().scaleX(1.5f).scaleY(1.5f).setDuration(140).withEndAction { siguiente("❤️") }.start() } },
-            LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)).apply { leftMargin = Ui.dp(this@InstantaneasActivity, 6) })
-        fila.addView(Ui.icono(this, R.drawable.ic_enviar, Color.WHITE, 24).apply { setPadding(Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 10))
-            setOnClickListener { enviarResp(o, campo) } }, LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)))
-        raiz.addView(fila, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        fila.addView(campo, LinearLayout.LayoutParams(0,d(44),1f))
+        fila.addView(Ui.icono(this,R.drawable.ic_enviar,Color.WHITE,22).apply { setOnClickListener { enviarResp(o,campo) } }, LinearLayout.LayoutParams(d(44),d(44)))
+        col.addView(fila, LinearLayout.LayoutParams(-1,-2).apply { topMargin=d(14) })
+        col.requestFocus()
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 
     private fun enviarResp(o: JSONObject, campo: android.widget.EditText) {
-        val t = campo.text.toString().trim(); if (t.isEmpty()) return
+        val t = campo.text.toString().trim(); if (t.isEmpty() || pasando) return
+        val idActual = indice
         getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(campo.windowToken, 0)
-        enFondo({ Api.post("/api/instantaneas/${o.optInt("id")}/responder", "texto" to t) }) { Ui.aviso(this, "Enviado"); avanzar() }
+        enFondo({ Api.post("/api/instantaneas/${o.optInt("id")}/responder", "texto" to t) }) { Ui.aviso(this, "Enviado"); if (indice == idActual && !pasando && tarjetaActual?.isAttachedToWindow == true) avanzar() }
     }
 
     /** Marca como vista (se borra de mi pila) y pasa a la siguiente. */
     private fun siguiente(reaccion: String?) {
+        if (pasando || indice >= recibidas.length()) return
         val o = recibidas.getJSONObject(indice)
         enFondo({ Api.post("/api/instantaneas/${o.optInt("id")}/visto", "reaccion" to reaccion) }) { if (reaccion != null) Ui.aviso(this, "$reaccion enviado") }
         avanzar()
     }
-    private fun avanzar() { indice++; if (indice < recibidas.length()) mostrar() else fin() }
+    private fun avanzar() {
+        if (pasando) return
+        val actual = tarjetaActual ?: return
+        if (!actual.isAttachedToWindow) return
+        pasando = true
+        val curva = android.view.animation.PathInterpolator(0.22f, 0.75f, 0.25f, 1f)
+        tarjetaSiguiente?.animate()?.rotation(0f)?.scaleX(1.05f)?.scaleY(1.02f)
+            ?.translationY(d(8).toFloat())?.setDuration(280)?.setInterpolator(curva)?.start()
+        actual.animate().translationX(-actual.width * 0.85f).rotation(-9f)
+            .scaleX(0.94f).scaleY(0.94f).alpha(0f).setDuration(280)
+            .setInterpolator(curva).withEndAction {
+                pasando = false
+                if (!isFinishing && actual.isAttachedToWindow) {
+                    indice++
+                    if (indice < recibidas.length()) mostrar() else fin()
+                }
+            }.start()
+    }
 
     // ───────── 📸 Cámara estilo Instagram ─────────
+    private var videoCapture: androidx.camera.video.VideoCapture<androidx.camera.video.Recorder>? = null
+    private var grabacion: androidx.camera.video.Recording? = null
     private var trasera = true
     private var flash = androidx.camera.core.ImageCapture.FLASH_MODE_OFF
     private var captura: androidx.camera.core.ImageCapture? = null
@@ -190,6 +227,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
 
     /** Pantalla principal: la cámara. Arriba ✕ · "Nueva instantánea" · cuadrito (mis instantáneas). */
     private fun fin() {
+        raiz.tag = "camara"
         raiz.removeAllViews(); raiz.setBackgroundColor(Color.BLACK); ocupada = false
         val v = androidx.camera.view.PreviewView(this).apply {
             implementationMode = androidx.camera.view.PreviewView.ImplementationMode.COMPATIBLE
@@ -215,12 +253,14 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         val fila = Ui.fila(this).apply { gravity = Gravity.CENTER }
         fila.addView(circulo(if (flash == androidx.camera.core.ImageCapture.FLASH_MODE_ON) R.drawable.ic_flash else R.drawable.ic_flash_no) { b ->
             flash = if (flash == androidx.camera.core.ImageCapture.FLASH_MODE_ON) androidx.camera.core.ImageCapture.FLASH_MODE_OFF else androidx.camera.core.ImageCapture.FLASH_MODE_ON
-            b.setImageResource(if (flash == androidx.camera.core.ImageCapture.FLASH_MODE_ON) R.drawable.ic_flash else R.drawable.ic_flash_no); captura?.flashMode = flash },
+            b.setImageResource(if (flash == androidx.camera.core.ImageCapture.FLASH_MODE_ON) R.drawable.ic_flash else R.drawable.ic_flash_no); captura?.flashMode = if (trasera) flash else androidx.camera.core.ImageCapture.FLASH_MODE_OFF },
             LinearLayout.LayoutParams(d(52), d(52)))
         val obturador = FrameLayout(this).apply {
             background = Ui.fondo(0, d(42).toFloat()).apply { setStroke(d(4), Color.WHITE) }
             addView(View(context).apply { background = Ui.fondo(Color.WHITE, d(33).toFloat()) }, FrameLayout.LayoutParams(d(66), d(66), Gravity.CENTER))
-            setOnClickListener { disparar(this) } }
+            setOnClickListener { disparar(this) }
+            setOnLongClickListener { grabarVideo(this); true }
+            setOnTouchListener { _, evento -> if (evento.actionMasked == android.view.MotionEvent.ACTION_UP || evento.actionMasked == android.view.MotionEvent.ACTION_CANCEL) grabacion?.stop(); false } }
         fila.addView(obturador, LinearLayout.LayoutParams(d(84), d(84)).apply { leftMargin = d(42); rightMargin = d(42) })
         fila.addView(circulo(R.drawable.ic_girar) { b -> trasera = !trasera; b.animate().rotationBy(180f).setDuration(250).start(); iniciarCamara() }, LinearLayout.LayoutParams(d(52), d(52)))
         abajo.addView(fila)
@@ -256,6 +296,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
     }
 
     @Suppress("DEPRECATION")
+    private var camaraVideo: androidx.camera.core.Camera? = null
     private fun iniciarCamara() {
         val v = visor ?: return
         val futuro = androidx.camera.lifecycle.ProcessCameraProvider.getInstance(this)
@@ -263,13 +304,96 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
             val prov = futuro.get()
             val vista = androidx.camera.core.Preview.Builder().setTargetAspectRatio(androidx.camera.core.AspectRatio.RATIO_16_9).build().also { it.setSurfaceProvider(v.surfaceProvider) }
             captura = androidx.camera.core.ImageCapture.Builder().setCaptureMode(androidx.camera.core.ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-                .setTargetAspectRatio(androidx.camera.core.AspectRatio.RATIO_16_9).setFlashMode(flash).setJpegQuality(95).build()
+                .setTargetAspectRatio(androidx.camera.core.AspectRatio.RATIO_16_9).setFlashMode(if (trasera) flash else androidx.camera.core.ImageCapture.FLASH_MODE_OFF).setJpegQuality(95).build()
             val sel = if (trasera) androidx.camera.core.CameraSelector.DEFAULT_BACK_CAMERA else androidx.camera.core.CameraSelector.DEFAULT_FRONT_CAMERA
-            try { prov.unbindAll(); prov.bindToLifecycle(this, sel, vista, captura) } catch (e: Exception) { Ui.aviso(this, "No pude abrir la cámara") }
+            try {
+                prov.unbindAll()
+                val video = androidx.camera.video.VideoCapture.Builder(androidx.camera.video.Recorder.Builder().setQualitySelector(androidx.camera.video.QualitySelector.from(androidx.camera.video.Quality.SD)).build()).setMirrorMode(androidx.camera.core.MirrorMode.MIRROR_MODE_OFF).build()
+                try { camaraVideo = prov.bindToLifecycle(this, sel, vista, captura, video); videoCapture = video }
+                catch (_: Exception) { prov.unbindAll(); videoCapture = null; prov.bindToLifecycle(this, sel, vista, captura) }
+            } catch (e: Exception) { Ui.aviso(this, "No pude abrir la cámara") }
         }, androidx.core.content.ContextCompat.getMainExecutor(this))
     }
 
-    private fun apagarCamara() { try { androidx.camera.lifecycle.ProcessCameraProvider.getInstance(this).get().unbindAll() } catch (_: Exception) {} ; captura = null; visor = null }
+    private fun apagarCamara() { try { androidx.camera.lifecycle.ProcessCameraProvider.getInstance(this).get().unbindAll() } catch (_: Exception) {} ; captura = null; videoCapture = null; visor = null }
+
+    private fun grabarVideo(boton: View) {
+        val video = videoCapture ?: run { Ui.aviso(this, "Vídeo no disponible en esta cámara"); return }
+        if (ocupada) return
+        ocupada = true
+        val f = java.io.File(cacheDir, "inst_${System.currentTimeMillis()}.mp4")
+        val opciones = androidx.camera.video.FileOutputOptions.Builder(f).build()
+        val fondoAnterior = boton.background
+        val brilloAnterior = window.attributes.screenBrightness
+        val luz = flash == androidx.camera.core.ImageCapture.FLASH_MODE_ON
+        val luzFrontal = View(this).apply { setBackgroundColor(Color.WHITE); alpha = 0.85f }
+        fun restaurar() {
+            boton.background = fondoAnterior
+            raiz.removeView(luzFrontal)
+            camaraVideo?.cameraControl?.enableTorch(false)
+            window.attributes = window.attributes.apply { screenBrightness = brilloAnterior }
+        }
+        if (luz) {
+            if (camaraVideo?.cameraInfo?.hasFlashUnit() == true) camaraVideo?.cameraControl?.enableTorch(true)
+            else if (!trasera) {
+                window.attributes = window.attributes.apply { screenBrightness = 1f }
+                raiz.addView(luzFrontal, FrameLayout.LayoutParams(-1,d(85),Gravity.TOP))
+            }
+        }
+        boton.background = Ui.fondo(Color.RED,d(100).toFloat())
+        try {
+            val pendiente = video.output.prepareRecording(this, opciones)
+            if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) pendiente.withAudioEnabled()
+            grabacion = pendiente.start(androidx.core.content.ContextCompat.getMainExecutor(this)) { evento ->
+                when (evento) {
+                    is androidx.camera.video.VideoRecordEvent.Start -> {
+                        boton.alpha = 1f
+                        if (luz && camaraVideo?.cameraInfo?.hasFlashUnit() == true) camaraVideo?.cameraControl?.enableTorch(true)
+                    }
+                    is androidx.camera.video.VideoRecordEvent.Status -> { if (evento.recordingStats.recordedDurationNanos >= 5_800_000_000L) grabacion?.stop() }
+                    is androidx.camera.video.VideoRecordEvent.Finalize -> {
+                        grabacion = null; ocupada = false; boton.alpha = 1f; restaurar()
+                        if (evento.hasError() || !f.exists() || f.length() == 0L) { f.delete(); Ui.aviso(this, "No pude grabar el vídeo") }
+                        else { apagarCamara(); previsualizarVideo(f) }
+                    }
+                }
+            }
+            val actual = grabacion
+            boton.postDelayed({ if (grabacion === actual) actual?.stop() }, 5800)
+        } catch (_: Exception) { restaurar(); ocupada = false; f.delete(); Ui.aviso(this, "No pude grabar el vídeo") }
+    }
+
+    private var videoPendiente: java.io.File? = null
+    private fun previsualizarVideo(f: java.io.File) {
+        videoPendiente = f; raiz.tag = "video_previo"
+        raiz.removeAllViews()
+        raiz.setBackgroundColor(Color.BLACK)
+        val video = android.widget.VideoView(this)
+        raiz.addView(video, FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
+        video.setVideoURI(android.net.Uri.fromFile(f))
+        video.setOnPreparedListener { p -> p.isLooping = true; video.start() }
+        raiz.addView(barraArriba("Vista previa del vídeo", "Máximo 6 segundos").apply {
+            ((this as? android.view.ViewGroup)?.getChildAt(0))?.setOnClickListener { video.stopPlayback(); f.delete(); fin() }
+        }, FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
+        raiz.addView(Ui.texto(this,"Enviar vídeo",16f,Color.WHITE,true).apply {
+            gravity = Gravity.CENTER; background = Ui.fondo(0xFF6254D9.toInt(),d(24).toFloat())
+            setPadding(d(20),d(12),d(20),d(12))
+            setOnClickListener {
+                isEnabled = false
+                enFondo({
+                    val meta = android.media.MediaMetadataRetriever()
+                    val duracion = try { meta.setDataSource(f.absolutePath); meta.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L } finally { meta.release() }
+                    if (duracion !in 1L..6000L) throw Api.Error(0,"El vídeo debe durar máximo 6 segundos")
+                    val id = Api.subir("video",{ f.inputStream() },f.length(),"inst.mp4","video/mp4") {}
+                    Api.post("/api/instantaneas","video_subida" to id,"duracion" to duracion,"audiencia" to audiencia)
+                }) { video.stopPlayback(); f.delete(); Ui.aviso(this@InstantaneasActivity,"Instantánea enviada"); cargar() }
+            }
+        },FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = d(76) })
+        raiz.addView(Ui.texto(this,"Volver a grabar",16f,Color.WHITE,true).apply {
+            gravity = Gravity.CENTER; setPadding(d(16),d(16),d(16),d(24))
+            setOnClickListener { video.stopPlayback(); f.delete(); fin() }
+        },FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+    }
 
     private fun disparar(boton: View) {
         val c = captura ?: return
@@ -277,50 +401,167 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         boton.animate().scaleX(0.85f).scaleY(0.85f).setDuration(90).withEndAction { boton.animate().scaleX(1f).scaleY(1f).setDuration(120).start() }.start()
         visor?.animate()?.alpha(0.2f)?.setDuration(60)?.withEndAction { visor?.animate()?.alpha(1f)?.setDuration(160)?.start() }?.start()
         val f = java.io.File(java.io.File(cacheDir, "adjuntos").apply { mkdirs() }, "inst_${System.currentTimeMillis()}.jpg")
-        c.takePicture(androidx.camera.core.ImageCapture.OutputFileOptions.Builder(f).build(), androidx.core.content.ContextCompat.getMainExecutor(this),
+        val frontal = !trasera
+        val iluminar = frontal && flash == androidx.camera.core.ImageCapture.FLASH_MODE_ON
+        val brillo = window.attributes.screenBrightness
+        val luz = View(this).apply { setBackgroundColor(Color.WHITE) }
+        fun apagarLuz() { raiz.removeView(luz); window.attributes = window.attributes.apply { screenBrightness = brillo } }
+        val metadata = androidx.camera.core.ImageCapture.Metadata().apply { isReversedHorizontal = frontal }
+        val tomarFoto = Runnable {
+        c.takePicture(androidx.camera.core.ImageCapture.OutputFileOptions.Builder(f).setMetadata(metadata).build(), androidx.core.content.ContextCompat.getMainExecutor(this),
             object : androidx.camera.core.ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(o: androidx.camera.core.ImageCapture.OutputFileResults) {
+                    apagarLuz()
                     apagarCamara()
                     enviarVista(androidx.core.content.FileProvider.getUriForFile(this@InstantaneasActivity, "$packageName.archivos", f))
                 }
-                override fun onError(e: androidx.camera.core.ImageCaptureException) { ocupada = false; Ui.aviso(this@InstantaneasActivity, "No pude tomar la foto") }
+                override fun onError(e: androidx.camera.core.ImageCaptureException) { apagarLuz(); ocupada = false; Ui.aviso(this@InstantaneasActivity, "No pude tomar la foto") }
             })
+        }
+        if (iluminar) {
+            window.attributes = window.attributes.apply { screenBrightness = 1f }
+            raiz.addView(luz, FrameLayout.LayoutParams(-1,-1))
+            luz.postDelayed(tomarFoto, 350)
+        } else tomarFoto.run()
     }
 
     /** El cuadrito: mis instantáneas de hoy, quién las vio y con qué reaccionó. */
     private fun mias() {
+        raiz.tag = "galeria"
         apagarCamara()
         raiz.removeAllViews(); raiz.background = resources.getDrawable(R.drawable.fondo_inicio, theme)
-        raiz.addView(Ui.fila(this).apply {
+        val encabezado = Ui.fila(this).apply {
             setPadding(d(12), d(36), d(12), d(10))
-            addView(Ui.icono(context, R.drawable.ic_atras, Color.WHITE, 24).apply { setPadding(d(8), d(8), d(8), d(8)); setOnClickListener { fin() } }, LinearLayout.LayoutParams(d(42), d(42)))
+            addView(Ui.icono(context, R.drawable.ic_atras, Color.WHITE, 24).apply { setPadding(d(12), d(12), d(12), d(12)); contentDescription = "Atrás"; setOnClickListener { onBackPressed() } }, LinearLayout.LayoutParams(d(48), d(48)))
             addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(d(8), 0, 0, 0)
                 addView(Ui.texto(context, "Tus instantáneas", 17f, Color.WHITE, true)); addView(Ui.texto(context, "Se borran al verlas · duran 24 h", 12f, 0xFFBBBBBB.toInt())) }, LinearLayout.LayoutParams(0, -2, 1f))
-        }, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 18), Ui.dp(context, 100), Ui.dp(context, 18), Ui.dp(context, 40)) }
+        }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 18), Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 40)) }
         if (mias.length() == 0) col.addView(Ui.texto(this, "Todavía no has enviado instantáneas hoy.\nTómate una y aquí verás quién la vio. 📸", 15f, 0xFFCCCCCC.toInt()).apply {
             gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 120), 0, 0) })
         else {
             col.addView(Ui.texto(this, "Tus instantáneas de hoy", 15f, Color.WHITE, true).apply { setPadding(0, 0, 0, Ui.dp(context, 10)) })
+            val ancho = (resources.displayMetrics.widthPixels - d(52)) / 3
+            var fila = Ui.fila(this)
             for (i in 0 until mias.length()) {
-                val m = mias.getJSONObject(i); val vistos = m.optJSONArray("vistos") ?: JSONArray()
-                val f = Ui.fila(this).apply { setPadding(Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 10))
-                    background = Ui.fondo(0x1AFFFFFF, Ui.dp(context, 16).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x30FFFFFF) } }
-                f.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; rotation = -4f
-                    background = Ui.fondo(Color.WHITE, Ui.dp(context, 6).toFloat()); setPadding(Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2))
-                    Imagenes.poner(this, m.optString("foto"), 240) }, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 56)))
-                val quien = (0 until vistos.length()).joinToString("  ") { k -> vistos.getJSONObject(k).let { v -> v.optJSONObject("usuario")?.optString("nombre")?.substringBefore(' ') + (v.optString("reaccion").takeIf { !v.isNull("reaccion") }?.let { " $it" } ?: "") } }
-                f.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, 0, 0)
-                    addView(Ui.texto(context, "👁 ${vistos.length()} · " + Ui.horaCorta(m.optLong("creado")), 14f, Color.WHITE, true))
-                    addView(Ui.texto(context, quien.ifEmpty { "Nadie la ha visto aún" }, 12f, 0xFFBBBBBB.toInt()).apply { maxLines = 2 }) }, LinearLayout.LayoutParams(0, -2, 1f))
-                f.addView(Ui.texto(this, "Deshacer", 13f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 10), Ui.dp(context, 8), Ui.dp(context, 10), Ui.dp(context, 8))
-                    background = Ui.fondo(0, Ui.dp(context, 16).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x66FFFFFF) }
-                    setOnClickListener { enFondo({ Api.post("/api/instantaneas/${m.optInt("id")}/borrar") }) { Ui.aviso(this@InstantaneasActivity, "Instantánea deshecha")
-                        enFondo({ Api.get("/api/instantaneas") }) { r -> mias = r.optJSONArray("mias") ?: JSONArray(); mias() } } } })
-                col.addView(f, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@InstantaneasActivity, 10) })
+                if (i % 3 == 0) { fila = Ui.fila(this); col.addView(fila) }
+                val m = mias.getJSONObject(i)
+                val vistos = m.optJSONArray("vistos") ?: JSONArray()
+                val tile = FrameLayout(this).apply {
+                    background = Ui.fondo(0xFF252529.toInt(), d(24).toFloat()); redondo(this, 24)
+                    addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this, m.optString("foto"), 600) }, FrameLayout.LayoutParams(-1,-1))
+                    val reacciones = (0 until vistos.length()).count { k -> !vistos.getJSONObject(k).isNull("reaccion") && vistos.getJSONObject(k).optString("reaccion").isNotEmpty() }
+                    addView(Ui.texto(context, "♥ $reacciones", 12f, Color.WHITE, true).apply { setShadowLayer(4f,0f,1f,Color.BLACK); setPadding(d(6),d(6),d(6),0) }, FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END))
+                    setOnClickListener {
+                        verMia(i)
+                    }
+                }
+                fila.addView(tile, LinearLayout.LayoutParams(ancho,ancho).apply { setMargins(0,0,d(8),d(8)) })
             }
         }
-        raiz.addView(android.widget.ScrollView(this).apply { addView(col) }, FrameLayout.LayoutParams(-1, -1))
+        raiz.addView(android.widget.ScrollView(this).apply { addView(col) }, FrameLayout.LayoutParams(-1, -1).apply { topMargin = d(96) })
+        raiz.addView(encabezado, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        encabezado.bringToFront()
+    }
+
+    private fun verMia(indice: Int) {
+        raiz.tag = "detalle_mia"
+        val m = mias.optJSONObject(indice) ?: return
+        val vistos = m.optJSONArray("vistos") ?: JSONArray()
+        raiz.removeAllViews(); raiz.setBackgroundColor(Color.BLACK)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(d(16),d(36),d(16),d(20)) }
+        raiz.addView(col, FrameLayout.LayoutParams(-1,-1))
+        val fecha = m.optLong("creado")
+        val cab = FrameLayout(this)
+        col.addView(cab,LinearLayout.LayoutParams(-1,d(54)))
+        cab.addView(Ui.icono(this,R.drawable.ic_cerrar,Color.WHITE,24).apply { setPadding(d(12),d(12),d(12),d(12)); contentDescription="Atrás"; setOnClickListener { onBackPressed() } },FrameLayout.LayoutParams(d(48),-1,Gravity.START))
+        cab.addView(Ui.texto(this,java.text.SimpleDateFormat("dd MMM",java.util.Locale.getDefault()).format(java.util.Date(fecha)) + "\n" + java.text.SimpleDateFormat("HH:mm",java.util.Locale.getDefault()).format(java.util.Date(fecha)),14f,Color.WHITE,true).apply { gravity=Gravity.CENTER },FrameLayout.LayoutParams(-2,-1,Gravity.CENTER))
+        cab.addView(object : View(this) {
+            private val pincel = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE; strokeWidth = d(2).toFloat(); style = android.graphics.Paint.Style.STROKE
+                strokeCap = android.graphics.Paint.Cap.ROUND; strokeJoin = android.graphics.Paint.Join.ROUND
+            }
+            override fun onDraw(c: android.graphics.Canvas) {
+                super.onDraw(c)
+                val x = width / 2f; val y = height / 2f; val u = d(1).toFloat()
+                c.drawLine(x,y-10*u,x,y+3*u,pincel)
+                c.drawLine(x-5*u,y-2*u,x,y+3*u,pincel)
+                c.drawLine(x+5*u,y-2*u,x,y+3*u,pincel)
+                val p = android.graphics.Path().apply { moveTo(x-10*u,y+4*u); lineTo(x-10*u,y+10*u); lineTo(x+10*u,y+10*u); lineTo(x+10*u,y+4*u) }
+                c.drawPath(p,pincel)
+            }
+        }.apply { contentDescription="Descargar instantánea"; setOnClickListener { descargarMia(m) } },FrameLayout.LayoutParams(d(48),d(48),Gravity.END or Gravity.CENTER_VERTICAL))
+        val marco = FrameLayout(this).apply { background = Ui.fondo(0xFF222225.toInt(),d(48).toFloat()); redondo(this,48) }
+        val lado = minOf(resources.displayMetrics.widthPixels-d(40), (resources.displayMetrics.heightPixels*0.43f).toInt())
+        col.addView(marco,LinearLayout.LayoutParams(lado,lado).apply { gravity=Gravity.CENTER_HORIZONTAL; setMargins(0,d(12),0,d(12)) })
+        marco.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this,m.optString("foto"),1600) },FrameLayout.LayoutParams(-1,-1))
+        if (!m.isNull("video") && m.optString("video").isNotEmpty()) {
+            enFondo({
+                CacheEstados.obtener(this,m.getString("video"))
+            }) { f ->
+                if (!marco.isAttachedToWindow) return@enFondo
+                else {
+                    val v = android.widget.VideoView(this)
+                    marco.addView(v,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
+                    v.addOnAttachStateChangeListener(object: View.OnAttachStateChangeListener {
+                        override fun onViewAttachedToWindow(view:View) {}
+                        override fun onViewDetachedFromWindow(view:View) { v.stopPlayback() }
+                    })
+                    v.setVideoURI(android.net.Uri.fromFile(f)); v.setOnPreparedListener { it.isLooping = true; v.start() }
+                }
+            }
+        }
+        val personas = Ui.fila(this)
+        for(k in 0 until vistos.length()) {
+            val visto = vistos.optJSONObject(k) ?: continue
+            val u = visto.optJSONObject("usuario")
+            val item = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER }
+            val avatar = FrameLayout(this)
+            avatar.addView(ImageView(this).apply { scaleType=ImageView.ScaleType.CENTER_CROP; background=Ui.fondo(0xFF333333.toInt(),d(22).toFloat()); redondo(this,22); u?.optString("foto")?.takeIf { it.isNotBlank() && it != "null" }?.let { Imagenes.poner(this,it,120) } },FrameLayout.LayoutParams(d(42),d(42)))
+            avatar.addView(Ui.texto(this,visto.optString("reaccion").takeUnless { it=="null" }.orEmpty(),14f,Color.WHITE),FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.END))
+            item.addView(avatar,LinearLayout.LayoutParams(d(48),d(48)))
+            item.addView(Ui.texto(this,u?.optString("nombre").orEmpty(),10f,Color.WHITE).apply { maxLines=1; gravity=Gravity.CENTER },LinearLayout.LayoutParams(d(74),-2))
+            personas.addView(item)
+        }
+        col.addView(Ui.texto(this,"${vistos.length()} vistas",12f,0xFFBBBBBB.toInt()))
+        col.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled=false; addView(personas) })
+        col.addView(View(this),LinearLayout.LayoutParams(1,0,1f))
+        val tira = Ui.fila(this)
+        for(k in 0 until mias.length()) {
+            val item = mias.getJSONObject(k)
+            tira.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP; background = Ui.fondo(if(k==indice) Color.WHITE else 0xFF222225.toInt(),d(12).toFloat()); redondo(this,12)
+                setPadding(if(k==indice)d(3) else 0,if(k==indice)d(3) else 0,if(k==indice)d(3) else 0,if(k==indice)d(3) else 0)
+                Imagenes.poner(this,item.optString("foto"),240); setOnClickListener { verMia(k) }
+            },LinearLayout.LayoutParams(d(34),d(34)).apply { marginEnd=d(3) })
+        }
+        col.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled=false; addView(tira) })
+        col.addView(Ui.texto(this,"Eliminar instantánea",14f,0xFFFF7777.toInt()).apply {
+            gravity=Gravity.CENTER; setPadding(0,d(12),0,0)
+            setOnClickListener { android.app.AlertDialog.Builder(this@InstantaneasActivity).setMessage("¿Eliminar esta instantánea?").setNegativeButton("Cancelar",null).setPositiveButton("Eliminar") { _,_ ->
+                enFondo({ Api.post("/api/instantaneas/${m.optInt("id")}/borrar") }) { enFondo({ Api.get("/api/instantaneas") }) { res -> mias=res.optJSONArray("mias") ?: JSONArray(); mias() } }
+            }.show() }
+        })
+    }
+
+    private fun descargarMia(m: org.json.JSONObject) {
+        enFondo({
+            val video = !m.isNull("video") && m.optString("video").isNotEmpty()
+            val ruta = if(video) m.getString("video") else "/fotos/" + m.getString("foto").substringAfterLast("/")
+            val archivo = java.io.File.createTempFile("inst_guardar_",if(video) ".mp4" else ".jpg",cacheDir)
+            try {
+                Api.descargar(ruta,archivo) {}
+                val valores = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"Asuna_${System.currentTimeMillis()}" + if(video) ".mp4" else ".jpg")
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE,if(video) "video/mp4" else "image/jpeg")
+                    if(android.os.Build.VERSION.SDK_INT>=29) put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,if(video) "Movies/Asuna" else "Pictures/Asuna")
+                }
+                val coleccion = if(video) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                val uri = contentResolver.insert(coleccion,valores) ?: throw java.io.IOException("No se pudo guardar")
+                try { archivo.inputStream().use { entrada -> (contentResolver.openOutputStream(uri) ?: throw java.io.IOException("No se pudo abrir")).use { entrada.copyTo(it) } } }
+                catch(e:Exception) { contentResolver.delete(uri,null,null); throw e }
+            } finally { archivo.delete() }
+        }) { Ui.aviso(this,"Guardada en tu galería") }
     }
 
     private fun tomar() { startActivityForResult(Intent(this, CamaraActivity::class.java), 40) }
@@ -335,7 +576,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
 
     /** Como Instagram: la foto tal cual, un texto corto opcional y Enviar. */
     private fun enviarVista(uri: android.net.Uri) {
-        raiz.removeAllViews(); raiz.tag = null
+        raiz.removeAllViews(); raiz.tag = "foto_previa"
         raiz.setBackgroundColor(Color.BLACK)
         raiz.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageURI(uri)
             outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, ol: android.graphics.Outline) { ol.setRoundRect(0, 0, v.width, v.height, Ui.dp(context, 22).toFloat()) } }
@@ -376,8 +617,13 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         // Desde "Tus instantáneas" o desde la foto por enviar se vuelve a la cámara; desde la cámara se sale
-        val enviando = raiz.findViewWithTag<View>("vista_envio") != null
-        if (enviando || (visor == null && indice >= recibidas.length())) fin() else super.onBackPressed()
+        when (raiz.tag) {
+            "detalle_mia" -> mias()
+            "galeria", "foto_previa" -> fin()
+            "video_previo" -> { videoPendiente?.delete(); videoPendiente = null; fin() }
+            "camara" -> { grabacion?.stop(); apagarCamara(); finish() }
+            else -> super.onBackPressed()
+        }
     }
 
     override fun finish() { super.finish(); overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out) }

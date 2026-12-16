@@ -42,6 +42,7 @@ object Llamadas {
     }
 
     private fun sonar(c: Context, e: JSONObject) {
+        ServicioMusica.interrumpir()
         val i = Intent(c, LlamadaActivity::class.java).putExtra("entrante", true).putExtra("llamada", e.optInt("llamada"))
             .putExtra("video", e.optBoolean("video")).putExtra("de", e.optJSONObject("de")?.toString() ?: "{}")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -80,6 +81,7 @@ class LlamadaActivity : Activity() {
     private var remotoListo = false
     private val iceEnEspera = mutableListOf<IceCandidate>()
     private var frontal = true
+    private var calidadElegida = 1080
 
     private lateinit var estado: TextView
     private lateinit var tiempo: TextView
@@ -87,6 +89,7 @@ class LlamadaActivity : Activity() {
     private lateinit var cerca: SurfaceViewRenderer
     private lateinit var cara: View
     private lateinit var botones: LinearLayout
+    private lateinit var calidadBoton: TextView
     private var timbre: android.media.Ringtone? = null
     private var tono: ToneGenerator? = null
     private val audio by lazy { getSystemService(AUDIO_SERVICE) as AudioManager }
@@ -123,6 +126,8 @@ class LlamadaActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Api.iniciar(this)
+        ServicioMusica.enLlamada = true
+        ServicioMusica.interrumpir()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         entrante = intent.getBooleanExtra("entrante", false)
         llamada = intent.getIntExtra("llamada", 0)
@@ -173,17 +178,17 @@ class LlamadaActivity : Activity() {
         tiempo = Ui.texto(this, "", 15f, Color.WHITE, true).apply { gravity = Gravity.CENTER }
         info.addView(estado); info.addView(tiempo)
         raiz.addView(info, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = Ui.dp(this@LlamadaActivity, 360) })
-        botones = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 16), 0, Ui.dp(context, 16), Ui.dp(context, 50)) }
+        botones = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity = Gravity.CENTER; background=Ui.fondo(0xDD141414.toInt(),Ui.dp(context,24).toFloat()); setPadding(Ui.dp(context, 12), Ui.dp(context,12), Ui.dp(context, 12), Ui.dp(context, 24)) }
         raiz.addView(botones, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         // 🎨 Tira de filtros (como WhatsApp): aparece encima de los botones
         tiraFiltros = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; visibility = View.GONE; clipToPadding = false
             setPadding(Ui.dp(context, 10), 0, Ui.dp(context, 10), 0) }
-        raiz.addView(tiraFiltros, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@LlamadaActivity, 150) })
+        raiz.addView(tiraFiltros, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@LlamadaActivity, 290) })
         setContentView(raiz)
     }
 
-    private fun boton(icono: Int, texto: String, fondo: Int, tinta: Int = Color.WHITE, tam: Int = 64, hacer: (View) -> Unit): View {
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0) }
+    private fun boton(icono: Int, texto: String, fondo: Int, tinta: Int = Color.WHITE, tam: Int = 48, hacer: (View) -> Unit): View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(Ui.dp(context, 2), 0, Ui.dp(context, 2), 0) }
         val b = FrameLayout(this).apply {
             background = Ui.fondo(fondo, Ui.dp(context, tam / 2).toFloat())
             addView(Ui.icono(context, icono, tinta, 28), FrameLayout.LayoutParams(Ui.dp(context, 28), Ui.dp(context, 28), Gravity.CENTER))
@@ -193,55 +198,99 @@ class LlamadaActivity : Activity() {
         col.addView(Ui.texto(this, texto, 12f, 0xFFDDDDDD.toInt()).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 6), 0, 0) })
         return col
     }
-    private fun pintarBoton(v: View, activo: Boolean) = ((v as FrameLayout).apply { background = Ui.fondo(if (activo) Color.WHITE else 0x33FFFFFF, Ui.dp(context, 32).toFloat()) }
+    private fun pintarBoton(v: View, activo: Boolean) = ((v as FrameLayout).apply { background = Ui.fondo(if (activo) Color.WHITE else 0x33FFFFFF, Ui.dp(context, 24).toFloat()) }
         .getChildAt(0) as android.widget.ImageView).setColorFilter(if (activo) Ui.NEGRO else Color.WHITE)
 
     private fun ponerBotonesEntrante() {
         botones.removeAllViews()
-        botones.addView(boton(R.drawable.ic_llamada, "Rechazar", 0xFFFF3B30.toInt(), tam = 72) { colgar() }, LinearLayout.LayoutParams(0, -2, 1f))
-        botones.addView(boton(if (video) R.drawable.ic_video else R.drawable.ic_llamada, "Contestar", 0xFF34C759.toInt(), tam = 72) {
+        val fila=LinearLayout(this).apply { gravity=Gravity.CENTER }
+        botones.addView(fila,LinearLayout.LayoutParams(-1,-2))
+        fila.addView(boton(R.drawable.ic_llamada, "Rechazar", 0xFFFF3B30.toInt(), tam = 72) { colgar() }, LinearLayout.LayoutParams(0, -2, 1f))
+        fila.addView(boton(if (video) R.drawable.ic_video else R.drawable.ic_llamada, "Contestar", 0xFF34C759.toInt(), tam = 72) {
             pararTimbre(); pedirPermisos { contestar() } }, LinearLayout.LayoutParams(0, -2, 1f))
     }
 
     private fun ponerBotonesEnLlamada() {
         botones.removeAllViews()
+        val fila=LinearLayout(this).apply { gravity=Gravity.CENTER }
+        botones.addView(fila,LinearLayout.LayoutParams(-1,-2))
         altavoz = video
-        botones.addView(boton(R.drawable.ic_sonido, "Altavoz", if (altavoz) Color.WHITE else 0x33FFFFFF, if (altavoz) Ui.NEGRO else Color.WHITE) { v ->
+        fila.addView(boton(R.drawable.ic_sonido, "Altavoz", if (altavoz) Color.WHITE else 0x33FFFFFF, if (altavoz) Ui.NEGRO else Color.WHITE) { v ->
             altavoz = !altavoz; ponerAltavoz(altavoz); pintarBoton(v, altavoz) }, LinearLayout.LayoutParams(0, -2, 1f))
-        botones.addView(boton(R.drawable.ic_mic, "Silenciar", 0x33FFFFFF) { v ->
+        fila.addView(boton(R.drawable.ic_mic, "Silenciar", 0x33FFFFFF) { v ->
             mudo = !mudo; pistaAudio?.setEnabled(!mudo); pintarBoton(v, mudo) }, LinearLayout.LayoutParams(0, -2, 1f))
         if (video) {
-            botones.addView(boton(R.drawable.ic_video, "Cámara", 0x33FFFFFF) { v ->
+            fila.addView(boton(R.drawable.ic_video, "Cámara", 0x33FFFFFF) { v ->
                 camaraApagada = !camaraApagada; pistaVideo?.setEnabled(!camaraApagada); cerca.visibility = if (camaraApagada) View.INVISIBLE else View.VISIBLE
                 pintarBoton(v, camaraApagada) }, LinearLayout.LayoutParams(0, -2, 1f))
-            botones.addView(boton(R.drawable.ic_editar, "Filtros", 0x33FFFFFF) { elegirFiltro() }, LinearLayout.LayoutParams(0, -2, 1f))
-            botones.addView(boton(R.drawable.ic_girar, "Girar", 0x33FFFFFF) {
+
+            fila.addView(boton(R.drawable.ic_girar, "Girar", 0x33FFFFFF) {
                 camara?.switchCamera(null); frontal = !frontal; ponerVistas() }, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        botones.addView(boton(R.drawable.ic_llamada, "Colgar", 0xFFFF3B30.toInt()) { colgar() }, LinearLayout.LayoutParams(0, -2, 1f))
+        if(video) {
+            val opciones=LinearLayout(this).apply { gravity=Gravity.CENTER; setPadding(0,Ui.dp(context,10),0,0) }
+            calidadBoton=Ui.texto(this,"Calidad · HD / 4K  ›",14f,Ui.NEGRO,true).apply { gravity=Gravity.CENTER; background=Ui.fondo(Ui.ROSA,Ui.dp(context,16).toFloat()); setPadding(8,12,8,12); setOnClickListener { elegirCalidad() } }
+            opciones.addView(calidadBoton,LinearLayout.LayoutParams(0,Ui.dp(this,44),1f))
+            opciones.addView(Ui.texto(this,"Filtros",14f,Ui.TEXTO,true).apply { gravity=Gravity.CENTER; setOnClickListener { elegirFiltro() } },LinearLayout.LayoutParams(0,Ui.dp(this,44),1f))
+            botones.addView(opciones,LinearLayout.LayoutParams(-1,-2))
+        }
+        botones.addView(boton(R.drawable.ic_llamada, "Colgar", 0xFFFF3B30.toInt(),tam=56) { colgar() }, LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(this@LlamadaActivity,10) })
     }
 
     // ---------- 🎨 Filtros de cámara ----------
     private lateinit var tiraFiltros: android.widget.HorizontalScrollView
-    private fun elegirFiltro() {
-        if (tiraFiltros.visibility == View.VISIBLE) { tiraFiltros.animate().alpha(0f).translationY(30f).setDuration(160).withEndAction { tiraFiltros.visibility = View.GONE }.start(); return }
-        val fila = LinearLayout(this)
-        FiltroVideo.NOMBRES.forEachIndexed { i, nombre ->
-            val elegido = filtro.modo == i
-            fila.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(Ui.dp(context, 6), 0, Ui.dp(context, 6), 0)
-                addView(Ui.texto(context, FiltroVideo.EMOJIS[i], 24f, Color.WHITE).apply {
-                    gravity = Gravity.CENTER
-                    background = Ui.fondo(0x66000000, Ui.dp(context, 28).toFloat()).apply { setStroke(Ui.dp(context, if (elegido) 3 else 1), if (elegido) Color.WHITE else 0x55FFFFFF) }
-                }, LinearLayout.LayoutParams(Ui.dp(this@LlamadaActivity, 56), Ui.dp(this@LlamadaActivity, 56)))
-                addView(Ui.texto(context, nombre, 11f, Color.WHITE, elegido).apply { gravity = Gravity.CENTER; maxLines = 1; setPadding(0, Ui.dp(context, 4), 0, 0) },
-                    LinearLayout.LayoutParams(Ui.dp(this@LlamadaActivity, 72), -2))
-                setOnClickListener { filtro.modo = i; tiraFiltros.visibility = View.GONE; elegirFiltro() }
-            })
+    private fun elegirCalidad() {
+        CalidadLlamada.elegir(this,calidadElegida) { h ->
+            val cam=camara ?: run { Ui.aviso(this,"Espera a que se inicie la cámara"); return@elegir }
+            val f=CalidadLlamada.formato(this,frontal,h)
+            if(f==null) { Ui.aviso(this,"Formato no disponible"); return@elegir }
+            try {
+                cam.changeCaptureFormat(f.first,f.second,30)
+                calidadElegida=h
+                if(::calidadBoton.isInitialized) calidadBoton.text="Calidad · "+f.second+"p  ›"
+                pc?.senders?.filter { it.track() is VideoTrack }?.forEach { e ->
+                    val p=e.parameters
+                    p.encodings.forEach { it.maxBitrateBps=if(h==2160) 16_000_000 else if(h==1080) 6_000_000 else 3_000_000; it.minBitrateBps=100_000 }
+                    e.parameters=p
+                }
+                Ui.aviso(this,"Captura solicitada: "+f.first+" × "+f.second)
+            } catch(_:Exception) { Ui.aviso(this,"No se pudo cambiar la calidad") }
         }
-        tiraFiltros.removeAllViews(); tiraFiltros.addView(fila)
-        tiraFiltros.alpha = 0f; tiraFiltros.translationY = 30f; tiraFiltros.visibility = View.VISIBLE
-        tiraFiltros.animate().alpha(1f).translationY(0f).setDuration(200).start()
+    }
+    private fun elegirFiltro() {
+        val d=android.app.Dialog(this)
+        val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; background=Ui.fondo(Ui.PANEL,Ui.dp(context,24).toFloat()); setPadding(Ui.dp(context,16),Ui.dp(context,16),Ui.dp(context,16),Ui.dp(context,20)) }
+        root.addView(Ui.texto(this,"Filtros de vídeo",22f,Ui.TEXTO,true))
+        root.addView(Ui.texto(this,"Los cambios se aplican en directo a tu cámara.",13f,Ui.GRIS))
+        val tabs=LinearLayout(this)
+        val grid=android.widget.GridLayout(this).apply { columnCount=3 }
+        val scroll=android.widget.ScrollView(this).apply { addView(grid) }
+        fun mostrar(ids:List<Int>) {
+            grid.removeAllViews()
+            ids.forEach { i ->
+                val selected=filtro.modo==i
+                val tile=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER; background=Ui.fondo(if(selected) Ui.ROSA else Ui.PANEL2,Ui.dp(context,14).toFloat()); setPadding(4,8,4,8) }
+                tile.addView(Ui.texto(this,FiltroVideo.EMOJIS[i],24f,if(selected) Ui.NEGRO else Ui.TEXTO))
+                tile.addView(Ui.texto(this,FiltroVideo.NOMBRES[i],12f,if(selected) Ui.NEGRO else Ui.TEXTO,true).apply { gravity=Gravity.CENTER })
+                grid.addView(tile,android.widget.GridLayout.LayoutParams().apply { width=(resources.displayMetrics.widthPixels-Ui.dp(this@LlamadaActivity,64))/3; height=Ui.dp(this@LlamadaActivity,76); setMargins(3,3,3,3) })
+                tile.setOnClickListener { filtro.modo=i; mostrar(ids) }
+            }
+        }
+        listOf("Color" to listOf(0,1,2,3,13,14,16,17,18),"Efectos" to listOf(0,4,5,6,7,8,9,10,15),"Luz" to listOf(0,11,12)).forEach { (label,ids) ->
+            tabs.addView(Ui.texto(this,label,15f,Ui.TEXTO,true).apply { gravity=Gravity.CENTER; setOnClickListener { mostrar(ids) } },LinearLayout.LayoutParams(0,Ui.dp(this,44),1f))
+        }
+        root.addView(tabs); root.addView(scroll,LinearLayout.LayoutParams(-1,Ui.dp(this,245)))
+        mostrar(listOf(0,1,2,3,13,14,16,17,18))
+        val nivel=Ui.texto(this,"Intensidad · "+(filtro.intensidad*100).toInt()+"%",14f,Ui.TEXTO,true)
+        root.addView(nivel)
+        root.addView(android.widget.SeekBar(this).apply { max=100; progress=(filtro.intensidad*100).toInt(); setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s:android.widget.SeekBar?,p:Int,user:Boolean) { filtro.intensidad=p/100f; nivel.text="Intensidad · "+p+"%" }
+            override fun onStartTrackingTouch(s:android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(s:android.widget.SeekBar?) {}
+        }) })
+        root.addView(Ui.boton(this,"Listo") { d.dismiss() })
+        d.setContentView(root); d.window?.setBackgroundDrawableResource(android.R.color.transparent); d.show()
+        d.window?.setLayout(-1,-2); d.window?.setGravity(Gravity.BOTTOM); d.window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
     }
 
     // ---------- 🔔 Timbre ----------
@@ -461,6 +510,7 @@ class LlamadaActivity : Activity() {
         pc?.close(); pc?.dispose(); fabrica?.dispose()
         lejos.release(); cerca.release(); egl?.release()
         ponerAltavoz(false); audio.mode = AudioManager.MODE_NORMAL
+        ServicioMusica.enLlamada = false
         super.onDestroy()
     }
 

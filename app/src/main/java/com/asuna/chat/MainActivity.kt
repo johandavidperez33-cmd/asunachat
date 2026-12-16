@@ -17,7 +17,7 @@ import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Pantalla principal: pestañas Chats y Estados. */
+/** Pantalla principal de AsunaChat. */
 class MainActivity : Activity() {
     private lateinit var lista: LinearLayout
     private lateinit var historias: LinearLayout
@@ -33,13 +33,22 @@ class MainActivity : Activity() {
     private val seleccion = mutableSetOf<Int>()
     private var verArchivados = false
     private val prefs by lazy { getSharedPreferences("asunachat", MODE_PRIVATE) }
+    private lateinit var contadorSolicitudes: TextView
+    private var consultaSolicitudes = 0
     private var pestana = 0
+    private lateinit var musica: PanelMusica
+    private lateinit var secciones: ScrollView
+    private val orden = listOf(0, 3, 1, 2, 4)
     private lateinit var botonesEstado: LinearLayout
     private var ultimosChats = JSONArray()
     private var ultimasHistorias = JSONArray()
     private val oyente: (JSONObject) -> Unit = { e ->
         when (e.optString("tipo")) {
-            "mensaje", "leido", "fuera", "borrado", "presencia", "hola", "aprobado" -> cargarChats()
+            "mensaje", "leido", "entregado", "fuera", "editado", "borrado", "presencia", "hola", "aprobado" -> cargarChats()
+            "solicitud_mensaje" -> runOnUiThread {
+                Ui.aviso(this, "Tienes una nueva solicitud de mensaje")
+                actualizarSolicitudes()
+            }
             "instantanea" -> cargarInstantaneas()
             "estado" -> cargarHistorias()
         }
@@ -76,14 +85,15 @@ class MainActivity : Activity() {
         }
 
         // Fondo oscuro con manchas suaves (estilo vidrio)
-        raiz = FrameLayout(this).apply { background = resources.getDrawable(R.drawable.fondo_inicio, theme) }
+        raiz = FrameLayout(this).apply { if(Api.prefs.contains("color.FONDO")) setBackgroundColor(Ui.FONDO) else background = resources.getDrawable(R.drawable.fondo_inicio, theme) }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val barra = Ui.fila(this).apply { setPadding(Ui.dp(context, 18), Ui.dp(context, 18), Ui.dp(context, 14), Ui.dp(context, 8)) }
-        barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { letterSpacing = -0.02f; maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
+        val barra = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 10), Ui.dp(context, 8)) }
+        barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { typeface = if (Build.VERSION.SDK_INT >= 28) android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, 600, false) else android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD); letterSpacing = -0.056f; maxLines = 1; setAutoSizeTextTypeUniformWithConfiguration(14,26,1,android.util.TypedValue.COMPLEX_UNIT_SP); setOnClickListener { toqueBoveda() } }, LinearLayout.LayoutParams(0, -2, 1f))
         barra.addView(FrameLayout(this).apply {
             background = vidrio(Ui.dp(context, 20).toFloat())
-            addView(Ui.icono(context, R.drawable.ic_refrescar, Color.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-            setOnClickListener { Actualizador.revisar(this@MainActivity, true) }
+            addView(Ui.icono(context, R.drawable.ic_asuna_browser, Ui.TEXTO, 24), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            contentDescription = "Asuna Browser"
+            setOnClickListener { startActivity(Intent(this@MainActivity, AsunaBrowserActivity::class.java)) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
         // 👑 Panel del owner: solo se ve en la cuenta del creador
         botonOwner = FrameLayout(this).apply {
@@ -101,9 +111,8 @@ class MainActivity : Activity() {
         // 👤 Mi foto arriba a la derecha, con el chulito azul de verificado en la esquina (si mi cuenta lo tiene)
         barra.addView(FrameLayout(this).apply {
             clipChildren = false
-            addView(Ui.avatar(context, 40, yo.optString("nombre"), yo.optString("foto").ifEmpty { null }).apply {
-                setOnClickListener { startActivity(Intent(this@MainActivity, PerfilActivity::class.java)) }
-            }, FrameLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40), Gravity.TOP or Gravity.START))
+            marcoAvatar = this
+            pintarAvatar(yo)
             insigniaYo = android.widget.ImageView(context).apply {
                 setImageResource(R.drawable.ic_verificado); visibility = if (yo.optBoolean("verificado")) View.VISIBLE else View.GONE
                 setOnClickListener { Ui.aviso(this@MainActivity, "✔️ Cuenta verificada · 👑 Creador de AsunaChat") }
@@ -127,27 +136,37 @@ class MainActivity : Activity() {
         accionSel(R.drawable.ic_silenciar, "Silenciar notificaciones") { alternar("silenciadosChats") }
         accionSel(R.drawable.ic_leido, "Marcar como leído") { marcarLeidos() }
         accionSel(R.drawable.ic_archivo, "Archivar / desarchivar") { alternar("archivados") }
+        barraSel.addView(Ui.texto(this, "🔒", 22f).apply { setOnClickListener { if (Api.yo.optBoolean("creador")) { val s = chatsBoveda().toMutableSet(); s.addAll(seleccion.map { it.toString() }); prefs.edit().putStringSet(claveBoveda(), s).apply(); salirSeleccion(); pintarHistorias() } }; visibility = if (Api.yo.optBoolean("creador")) View.VISIBLE else View.GONE })
         accionSel(R.drawable.ic_borrar, "Borrar / salir") { borrarSeleccion() }
         col.addView(barraSel, 0)
+        val mini = MiniMusica(this) { elegirPestana(4) }
+        col.addView(mini)
         // 📸 Historias arriba, en fila
         historias = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(Ui.dp(context, 10), Ui.dp(context, 4), Ui.dp(context, 10), Ui.dp(context, 8)) }
         val contenido = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         filaHistorias = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(historias) }
         contenido.addView(filaHistorias)
-        lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 4), Ui.dp(context, 12), Ui.dp(context, 120)) }
+        lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 4), Ui.dp(context, 12), Ui.dp(context, 72)) }
         contenido.addView(lista)
-        col.addView(ScrollView(this).apply { addView(contenido); isVerticalScrollBarEnabled = false }, LinearLayout.LayoutParams(-1, 0, 1f))
-        raiz.addView(col)
-
-        // Barra de abajo de vidrio: Mensajes · Estados · + · Llamadas · Grupos
+        secciones = ScrollView(this).apply { addView(contenido); isVerticalScrollBarEnabled = false }
+        musica = PanelMusica(this, mini)
+        col.addView(musica, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(secciones, LinearLayout.LayoutParams(-1, 0, 1f))
+        raiz.addView(col,FrameLayout.LayoutParams(-1,-1).apply { bottomMargin=Ui.dp(this@MainActivity,84) })
+        // Barra inferior
         val dock = LinearLayout(this).apply {
+            contentDescription="Navegación principal"
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = vidrio(Ui.dp(context, 28).toFloat(), 0x2EFFFFFF); elevation = 6f
+            clipChildren = false; clipToPadding = false
+            background = Ui.fondo(androidx.core.graphics.ColorUtils.setAlphaComponent(Ui.PANEL2,255), Ui.dp(context, 30).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x35FFFFFF) }; elevation = Ui.dp(context, 14).toFloat()
+            setPadding(Ui.dp(context, 6), Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 4))
         }
-        val nombres = listOf(Triple(R.drawable.ic_chat, "Mensajes", 0), Triple(R.drawable.ic_estados, "Estados", 1), null,
-            Triple(R.drawable.ic_llamada, "Llamadas", 2), Triple(R.drawable.ic_grupo, "Grupos", 3))
-        for (n in nombres) {
-            if (n == null) { dock.addView(View(this), LinearLayout.LayoutParams(Ui.dp(this, 70), 1)); continue }
+        val nombres = listOf(Triple(R.drawable.ic_chat, "Chats", 0), Triple(R.drawable.ic_grupo, "Grupos", 3),
+            Triple(R.drawable.ic_estados, "Estados", 1), Triple(R.drawable.ic_llamada, "Llamadas", 2),
+            Triple(R.drawable.ic_musica, "Música", 4),
+            Triple(R.drawable.ic_red, "Red", 5))
+        for ((posicion, n) in nombres.withIndex()) {
+            if (posicion == 3) dock.addView(View(this), LinearLayout.LayoutParams(Ui.dp(this, 48), -1))
             val (ic, t, idx) = n
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
@@ -158,40 +177,75 @@ class MainActivity : Activity() {
                 })
                 addView(Ui.texto(context, t, 10f, Ui.GRIS).apply {
                     gravity = Gravity.CENTER; maxLines = 1; includeFontPadding = false
+                    setAutoSizeTextTypeUniformWithConfiguration(7,10,1,android.util.TypedValue.COMPLEX_UNIT_SP)
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, 3) }
                 })
-                setOnClickListener { elegirPestana(idx) }
+                contentDescription = t
+                setOnClickListener {
+                    if (idx in orden) elegirPestana(idx)
+                    else { animate().scaleX(1.15f).scaleY(1.15f).setDuration(100).withEndAction { animate().scaleX(1f).scaleY(1f).setDuration(120).start() }.start(); startActivity(Intent(this@MainActivity, EspaciosActivity::class.java).putExtra("tipo",t)) }
+                }
             }
-            pestanas.add(item)
+            if (idx in orden) pestanas.add(item)
             dock.addView(item, LinearLayout.LayoutParams(0, -1, 1f))
         }
-        raiz.addView(dock, FrameLayout.LayoutParams(-1, Ui.dp(this, 56), Gravity.BOTTOM).apply {
+        raiz.addView(dock, FrameLayout.LayoutParams(-1, Ui.dp(this, 60), Gravity.BOTTOM).apply {
             setMargins(Ui.dp(this@MainActivity, 14), 0, Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 16)) })
         // + grande en el medio, sobresale de la barra
         botonMas = FrameLayout(this).apply {
-            background = Ui.fondo(0xFFF7F7F7.toInt(), Ui.dp(context, 31).toFloat()); elevation = 14f
-            iconoMas = Ui.icono(context, R.drawable.ic_mas, Ui.NEGRO, 30)
+            background = Ui.fondo(0xFFF7F7F7.toInt(), Ui.dp(context, 22).toFloat()); elevation = Ui.dp(context, 20).toFloat()
+            iconoMas = Ui.icono(context, R.drawable.ic_mas, Ui.NEGRO, 24)
             addView(iconoMas, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             setOnClickListener { if (abanico == null) abrirAbanico() else cerrarAbanico() }
         }
-        raiz.addView(botonMas, FrameLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = Ui.dp(this@MainActivity, 38) })
-        // ✨ Asuna IA: píldora con borde RGB que gira, encima de "Grupos"
-        val ia = BotonRGB(this).also { botonIA = it }.apply {
-            addView(Ui.fila(context).apply {
-                gravity = Gravity.CENTER; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 14), 0)
-                addView(Ui.icono(context, R.drawable.ic_ia, Color.WHITE, 16).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 16), Ui.dp(context, 16)) })
-                addView(Ui.texto(context, "Asuna IA", 13f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 6), 0, 0, 0) })
-            }, FrameLayout.LayoutParams(-2, -1))
-            setOnClickListener {
+        raiz.addView(botonMas, FrameLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = Ui.dp(this@MainActivity, 24) })
+        fun lateral(nombre: String, icono: Int, lado: Int, abrir: () -> Unit): BotonRGB {
+            val boton = BotonRGB(this).apply {
+                contentDescription = nombre
+                addView(Ui.fila(context).apply {
+                    gravity = Gravity.CENTER
+                    val pad = Ui.dp(context, 5)
+                    setPadding(pad,0,pad,0)
+                    addView(Ui.icono(context, icono, Color.WHITE, 16), LinearLayout.LayoutParams(Ui.dp(context,16),Ui.dp(context,16)))
+                    addView(Ui.texto(context,nombre,13f,Color.WHITE,true).apply {
+                        gravity = Gravity.CENTER
+                        maxLines = 1
+                        setAutoSizeTextTypeUniformWithConfiguration(8,13,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                    },LinearLayout.LayoutParams(0,-1,1f))
+                },FrameLayout.LayoutParams(-1,-1))
+                setOnClickListener { abrir() }
+            }
+            val ancho = minOf(Ui.dp(this,136), (resources.displayMetrics.widthPixels - Ui.dp(this,82))/2)
+            raiz.addView(boton,FrameLayout.LayoutParams(ancho,Ui.dp(this,52),Gravity.BOTTOM or lado).apply {
+                setMargins(Ui.dp(this@MainActivity,6),0,Ui.dp(this@MainActivity,6),Ui.dp(this@MainActivity,81))
+            })
+            return boton
+        }
+        botonSolicitudes = FrameLayout(this).apply {
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 20f))
+            contentDescription = "Solicitudes de mensajes"
+            addView(Ui.icono(context, R.drawable.ic_chat, Ui.TEXTO, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            setOnClickListener { solicitudesMensajes() }
+        }
+        barra.addView(botonSolicitudes, barra.indexOfChild(marcoAvatar), LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { marginEnd = Ui.dp(this@MainActivity, 6) })
+        contadorSolicitudes = Ui.texto(this,"",11f,Color.WHITE,true).apply {
+            gravity = Gravity.CENTER
+            background = Ui.fondo(Ui.TEXTO,Ui.dp(context,12f))
+            setTextColor(Ui.FONDO)
+            minimumWidth = Ui.dp(context,20)
+            setPadding(Ui.dp(context,3),0,Ui.dp(context,3),0)
+            visibility = View.GONE
+        }
+        botonSolicitudes.addView(contadorSolicitudes,FrameLayout.LayoutParams(-2,Ui.dp(this,20),Gravity.TOP or Gravity.END).apply {
+            topMargin = Ui.dp(this@MainActivity, 1); marginEnd = Ui.dp(this@MainActivity, 1)
+        })
+        botonIA = lateral("Asuna IA",R.drawable.ic_ia,Gravity.END) {
                 // ✨ Abre el chat con Asuna IA (un contacto más que contesta con inteligencia artificial)
-                if (Api.esLocal) { Ui.aviso(this@MainActivity, "Asuna IA solo funciona con el servidor de verdad"); return@setOnClickListener }
+                if (Api.esLocal) { Ui.aviso(this@MainActivity, "Asuna IA solo funciona con el servidor de verdad"); return@lateral }
                 enFondo({ Api.post("/api/privado", "usuario" to "asunaia") }) { r ->
                     startActivity(Intent(this@MainActivity, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id"))) }
-            }
         }
-        raiz.addView(ia, FrameLayout.LayoutParams(-2, Ui.dp(this, 52), Gravity.BOTTOM or Gravity.END).apply {
-            rightMargin = Ui.dp(this@MainActivity, 10); bottomMargin = Ui.dp(this@MainActivity, 76) })
         // 📸 Instantáneas: pila de fotitos (como Instagram). Toca = verlas; sin ninguna = tomar una
         pila = PilaInstantaneas(this).apply {
             setOnClickListener { startActivity(Intent(this@MainActivity, InstantaneasActivity::class.java).putExtra("camara", pilaVacia)) }
@@ -218,21 +272,46 @@ class MainActivity : Activity() {
         setContentView(raiz)
         Eventos.iniciar(this)
         Eventos.escuchar(oyente)
+        CacheEstados.gestionar(applicationContext, false) {}
         Actualizador.revisar(this)
         App.enviarFallo(this)
     }
 
-    override fun onPause() { super.onPause(); reintento.removeCallbacks(reintentar) }
-    override fun onResume() { super.onResume(); if (Api.hayCuenta()) {
+    override fun onPause() { listaActiva = false; pausaRecarga.removeCallbacks(recargaChats); recargaProgramada = false; if (::musica.isInitialized) musica.cerrarVideo(); super.onPause(); reintento.removeCallbacks(reintentar) }
+    override fun onResume() { super.onResume(); if(Acceso.bloqueada(this)) return; listaActiva = true; if (Api.hayCuenta()) {
         if (ultimosChats.length() == 0) try {
             cache.getString("chats", null)?.let { ultimosChats = JSONArray(it) }
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
             pintarLista(); pintarHistorias(ultimasHistorias)
         } catch (_: Exception) {}
-        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar(); revisarTelefono(); actualizarYo() } }
+        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar(); if (Api.esLocal || Api.hayRed()) { actualizarSolicitudes(); revisarTelefono(); actualizarYo() }; abrirSolicitudesNotificacion() } }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        abrirSolicitudesNotificacion()
+    }
+
+    private fun abrirSolicitudesNotificacion() {
+        if (!Api.hayCuenta() || !::contadorSolicitudes.isInitialized || !intent.getBooleanExtra("abrirSolicitudes", false)) return
+        intent.removeExtra("abrirSolicitudes")
+        solicitudesMensajes()
+    }
 
     // 📱 Las cuentas viejas (sin número) deben poner su teléfono, como en WhatsApp
     private var pidiendoTelefono = false
+    private var marcoAvatar: FrameLayout? = null
+    private var claveAvatar = ""
+    private fun pintarAvatar(yo: JSONObject) {
+        val marco = marcoAvatar ?: return
+        val clave = yo.optString("nombre") + "/" + yo.optString("foto")
+        if (clave == claveAvatar) return
+        if (claveAvatar.isNotEmpty()) marco.removeViewAt(0)
+        claveAvatar = clave
+        marco.addView(Ui.avatar(this, 40, yo.optString("nombre"), yo.optString("foto").takeUnless { yo.isNull("foto") || it.isBlank() }).apply {
+            setOnClickListener { startActivity(Intent(this@MainActivity, PerfilActivity::class.java)) }
+        }, 0, FrameLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40), Gravity.TOP or Gravity.START))
+    }
     private var insigniaYo: android.widget.ImageView? = null
     private var botonOwner: View? = null
     /** Trae mis datos del servidor (por si me verificaron) y muestra u oculta el chulito de arriba. */
@@ -240,7 +319,7 @@ class MainActivity : Activity() {
         val yo = try { Api.get("/api/yo").getJSONObject("yo") } catch (_: Exception) { return@Thread }
         runOnUiThread { if (isFinishing) return@runOnUiThread
             if (yo.optString("telefono").isEmpty()) Api.prefs.getString("miTelefono", null)?.let { yo.put("telefono", it) }
-            Api.yo = yo; insigniaYo?.visibility = if (yo.optBoolean("verificado")) View.VISIBLE else View.GONE
+            Api.yo = yo; pintarAvatar(yo); insigniaYo?.visibility = if (yo.optBoolean("verificado")) View.VISIBLE else View.GONE
             botonOwner?.visibility = if (yo.optBoolean("creador")) View.VISIBLE else View.GONE }
     }.start()
     private fun revisarTelefono() {
@@ -280,23 +359,28 @@ class MainActivity : Activity() {
             }.start()
         }).setCancelable(false)
     }
-    override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente) }
+    override fun onDestroy() { listaActiva = false; pausaRecarga.removeCallbacksAndMessages(null); reintento.removeCallbacksAndMessages(null); Eventos.dejar(oyente); super.onDestroy() }
 
-    private fun cargar() { cargarHistorias(); cargarChats(); cargarInstantaneas() }
+    private fun cargar() {
+        if (!Api.esLocal && !Api.hayRed()) { reintento.removeCallbacks(reintentar); reintento.postDelayed(reintentar, 3000); return }
+        cargarHistorias(); cargarChats(); cargarInstantaneas()
+    }
     // 📦 Caché: si el servidor se apaga (al actualizarlo), se siguen viendo los chats y se reintenta solo
     private val cache get() = getSharedPreferences("asunachat_cache", MODE_PRIVATE)
     private var bandaCaida: TextView? = null
     private val reintento = android.os.Handler(android.os.Looper.getMainLooper())
-    private val reintentar = Runnable { if (Api.hayCuenta()) cargar() }
+    private val reintentar = Runnable { if (listaActiva && Api.hayCuenta()) cargar() }
 
     private fun servidorCaido() {
+        if (!listaActiva || isFinishing || isDestroyed) return
         if (bandaCaida == null) bandaCaida = TextView(this).apply {
-            text = "⟳  Reconectando con el servidor…"; setTextColor(0xFFFFFFFF.toInt()); textSize = 13f; gravity = android.view.Gravity.CENTER
+            text = if (Api.hayRed()) "⟳  Reconectando con el servidor…" else "Sin conexión · Chats guardados"; setTextColor(0xFFFFFFFF.toInt()); textSize = 13f; gravity = android.view.Gravity.CENTER
             setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7), Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7))
             background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = Ui.dp(this@MainActivity, 20).toFloat(); setColor(0xE6202024.toInt()); setStroke(Ui.dp(this@MainActivity, 1), 0x40FFFFFF) }
             elevation = 30f
             (window.decorView as android.widget.FrameLayout).addView(this, android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL).apply { topMargin = Ui.dp(this@MainActivity, 86) })
         }
+        bandaCaida?.text = if (Api.hayRed()) "⟳  Reconectando con el servidor…" else "Sin conexión · Chats guardados"
         bandaCaida?.visibility = android.view.View.VISIBLE
         reintento.removeCallbacks(reintentar); reintento.postDelayed(reintentar, 3000)
     }
@@ -304,24 +388,41 @@ class MainActivity : Activity() {
 
     // ⚡ Muchos avisos seguidos (mensajes, "en línea"…) se juntan en UNA sola recarga: la app no se traba
     private val pausaRecarga = android.os.Handler(android.os.Looper.getMainLooper())
-    private val recargaChats = Runnable { cargarChatsYa() }
+    private var listaActiva = false
+    private var recargaProgramada = false
+    private val recargaChats = Runnable { recargaProgramada = false; if (listaActiva) cargarChatsYa() }
     private var cargandoChats = false
     private var otraVezChats = false
-    private fun cargarChats() { pausaRecarga.removeCallbacks(recargaChats); pausaRecarga.postDelayed(recargaChats, 250) }
+    private fun cargarChats() {
+        // Reunir eventos sin aplazar la actualización con cada nuevo mensaje.
+        if (!listaActiva || recargaProgramada) return
+        recargaProgramada = true
+        pausaRecarga.postDelayed(recargaChats, 80)
+    }
     private fun cargarChatsYa() {
         if (cargandoChats) { otraVezChats = true; return }   // ya va una en camino: al terminar se hace otra
         cargandoChats = true
         enFondo({ try { Api.get("/api/chats").getJSONArray("chats") } finally { runOnUiThread { cargandoChats = false; if (otraVezChats) { otraVezChats = false; cargarChats() } } } }, ::servidorCaido) {
-            servidorVolvio(); cache.edit().putString("chats", it.toString()).apply()
-            ultimosChats = it; pintarLista(); pintarHistorias()
+            if (!listaActiva || isFinishing || isDestroyed) return@enFondo
+            servidorVolvio()
+            val datos = it.toString()
+            if (datos != ultimosChats.toString()) {
+                cache.edit().putString("chats", datos).apply()
+                ultimosChats = it
+                if (pestana == 0 || pestana == 3) pintarLista()
+                if (pestana == 0) pintarHistorias()
+            }
         }
     }
     private fun cargarHistorias(): Unit = enFondo({ Api.get("/api/estados").getJSONArray("estados") }, ::servidorCaido) {
-        servidorVolvio(); cache.edit().putString("estados", it.toString()).apply()
-        ultimasHistorias = it; pintarHistorias(it); if (pestana == 1) pintarLista()
-        // ⬇️ Los estados que todavía no has visto se van bajando solos (para que abran al instante)
-        for (i in 0 until it.length()) it.getJSONObject(i).optJSONArray("estados")?.let { e -> for (k in 0 until e.length()) e.getJSONObject(k).let { x ->
-            if (!x.optBoolean("visto") && !x.isNull("foto") && x.optString("foto").isNotEmpty()) Imagenes.precargar(x.optString("foto"), 1600) } }
+        if (!listaActiva || isFinishing || isDestroyed) return@enFondo
+        servidorVolvio()
+        val datos = it.toString()
+        if (datos != ultimasHistorias.toString()) {
+            cache.edit().putString("estados", datos).apply()
+            ultimasHistorias = it; pintarHistorias(it); if (pestana == 1) pintarLista()
+            CacheEstados.anticipar(applicationContext,it)
+        }
     }
 
     /** Vidrio: blanco muy transparente con borde claro. */
@@ -331,10 +432,22 @@ class MainActivity : Activity() {
 
     private fun elegirPestana(i: Int, cargarAhora: Boolean = true) {
         pestana = i; verArchivados = false
+        (secciones.layoutParams as LinearLayout.LayoutParams).let { lp -> lp.bottomMargin = Ui.dp(this, 0); secciones.layoutParams = lp }
+        lista.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 72))
+        musica.visibility = if (i == 4) View.VISIBLE else View.GONE
+        if (i == 4) musica.abrir() else musica.cerrarVideo()
+        secciones.visibility = if (i == 4) View.GONE else View.VISIBLE
+        botonMas.visibility = View.VISIBLE
+        botonIA.visibility = secciones.visibility
+        botonSolicitudes.visibility = secciones.visibility
+
         pestanas.forEachIndexed { k, v ->
-            val color = if (k == i) Color.WHITE else Ui.GRIS
+            val elegido = orden[k] == i
+            v.animate().cancel()
+            v.animate().scaleX(if (elegido) 1.15f else 1f).scaleY(if (elegido) 1.15f else 1f).setDuration(180).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            val color = if (elegido) Ui.ROSA else Ui.GRIS
             (v.getChildAt(0) as android.widget.ImageView).setColorFilter(color)
-            (v.getChildAt(1) as TextView).apply { setTextColor(color); setTypeface(null, if (k == i) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL) }
+            (v.getChildAt(1) as TextView).apply { setTextColor(color); setTypeface(null, if (orden[k] == i) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL) }
         }
         filaHistorias.visibility = if (i == 0) View.VISIBLE else View.GONE
         botonesEstado.visibility = if (i == 1) View.VISIBLE else View.GONE; botonesEstado.alpha = 1f
@@ -342,6 +455,7 @@ class MainActivity : Activity() {
     }
 
     private fun pintarLista() {
+        if (pestana == 4) return
         when (pestana) {
             1 -> pintarEstados()
             2 -> pintarLlamadas()
@@ -352,35 +466,57 @@ class MainActivity : Activity() {
         // ✨ Las tarjetas entran una tras otra al cambiar de pestaña
         if (pestana != pestanaAnimada) {
             pestanaAnimada = pestana
-            for (i in 0 until lista.childCount) lista.getChildAt(i).apply {
+            for (i in 0 until minOf(lista.childCount, 8)) lista.getChildAt(i).apply {
                 alpha = 0f; translationY = Ui.dp(context, 14).toFloat()
-                animate().alpha(1f).translationY(0f).setStartDelay(minOf(i, 10) * 35L).setDuration(240).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+                animate().alpha(1f).translationY(0f).setStartDelay(i * 18L).setDuration(190).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
             }
         }
     }
     private var pestanaAnimada = -1
 
     // 👉 Deslizar de lado para cambiar entre Mensajes, Estados, Llamadas y Grupos
-    private val gestos by lazy { android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
-        override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, vx: Float, vy: Float): Boolean {
-            if (e1 == null || abanico != null || seleccion.isNotEmpty()) return false
-            val r = android.graphics.Rect(); filaHistorias.getGlobalVisibleRect(r)
-            if (r.contains(e1.rawX.toInt(), e1.rawY.toInt())) return false
-            val dx = e2.rawX - e1.rawX; val dy = e2.rawY - e1.rawY
-            if (Math.abs(dx) < Ui.dp(this@MainActivity, 80) || Math.abs(dx) < Math.abs(dy) * 1.6f || Math.abs(vx) < 600) return false
-            val nueva = (pestana + if (dx < 0) 1 else -1).coerceIn(0, 3)
-            if (nueva == pestana) return false
-            val dir = if (dx < 0) 1 else -1
-            lista.animate().translationX(-dir * Ui.dp(this@MainActivity, 60).toFloat()).alpha(0f).setDuration(110).withEndAction {
-                elegirPestana(nueva)
-                lista.translationX = dir * Ui.dp(this@MainActivity, 60).toFloat()
-                lista.animate().translationX(0f).alpha(1f).setDuration(200).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-            }.start()
-            return true
-        }
-    }) }
+    private var lateralX = 0f
+    private var lateralY = 0f
+    private var lateralActivo = false
+    private var lateralBloqueado = false
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        gestos.onTouchEvent(ev)
+        when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                lateralX = ev.rawX; lateralY = ev.rawY; lateralActivo = false
+                val r = android.graphics.Rect()
+                lateralBloqueado = pestana == 4 || abanico != null || seleccion.isNotEmpty() ||
+                    (filaHistorias.getGlobalVisibleRect(r) && r.contains(ev.rawX.toInt(), ev.rawY.toInt()))
+            }
+            android.view.MotionEvent.ACTION_POINTER_DOWN -> lateralBloqueado = true
+            android.view.MotionEvent.ACTION_MOVE -> if (!lateralBloqueado && !lateralActivo) {
+                val dx = kotlin.math.abs(ev.rawX - lateralX); val dy = kotlin.math.abs(ev.rawY - lateralY)
+                val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+                if (dy > slop && dy > dx) lateralBloqueado = true
+                else if (dx > slop * 2 && dx > dy * 1.5f) {
+                    lateralActivo = true
+                    val cancel = android.view.MotionEvent.obtain(ev)
+                    cancel.action = android.view.MotionEvent.ACTION_CANCEL
+                    super.dispatchTouchEvent(cancel); cancel.recycle()
+                }
+            }
+            android.view.MotionEvent.ACTION_UP -> if (lateralActivo) {
+                lateralActivo = false
+                val dx = ev.rawX - lateralX
+                if (!lateralBloqueado && kotlin.math.abs(dx) >= Ui.dp(this, 48)) {
+                    val nueva = orden[(orden.indexOf(pestana) + if (dx < 0) 1 else -1).coerceIn(0, orden.lastIndex)]
+                    if (nueva != pestana) {
+                        lista.animate().cancel()
+                        elegirPestana(nueva)
+                        lista.alpha = 1f
+                        lista.translationX = (if (dx < 0) 1 else -1) * Ui.dp(this, 32).toFloat()
+                        lista.animate().translationX(0f).setDuration(160).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+                    }
+                }
+                return true
+            }
+            android.view.MotionEvent.ACTION_CANCEL -> { lateralActivo = false; lateralBloqueado = true }
+        }
+        if (lateralActivo) return true
         return super.dispatchTouchEvent(ev)
     }
 
@@ -388,6 +524,7 @@ class MainActivity : Activity() {
     private fun pintarEstados() {
         lista.removeAllViews()
         val todos = (0 until ultimasHistorias.length()).map { ultimasHistorias.getJSONObject(it) }
+            .filter { it.optBoolean("mio") || it.optJSONObject("usuario")?.optInt("id") !in usuariosBoveda() }
         val mio = todos.firstOrNull { it.optBoolean("mio") }
         val yo = Api.yo
         lista.addView(filaEstado(yo.optString("nombre"), yo.optString("foto").ifEmpty { null }, "Mi estado",
@@ -419,6 +556,50 @@ class MainActivity : Activity() {
             }
         }
         if (todos.none { !it.optBoolean("mio") }) lista.addView(vacio("Nadie ha publicado estados hoy."))
+        val canales = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(context, 8), Ui.dp(context, 20), Ui.dp(context, 8), Ui.dp(context, 12))
+        }
+        lista.addView(canales)
+        fun abrirCanal(id: Int = 0) {
+            startActivity(Intent(this, EspaciosActivity::class.java).putExtra("tipo", "Difusión").putExtra("id", id))
+        }
+        val cabecera = Ui.fila(this)
+        cabecera.addView(Ui.texto(this, "Difusiones", 22f, Ui.TEXTO, true), LinearLayout.LayoutParams(0, -2, 1f))
+        cabecera.addView(Ui.icono(this, R.drawable.ic_mas, Ui.ROSA, 24).apply {
+            contentDescription = "Explorar o crear canales"
+            setOnClickListener { abrirCanal() }
+        }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)))
+        canales.addView(cabecera)
+        val contenidoCanales = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        canales.addView(contenidoCanales)
+        canales.addView(Ui.boton(this, "Explorar canales", false) { abrirCanal() })
+        if (!Api.esLocal) enFondo({
+            val a = Api.get("/api/espacios").getJSONArray("lista")
+            (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("tipo") == "Difusión" && !it.isNull("admin") }
+        }, {
+            if (canales.isAttachedToWindow) contenidoCanales.addView(Ui.texto(this, "No se pudieron cargar los canales", 13f, Ui.GRIS))
+        }) { seguidos ->
+            if (pestana != 1 || !canales.isAttachedToWindow) return@enFondo
+            contenidoCanales.removeAllViews()
+            if (seguidos.isEmpty()) contenidoCanales.addView(Ui.texto(this, "Sigue canales para ver sus publicaciones.", 14f, Ui.GRIS))
+            for (canal in seguidos) {
+                val nombre = canal.optString("nombre")
+                val fila = Ui.fila(this).apply {
+                    setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8))
+                    setOnClickListener { abrirCanal(canal.optInt("id")) }
+                }
+                fila.addView(Ui.avatar(this, 48, nombre, null))
+                fila.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(Ui.dp(context, 12), 0, 0, 0)
+                    addView(Ui.texto(context, nombre, 16f, Ui.TEXTO, true))
+                    addView(Ui.texto(context, "${canal.optInt("total")} seguidores", 13f, Ui.GRIS))
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                contenidoCanales.addView(fila)
+            }
+        }
+
     }
 
     /** 📋 Mis estados en lista: ver, editar texto, ocultar (privado) o eliminar cada uno. */
@@ -434,11 +615,11 @@ class MainActivity : Activity() {
                 clipToOutline = true; outlineProvider = android.view.ViewOutlineProvider.BACKGROUND }
             val f = e.optString("foto").takeIf { !e.isNull("foto") && it.isNotEmpty() }
             if (f != null) mini.addView(android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this, f, 200) }, FrameLayout.LayoutParams(-1, -1))
-            else mini.addView(Ui.texto(this, if (e.optJSONObject("musica") != null) "🎵" else e.optString("texto").take(12), 9f, Color.WHITE, true).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
+            else mini.addView(Ui.texto(this, if (e.optString("video").isNotBlank()) "▶" else if (e.optJSONObject("musica") != null) "🎵" else e.optString("texto").take(12), 9f, Color.WHITE, true).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
             fila.addView(mini, LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 62)))
             val vistas = e.optJSONArray("vistos")?.length() ?: 0
             fila.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 6), 0)
-                addView(Ui.texto(context, e.optString("texto").ifEmpty { e.optJSONObject("musica")?.let { "🎵 " + it.optString("titulo") } ?: if (f != null) "📷 Foto" else "Estado" }, 14.5f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                addView(Ui.texto(context, e.optString("texto").ifEmpty { e.optJSONObject("musica")?.let { "🎵 " + it.optString("titulo") } ?: if(e.optString("video").isNotBlank()) "Vídeo" else if (f != null) "📷 Foto" else "Estado" }, 14.5f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
                 addView(Ui.texto(context, Ui.haceCuanto(e.optLong("creado")) + " · 👁 $vistas" + if (e.optBoolean("oculto")) " · 🔒 Privado" else "", 12.5f, Ui.GRIS)) }, LinearLayout.LayoutParams(0, -2, 1f))
             fila.addView(Ui.icono(this, R.drawable.ic_puntos, Color.WHITE, 20), LinearLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22)))
             fila.setOnClickListener { d?.dismiss(); opcionesEstado(g, i) }
@@ -499,11 +680,41 @@ class MainActivity : Activity() {
                 val dur = l.optInt("duracion").let { if (it > 0) " · %d:%02d".format(it / 60, it % 60) else "" }
                 val sub = "$flecha ${if (l.optBoolean("video")) "Videollamada" else "Llamada"}${if (perdida) (if (l.optBoolean("saliente")) " sin respuesta" else " perdida") else dur}"
                 val t = tarjeta(o.optString("nombre"), o.optString("foto").ifEmpty { null }.takeIf { !o.isNull("foto") }, o.optString("nombre"), sub,
-                    Ui.horaCorta(l.optLong("creado")), 0) { Llamadas.llamar(this, o, l.optBoolean("video")) }
+                    Ui.horaCorta(l.optLong("creado")), 0) { detalleLlamada(l, o) }
                 if (perdida && !l.optBoolean("saliente")) ((t as LinearLayout).getChildAt(1) as LinearLayout).getChildAt(1).let { (it as TextView).setTextColor(0xFFFF6B6B.toInt()) }
                 lista.addView(t)
             }
         }
+    }
+
+    private fun detalleLlamada(l: JSONObject, o: JSONObject) {
+        val col = Ui.columna(this).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        col.addView(Ui.avatar(this, 72, o.optString("nombre"), o.optString("foto").ifEmpty { null }))
+        col.addView(Ui.texto(this, o.optString("nombre"), 21f, Color.WHITE, true))
+        val segundos = l.optInt("duracion")
+        val creado = l.optLong("creado")
+        val fecha = if (creado > 0) java.text.SimpleDateFormat("dd/MM/yyyy · HH:mm", java.util.Locale.getDefault()).format(java.util.Date(if (creado < 100000000000L) creado * 1000 else creado)) else "No disponible"
+        val datos = listOf("Tipo" to (if (l.optBoolean("video")) "Videollamada" else "Llamada de voz"),
+            "Dirección" to (if (l.optBoolean("saliente")) "Saliente" else "Entrante"),
+            "Estado" to l.optString("estado").replaceFirstChar { it.uppercase() },
+            "Fecha" to fecha, "Duración" to "%d:%02d".format(segundos / 60, segundos % 60))
+        for ((k,v) in datos) {
+            val fila = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 9), 0, Ui.dp(context, 9)) }
+            fila.addView(Ui.texto(this, k, 14f, Ui.GRIS), LinearLayout.LayoutParams(0, -2, 1f))
+            fila.addView(Ui.texto(this, v, 14f, Color.WHITE))
+            col.addView(fila)
+        }
+        var d: android.app.Dialog? = null
+        col.addView(Ui.boton(this, "Llamar", true) { d?.dismiss(); Llamadas.llamar(this, o, l.optBoolean("video")) })
+        col.addView(Ui.boton(this, "Enviar mensaje", false) {
+            d?.dismiss()
+            val usuario = o.optString("usuario")
+            if (usuario.isBlank()) { Ui.aviso(this, "Usuario no disponible"); return@boton }
+            enFondo({ Api.post("/api/privado", "usuario" to usuario) }) { r ->
+                startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
+            }
+        })
+        d = Ui.dialogo(this, "Información de llamada", col, null, "Cerrar")
     }
 
     /** Tarjeta de vidrio de una fila (chat o estado). */
@@ -527,22 +738,22 @@ class MainActivity : Activity() {
         medio.addView(Ui.texto(this, "", 15.5f, Color.WHITE, true).apply { text = titulo; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         medio.addView(Ui.texto(this, "", 13.5f, 0xFFC8C8C8.toInt()).apply { text = sub; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         f.addView(medio, LinearLayout.LayoutParams(0, -2, 1f))
-        val der = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
-        der.addView(Ui.texto(this, hora, 12f, 0xFFDDDDDD.toInt()))
-        if (enLinea == true) der.addView(Ui.texto(this, "en línea", 11.5f, 0xFF2ECC71.toInt()))
+        val der = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END; minimumWidth = Ui.dp(context, 76) }
+        der.addView(Ui.texto(this, hora, 12f, 0xFFDDDDDD.toInt()).apply { setSingleLine(true); gravity = Gravity.END }, LinearLayout.LayoutParams(-1, -2))
+        if (enLinea == true) der.addView(Ui.texto(this, "en línea", 11.5f, 0xFF2ECC71.toInt()).apply { setSingleLine(true); gravity = Gravity.END }, LinearLayout.LayoutParams(-1, -2))
         if (sinLeer > 0) der.addView(Ui.texto(this, "$sinLeer", 12f, Ui.NEGRO, true).apply {
             gravity = Gravity.CENTER; minWidth = Ui.dp(context, 22); background = Ui.fondo(Color.WHITE, Ui.dp(context, 11).toFloat())
             setPadding(Ui.dp(context, 6), Ui.dp(context, 1), Ui.dp(context, 6), Ui.dp(context, 1))
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(context, 4) }
         })
-        f.addView(der)
+        f.addView(der, LinearLayout.LayoutParams(-2, -2))
         return f
     }
 
     // ---------- 🪭 Abanico del + (como el de adjuntar) ----------
     private fun abrirAbanico() {
         if (abanico != null) return
-        val capa = FrameLayout(this).apply { setBackgroundColor(0x73000000.toInt()); alpha = 0f; isClickable = true; setOnClickListener { cerrarAbanico() } }
+        val capa = FrameLayout(this).apply { elevation = Ui.dp(context, 18).toFloat(); setBackgroundColor(0x73000000.toInt()); alpha = 0f; isClickable = true; setOnClickListener { cerrarAbanico() } }
         val pos = IntArray(2); botonMas.getLocationInWindow(pos); val rp = IntArray(2); raiz.getLocationInWindow(rp)
         val cx = pos[0] - rp[0] + botonMas.width / 2f; val cy = pos[1] - rp[1] + botonMas.height / 2f
         val radio = Ui.dp(this, 128).toFloat(); val tam = Ui.dp(this, 62)
@@ -551,12 +762,13 @@ class MainActivity : Activity() {
             Triple(R.drawable.ic_chatburbuja, "Nota") { editarNota() }, Triple(R.drawable.ic_link, "Unirme") { unirse() })
         ops.forEachIndexed { i, (ic, nombre, hacer) ->
             val ang = Math.toRadians(-160.0 + i * (140.0 / (ops.size - 1)))   // arco encima del +
-            val x = cx + radio * Math.cos(ang).toFloat(); val y = cy + radio * Math.sin(ang).toFloat()
+            val x = cx + radio * Math.cos(ang).toFloat(); val y = minOf(cy + radio * Math.sin(ang).toFloat() - Ui.dp(this, 24), raiz.height - Ui.dp(this, 96) - tam / 2f)
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = Ui.fondo(0xFFF2F2F2.toInt(), tam / 2f); elevation = 10f
                 addView(Ui.icono(context, ic, Ui.NEGRO, 20).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20)) })
                 addView(TextView(context).apply {
                     text = nombre; setTextColor(Ui.NEGRO); setTypeface(typeface, android.graphics.Typeface.BOLD); gravity = Gravity.CENTER; maxLines = 1; includeFontPadding = false
+                    setAutoSizeTextTypeUniformWithConfiguration(7,10,1,android.util.TypedValue.COMPLEX_UNIT_SP)
                     setAutoSizeTextTypeUniformWithConfiguration(6, 10, 1, android.util.TypedValue.COMPLEX_UNIT_SP); setPadding(Ui.dp(context, 3), Ui.dp(context, 2), Ui.dp(context, 3), 0)
                 }, LinearLayout.LayoutParams(-1, Ui.dp(this@MainActivity, 14)))
                 setOnClickListener { cerrarAbanico(); hacer() }
@@ -574,20 +786,26 @@ class MainActivity : Activity() {
         abanico = capa
     }
 
-    private var botonIA: View? = null
+    private lateinit var botonIA: BotonRGB
+    private lateinit var botonSolicitudes: FrameLayout
     private var pila: PilaInstantaneas? = null
     private var pilaVacia = true
     private fun cargarInstantaneas() { if (Api.esLocal) return
-        enFondo({ Api.get("/api/instantaneas").optJSONArray("recibidas") ?: JSONArray() }, {}) { pilaVacia = it.length() == 0; pila?.pintar(it) } }
+        enFondo({ Api.get("/api/instantaneas").optJSONArray("recibidas") ?: JSONArray() }, {}) { CacheEstados.anticipar(applicationContext,it); pilaVacia = it.length() == 0; pila?.pintar(it) } }
     private fun desenfocar(si: Boolean) {
-        botonIA?.animate()?.alpha(if (si) 0f else 1f)?.setDuration(150)?.withEndAction { botonIA?.visibility = if (si) View.INVISIBLE else View.VISIBLE }?.start()
-        if (!si) botonIA?.visibility = View.VISIBLE
+        for (boton in listOf(botonIA, botonSolicitudes)) {
+            boton.animate().cancel()
+            if(!si) boton.visibility = secciones.visibility
+            boton.animate().alpha(if(si) 0f else 1f).setDuration(150).withEndAction {
+                if(si) boton.visibility = View.INVISIBLE
+            }.start()
+        }
         // ✎ y 📷 de Estados también se esconden con el + abierto (como el de la IA)
         if (si) botonesEstado.visibility = View.GONE else if (pestana == 1) { botonesEstado.alpha = 1f; botonesEstado.visibility = View.VISIBLE }
         for (i in 0 until raiz.childCount) {
             val v = raiz.getChildAt(i)
-            if (v === botonMas || v === abanico) continue
-            if (android.os.Build.VERSION.SDK_INT >= 31)
+            if (v === botonMas || v === abanico || v === botonIA || v === botonSolicitudes) continue
+            if (android.os.Build.VERSION.SDK_INT >= 31 && !(getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice)
                 v.setRenderEffect(if (si) android.graphics.RenderEffect.createBlurEffect(22f, 22f, android.graphics.Shader.TileMode.CLAMP) else null)
             else v.animate().alpha(if (si) 0.15f else 1f).setDuration(150).start()
         }
@@ -604,6 +822,92 @@ class MainActivity : Activity() {
 
 
     // ---------- ✅ Seleccionar chats (mantener presionado) ----------
+    private var toquesBoveda = 0
+    private var inicioBoveda = 0L
+    private fun claveBoveda() = "boveda:" + Api.miId
+    private fun chatsBoveda(): Set<String> = prefs.getStringSet(claveBoveda(), emptySet()).orEmpty()
+    private fun toqueBoveda() {
+        if (!Api.yo.optBoolean("creador")) return
+        val ahora = android.os.SystemClock.elapsedRealtime()
+        if (ahora - inicioBoveda > 650) { inicioBoveda = ahora; toquesBoveda = 0 }
+        if (++toquesBoveda != 2) return
+        toquesBoveda = 0
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        val intento = km.createConfirmDeviceCredentialIntent("Bóveda privada", "Introduce la clave del dispositivo")
+        if (intento == null) Ui.aviso(this, "Configura primero un PIN o contraseña del dispositivo")
+        else startActivityForResult(intento, 7319)
+    }
+    private fun usuariosBoveda(): Set<Int> {
+        if (!Api.yo.optBoolean("creador")) return emptySet()
+        val ocultos = chatsBoveda()
+        return (0 until ultimosChats.length()).mapNotNull {
+            val c = ultimosChats.getJSONObject(it)
+            if (c.optInt("id").toString() in ocultos && c.optString("tipo") != "grupo")
+                c.optJSONObject("otro")?.optInt("id")?.takeIf { id -> id > 0 }
+            else null
+        }.toSet()
+    }
+
+    private fun mostrarBoveda() {
+        if (!Api.yo.optBoolean("creador")) return
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 16))
+        }
+        val ocultos = chatsBoveda()
+        val usuarios = usuariosBoveda()
+        var d: android.app.Dialog? = null
+        fun titulo(t: String) {
+            col.addView(Ui.texto(this, t, 12f, Ui.GRIS, true).apply {
+                letterSpacing = 0.08f
+                setPadding(0, Ui.dp(context, 16), 0, Ui.dp(context, 8))
+            })
+        }
+        titulo("CONVERSACIONES PRIVADAS")
+        if (ocultos.isEmpty()) col.addView(vacio("No hay chats ocultos"))
+        for (i in 0 until ultimosChats.length()) {
+            val c = ultimosChats.getJSONObject(i)
+            val id = c.optInt("id")
+            if (id.toString() !in ocultos) continue
+            val otro = c.optJSONObject("otro")
+            val nombre = c.optString("nombre").ifEmpty { otro?.optString("nombre").orEmpty() }
+            val foto = otro?.optString("foto")?.ifEmpty { null }
+            col.addView(tarjeta(nombre, foto, nombre, "Conversación protegida", "", 0) {
+                d?.dismiss()
+                if (Api.yo.optBoolean("creador")) {
+                    permisoBoveda = Api.miId to id
+                    startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id))
+                }
+            }.apply {
+                setOnLongClickListener {
+                    Ui.confirmar(this@MainActivity, "Restaurar conversación", "El chat y sus estados volverán a aparecer fuera de la bóveda.", "Restaurar") {
+                        prefs.edit().putStringSet(claveBoveda(), chatsBoveda() - id.toString()).apply()
+                        d?.dismiss(); pintarLista(); pintarHistorias()
+                    }
+                    true
+                }
+            })
+        }
+        titulo("ESTADOS PRIVADOS")
+        var cantidad = 0
+        for (i in 0 until ultimasHistorias.length()) {
+            val g = ultimasHistorias.getJSONObject(i)
+            val u = g.optJSONObject("usuario") ?: continue
+            if (g.optBoolean("mio") || u.optInt("id") !in usuarios) continue
+            val est = g.optJSONArray("estados") ?: continue
+            if (est.length() == 0) continue
+            cantidad++
+            val vistos = (0 until est.length()).count { est.getJSONObject(it).optBoolean("visto") }
+            col.addView(filaEstado(u.optString("nombre"), u.optString("foto").ifEmpty { null }, u.optString("nombre"),
+                Ui.haceCuanto(est.getJSONObject(est.length() - 1).optLong("creado")), est.length(), vistos) {
+                d?.dismiss(); abrirHistoria(g)
+            }.apply { background = vidrio(Ui.dp(context, 22).toFloat()) })
+        }
+        if (cantidad == 0) col.addView(vacio("No hay estados privados recientes"))
+        d = Ui.dialogo(this, "Bóveda privada", ScrollView(this).apply { addView(col) }, "Cerrar", "Volver",
+            alPrimario = {}, subtitulo = "Acceso protegido · Mantén pulsado un chat para restaurarlo", alto = 460)
+    }
+
     private fun ids(clave: String): MutableSet<String> = (prefs.getStringSet(clave, emptySet()) ?: emptySet()).toMutableSet()
 
     private fun alternarSeleccion(id: Int) {
@@ -645,11 +949,12 @@ class MainActivity : Activity() {
 
     /** Un chat borrado vuelve a salir si llega un mensaje nuevo. */
     private fun oculto(c: JSONObject): Boolean {
+        if (c.optInt("id").toString() in chatsBoveda()) return true
         val desde = ids("ocultos").firstOrNull { it.substringBefore(':') == c.optInt("id").toString() }?.substringAfter(':')?.toLongOrNull() ?: return false
         return (c.optJSONObject("ultimo")?.optLong("creado") ?: 0) <= desde
     }
 
-    override fun onBackPressed() { when { seleccion.isNotEmpty() -> salirSeleccion(); abanico != null -> cerrarAbanico(); verArchivados -> { verArchivados = false; pintarLista() }; else -> super.onBackPressed() } }
+    override fun onBackPressed() { when { seleccion.isNotEmpty() -> salirSeleccion(); abanico != null -> cerrarAbanico(); pestana == 4 -> if (!musica.cerrarVideo()) elegirPestana(0); verArchivados -> { verArchivados = false; pintarLista() }; else -> super.onBackPressed() } }
 
     private fun pintarChats(chats0: JSONArray, siVacio: String = "Todavía no tienes chats.\nToca + para escribirle a alguien o crear un grupo.") {
         lista.removeAllViews()
@@ -675,20 +980,22 @@ class MainActivity : Activity() {
         })
         if (chats.isEmpty()) lista.addView(vacio(if (verArchivados) "No tienes chats archivados." else siVacio))
         for (c in chats) {
-            val u = c.optJSONObject("ultimo")
-            val vista: CharSequence = if (u == null) "" else {
+            val u = c.optJSONObject("ultimo")?.takeIf { it.optInt("id") > AccionesChat.vaciadoHasta(this, c.optInt("id")) || AccionesChat.vaciadoHasta(this, c.optInt("id")) == 0 }
+            val vista: CharSequence = if(Acceso.protegido(c.optInt("id"))) "🔒 Chat protegido" else if (u == null) "" else {
                 val mio = u.optJSONObject("de")?.optInt("id") == Api.miId
+                val leido = mio && u.optInt("id") > 0 && u.optInt("id") <= c.optInt("leidoPorTodos")
                 val marca = if (mio) (if (u.optInt("id") <= maxOf(c.optInt("leidoPorTodos"), c.optInt("entregadoPorTodos"))) "✓✓ " else "✓ ") else ""
                 val quien = if (c.optString("tipo") == "grupo" && !mio && u.optJSONObject("de") != null) u.getJSONObject("de").optString("nombre") + ": " else ""
                 // ✓✓ pegaditos, como WhatsApp
                 android.text.SpannableStringBuilder(marca + quien + resumen(u)).apply {
-                    if (marca.startsWith("✓✓")) setSpan(Ui.Pegado(), 0, 2, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
+                    if (marca.startsWith("✓✓")) setSpan(Ui.Pegado(), 0, 2, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    if (leido) setSpan(android.text.style.ForegroundColorSpan(0xFF53BDEB.toInt()), 0, 2, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
             }
             val id = c.optInt("id")
             val marcas = (if (id.toString() in fijados) "📌 " else "") + (if (id.toString() in callados) "🔕 " else "")
             val t = tarjeta(c.optString("nombre"), c.optString("foto").ifEmpty { null },
-                Ui.conInsignia(this, c.optString("nombre"), c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }, 15.5f), vista,
-                marcas + (u?.let { Ui.horaCorta(it.optLong("creado")) } ?: ""), c.optInt("sinLeer"),
+                android.text.SpannableStringBuilder(Ui.conInsignia(this, c.optString("nombre"), c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }, 15.5f)).apply { c.optJSONObject("racha")?.takeIf { it.optBoolean("activa") }?.let { append(" 🔥 ${it.optInt("dias")}") } }, vista,
+                marcas + (u?.let { Ui.horaCorta(it.optLong("creado")) } ?: ""), if (u == null && AccionesChat.vaciadoHasta(this, c.optInt("id")) > 0) 0 else c.optInt("sinLeer"),
                 c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }?.optBoolean("enLinea")) {
                 if (seleccion.isNotEmpty()) alternarSeleccion(id)
                 else startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id)) }
@@ -719,9 +1026,10 @@ class MainActivity : Activity() {
         val vistos = mutableSetOf<Int>()
         for (i in 0 until ultimosChats.length()) {
             val c = ultimosChats.getJSONObject(i)
+            if (c.optInt("id").toString() in chatsBoveda()) continue
             val o = c.optJSONObject("otro") ?: continue
             if (c.optString("tipo") == "grupo" || (o.isNull("nota") && inst(o) == null) || !vistos.add(o.optInt("id"))) continue
-            historias.addView(notaCirculo(o.optString("nombre"), o.optString("foto").ifEmpty { null }, o.optString("nota").takeIf { !o.isNull("nota") }, o.optString("nombre").substringBefore(' '), false, musica = o.optJSONObject("notaMusica")) {
+            historias.addView(notaCirculo(o.optString("nombre"), o.optString("foto").ifEmpty { null }, o.optString("nota").takeIf { !o.isNull("nota") }, o.optString("nombre").substringBefore(' '), false, musica = o.optJSONObject("notaMusica"), chatNota = c.optInt("id"), duenoNota = o.optInt("id")) {
                 startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", c.optInt("id"))) })
         }
     }
@@ -730,7 +1038,7 @@ class MainActivity : Activity() {
     private fun inst(u: JSONObject) = u.optString("instantanea").takeIf { !u.isNull("instantanea") && it.isNotEmpty() }
 
     private val instVistas get() = getSharedPreferences("asunachat_inst", MODE_PRIVATE)
-    private fun notaCirculo(nombre: String, foto: String?, nota: String?, etiqueta: String, mio: Boolean, instantaneaOrig: String? = null, musica: JSONObject? = null, accion: () -> Unit): View {
+    private fun notaCirculo(nombre: String, foto: String?, nota: String?, etiqueta: String, mio: Boolean, instantaneaOrig: String? = null, musica: JSONObject? = null, chatNota: Int = 0, duenoNota: Int = 0, accion: () -> Unit): View {
         // 📸 Una instantánea ajena se borra después de verla una vez (como en Instagram)
         val instantanea = instantaneaOrig?.takeIf { mio || !instVistas.contains(it) }
         val ancho = Ui.dp(this, 84)
@@ -745,7 +1053,8 @@ class MainActivity : Activity() {
         // 🎵 Nota con canción: sale el nombre de la canción y, al tocar la burbuja, suena con su letra
         val textoNota = if (musica != null) "🎵 " + musica.optString("titulo") + (nota?.takeIf { it != "🎵" }?.let { "\n$it" } ?: "") else nota
         globo.addView(Ui.texto(this, textoNota ?: if (mio) "Comparte una nota" else "", 11f, if (textoNota == null) 0xFFBBBBBB.toInt() else Color.WHITE).apply {
-            if (musica != null) setOnClickListener { escuchar(musica, nombre) }
+            if (!mio && chatNota > 0) setOnClickListener { reaccionNota(chatNota, duenoNota, nombre, nota, musica) }
+            else if (mio) setOnClickListener { editarNota() }
             maxLines = 2; ellipsize = TextUtils.TruncateAt.END; maxWidth = ancho - Ui.dp(context, 4); gravity = Gravity.CENTER
             background = Ui.fondo(0xFF2C2C2E.toInt(), Ui.dp(context, 14).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x22FFFFFF) }
             setPadding(Ui.dp(context, 9), Ui.dp(context, 5), Ui.dp(context, 9), Ui.dp(context, 5)); elevation = 3f
@@ -810,12 +1119,106 @@ class MainActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = -Ui.dp(context, 5) }
     }
 
+    private fun reaccionNota(chatId: Int, dueno: Int, nombre: String, nota: String?, musica: JSONObject?) {
+        val col = Ui.columna(this)
+        val referencia = musica?.optString("titulo") ?: nota.orEmpty()
+        col.addView(Ui.texto(this, referencia, 17f, Color.WHITE, true))
+        var dialogo: android.app.Dialog? = null
+        if (musica != null) col.addView(Ui.boton(this, "Escuchar canción", false) { dialogo?.dismiss(); escuchar(musica, nombre) })
+        val ruta = "/api/notas/$dueno/actividad"
+        val estado = Ui.texto(this, "Reaccionar", 13f, Ui.GRIS)
+        col.addView(estado)
+        var actual = ""
+        var ocupado = true
+        fun pintar(r: JSONObject) {
+            actual = if (r.isNull("reaccion")) "" else r.optString("reaccion")
+            estado.text = if (actual.isEmpty()) "Reaccionar" else "Tu reacción: $actual"
+        }
+        fun enviar(e: String) {
+            if (ocupado) return
+            ocupado = true
+            enFondo({ try { Api.post(ruta, "emoji" to if (actual == e) "" else e) } catch (ex: Exception) { JSONObject().put("errorLocal", true) } }) { r ->
+                ocupado = false
+                if (r.optBoolean("errorLocal")) Ui.aviso(this, "No se pudo guardar la reacción") else pintar(r)
+            }
+        }
+        val fila = Ui.fila(this)
+        for (e in listOf("❤️","😂","😍","🔥","😢","👍","+")) {
+            fila.addView(Ui.texto(this, e, 23f).apply {
+                gravity = Gravity.CENTER
+                setOnClickListener { if (e == "+") elegirEmojiNota { enviar(it) } else enviar(e) }
+            }, LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f))
+        }
+        col.addView(fila)
+        enFondo({ try { Api.post(ruta) } catch (ex: Exception) { JSONObject().put("errorLocal", true) } }) { r ->
+            ocupado = false
+            if (!r.optBoolean("errorLocal")) pintar(r) else estado.text = "No se pudo registrar la vista"
+        }
+        val respuesta = Ui.campo(this, "Responder a la nota…")
+        col.isFocusableInTouchMode = true
+        col.addView(respuesta)
+        col.requestFocus()
+        dialogo = Ui.dialogo(this, "Nota de $nombre", col, "Responder", "Cerrar", alPrimario = {
+            val t = respuesta.text.toString().trim()
+            if (t.isNotEmpty()) enFondo({ Api.post("/api/chats/$chatId/mensajes", "texto" to "↪ $referencia\n$t") }) {
+                Ui.aviso(this, "Respuesta enviada")
+            }
+        })
+        dialogo?.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+    }
+
     /** 🎧 Escuchar la canción de una nota, con la letra al ritmo. */
     private fun escuchar(m: JSONObject, nombre: String) {
         val t = TarjetaMusica(this, m).apply { setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 14)) }
         val d = Ui.dialogo(this, "🎵 Nota de ${nombre.substringBefore(' ')}", t, null, "Cerrar")
         d.setOnDismissListener { t.parar() }
         t.iniciar()
+    }
+
+    private fun elegirEmojiNota(elegido: (String) -> Unit) {
+        val col = Ui.columna(this)
+        val grupos = Emojis.grupos(this)
+        val tabs = Ui.fila(this)
+        val grid = android.widget.GridLayout(this).apply { columnCount = 7 }
+        val scroll = android.widget.ScrollView(this).apply { addView(grid) }
+        var d: android.app.Dialog? = null
+        fun llenar(lista: List<String>) {
+            grid.removeAllViews()
+            for (e in lista) grid.addView(Ui.texto(this, e, 25f).apply {
+                gravity = Gravity.CENTER
+                setOnClickListener { Emojis.usar(this@MainActivity, e); d?.dismiss(); elegido(e) }
+            }, android.widget.GridLayout.LayoutParams().apply { width = Ui.dp(this@MainActivity, 37); height = Ui.dp(this@MainActivity, 46) })
+            scroll.scrollTo(0, 0)
+        }
+        val barra = android.widget.HorizontalScrollView(this).apply { addView(tabs) }
+        for (g in grupos) tabs.addView(Ui.texto(this, g.icono, 23f).apply {
+            gravity = Gravity.CENTER; setOnClickListener { llenar(g.emojis) }
+        }, LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 44)))
+        col.addView(barra)
+        col.addView(scroll, LinearLayout.LayoutParams(-1, Ui.dp(this, 250)))
+        grupos.firstOrNull()?.let { llenar(it.emojis) }
+        d = Ui.dialogo(this, "Elegir emoji", col, null, "Cerrar")
+    }
+
+    private fun actividadNota() {
+        enFondo({ Api.get("/api/yo/nota/actividad") }) { r ->
+            val vistos = r.optJSONArray("vistos") ?: org.json.JSONArray()
+            val col = Ui.columna(this)
+            val total = (0 until vistos.length()).count { !vistos.getJSONObject(it).isNull("reaccion") }
+            col.addView(Ui.texto(this, "${vistos.length()} vistas  ·  $total reacciones", 17f, Color.WHITE, true))
+            val lista = Ui.columna(this)
+            for (i in 0 until vistos.length()) {
+                val u = vistos.getJSONObject(i)
+                val fila = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8)) }
+                fila.addView(Ui.avatar(this, 40, u.optString("nombre"), u.optString("foto").takeIf { !u.isNull("foto") }))
+                fila.addView(Ui.texto(this, u.optString("nombre"), 15f, Color.WHITE), LinearLayout.LayoutParams(0, -2, 1f))
+                fila.addView(Ui.texto(this, if (u.isNull("reaccion")) "Visto" else u.optString("reaccion"), 18f, Ui.GRIS))
+                lista.addView(fila)
+            }
+            if (vistos.length() == 0) lista.addView(Ui.texto(this, "Todavía no hay vistas", 14f, Ui.GRIS))
+            col.addView(android.widget.ScrollView(this).apply { addView(lista) }, LinearLayout.LayoutParams(-1, Ui.dp(this, 240)))
+            Ui.dialogo(this, "Actividad de tu nota", col, null, "Cerrar")
+        }
     }
 
     /** 💭 Poner o quitar mi nota (dura 24 h, la ven mis chats encima de mi foto). */
@@ -838,13 +1241,16 @@ class MainActivity : Activity() {
             Api.yo = it; Ui.aviso(this, if (t.isEmpty() && cancion == null) "Nota quitada" else "💭 Nota publicada"); pintarHistorias(ultimasHistorias) }
         var dialogo: android.app.Dialog? = null
         campo.textSize = 18f
-        if (actual.isNotEmpty()) col.addView(Ui.boton(this, "Quitar nota", false) { dialogo?.dismiss(); cancion = null; guardar("") }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 10) })
+        if (!Api.yo.isNull("nota")) col.addView(Ui.boton(this, "Ver vistas y reacciones", false) { dialogo?.dismiss(); actividadNota() })
+        if (actual.isNotEmpty() || cancion != null) col.addView(Ui.boton(this, "Quitar nota", false) { dialogo?.dismiss(); cancion = null; guardar("") }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 10) })
         dialogo = Ui.dialogo(this, "💭 Tu nota", col, "Compartir", alPrimario = { guardar(campo.text.toString().trim()) })
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
+        if (req == 7319) { if (res == RESULT_OK && Api.yo.optBoolean("creador")) mostrarBoveda(); return }
+        if (req == 7104) { if (res == RESULT_OK && data != null) musica.importar(data); return }
         if (req != 31 || res != Activity.RESULT_OK) return
         val uri = data?.data ?: return
         Ui.aviso(this, "Subiendo instantánea…")
@@ -855,38 +1261,54 @@ class MainActivity : Activity() {
 
     private fun vacio(t: String) = Ui.texto(this, t, 15f, 0xFFBBBBBB.toInt()).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 30), Ui.dp(context, 60), Ui.dp(context, 30), 0) }
 
-    private fun menuNuevo() = Ui.hojaCirculos(this, listOf(
-        Triple(R.drawable.ic_chat, "Nuevo chat") { nuevoChat() },
+    private fun actualizarSolicitudes() {
+        if (!::contadorSolicitudes.isInitialized) return
+        val consulta = ++consultaSolicitudes
+        enFondo({ Api.get("/api/solicitudes-mensaje").getJSONArray("solicitudes").length() }) { pendientes ->
+            if (consulta == consultaSolicitudes && !isFinishing && !isDestroyed) {
+                contadorSolicitudes.text = if (pendientes > 99) "99+" else pendientes.toString()
+                contadorSolicitudes.visibility = if (pendientes > 0) View.VISIBLE else View.GONE
+            }
+        }
+    }
+
+    private fun menuNuevo() {
+        enFondo({ Api.get("/api/solicitudes-mensaje").getJSONArray("solicitudes").length() }) { pendientes ->
+            Ui.hojaCirculos(this, listOf(
+        Triple(R.drawable.ic_chat, "Descubrir personas") { nuevoChat() },
+        Triple(R.drawable.ic_chat, (if (pendientes > 0) "Solicitudes ($pendientes)" else "Solicitudes de mensajes")) { solicitudesMensajes() },
         Triple(R.drawable.ic_grupo, "Nuevo grupo") { nuevoGrupo() },
         Triple(R.drawable.ic_link, "Unirme con enlace") { unirse() }))
+        }
+    }
 
     private fun nuevoChat() {
         val col = Ui.columna(this)
-        val buscar = Ui.campo(this, "@usuario o número")
+        val buscar = Ui.campo(this, "Buscar nombre o usuario")
         val res = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(buscar); col.addView(res)
         val d = Ui.dialogo(this, "💬 Nuevo chat", android.widget.ScrollView(this).apply { addView(col) }, "Invitar amigos", "Cerrar",
-            alPrimario = { invitar() }, subtitulo = "Escribe su usuario o su número completo (+57…)", alto = 380)
+            alPrimario = { invitar() }, subtitulo = "Descubre personas en Asuna Chat", alto = 380)
         val vigia = object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) {
                 val t = s.toString().trim()
                 // Vacío = la gente de AsunaChat para elegir; 1 letra = espera a la segunda
                 if (t.length == 1) { res.removeAllViews(); return }
-                enFondo({ Api.get("/api/buscar?q=" + java.net.URLEncoder.encode(t, "UTF-8")).getJSONArray("usuarios") }) { us ->
+                enFondo({ Api.get("/api/descubrir?q=" + java.net.URLEncoder.encode(t, "UTF-8")).getJSONArray("usuarios") }) { us ->
                     if (buscar.text.toString().trim() != t) return@enFondo
                     res.removeAllViews()
-                    if (t.isEmpty()) res.addView(Ui.texto(this@MainActivity, "🔒 Escribe el usuario COMPLETO de la persona (ej: @maria).\nPor privacidad no se muestran listas.", 13f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
-                    else if (us.length() == 0) res.addView(Ui.texto(this@MainActivity, "Nadie con ese usuario o número", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
+                    if (us.length() == 0) res.addView(Ui.texto(this@MainActivity, "Nadie con ese usuario o número", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
                     for (i in 0 until us.length()) {
                         val u = us.getJSONObject(i)
                         val f = Ui.fila(this@MainActivity).apply { setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 4)) }
                         f.background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, Ui.fondo(Color.WHITE, Ui.dp(this@MainActivity, 14).toFloat()))
-                        f.addView(Ui.avatar(this@MainActivity, 44, u.optString("nombre"), u.optString("foto").ifEmpty { null }), LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 44), Ui.dp(this@MainActivity, 44)).apply { rightMargin = Ui.dp(this@MainActivity, 12) })
+                        f.addView((if (u.optBoolean("contacto")) Ui.avatar(this@MainActivity, 44, u.optString("nombre"), u.optString("foto").ifEmpty { null }) else Ui.avatarProtegido(this@MainActivity, 44, u.optString("nombre"), u.optString("avatar_protegido"))), LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 44), Ui.dp(this@MainActivity, 44)).apply { rightMargin = Ui.dp(this@MainActivity, 12) })
                         f.addView(LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL
                             addView(Ui.texto(this@MainActivity, u.optString("nombre"), 16f, Color.WHITE, true))
                             addView(Ui.texto(this@MainActivity, "@" + u.optString("usuario"), 13f, Ui.GRIS)) })
                         f.setOnClickListener {
                             d.dismiss()
+                            if (!u.optBoolean("contacto")) { solicitarMensaje(u); return@setOnClickListener }
                             enFondo({ Api.post("/api/privado", "usuario" to u.optString("usuario")) }) { r ->
                                 startActivity(Intent(this@MainActivity, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
                             }
@@ -900,6 +1322,221 @@ class MainActivity : Activity() {
         }
         buscar.addTextChangedListener(vigia)
         vigia.afterTextChanged(buscar.text)
+    }
+
+    private fun solicitarMensaje(u: org.json.JSONObject) {
+        val campo = Ui.campo(this, "Escribe tu mensaje")
+        val col = Ui.columna(this, 0)
+        col.addView(campo)
+        val panel = Ui.columna(this, 10).apply {
+            background = Ui.fondo(0x332D2348, Ui.dp(context, 20).toFloat())
+        }
+        col.addView(panel, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 12) })
+        val estado = Ui.texto(this, "Nota de voz", 14f, Color.WHITE, true)
+        panel.addView(estado)
+        fun control(t: String, color: Int, alto: Int = 48) = Ui.texto(this, t, 15f, Color.WHITE, true).apply {
+            gravity = android.view.Gravity.CENTER
+            minimumHeight = Ui.dp(context, alto)
+            setPadding(Ui.dp(context, 10), 0, Ui.dp(context, 10), 0)
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x44FFFFFF),
+                Ui.fondo(color, Ui.dp(context, 26).toFloat()), null)
+        }
+        val voz = control("🎙  Grabar nota de voz", 0xFF8654DF.toInt(), 56)
+        panel.addView(voz, android.widget.LinearLayout.LayoutParams(-1, -2))
+        val previa = Ui.fila(this)
+        val play = control("▶", 0xFF8654DF.toInt())
+        val borrar = control("Eliminar", 0xFF79394C.toInt())
+        val progreso = android.widget.SeekBar(this)
+        previa.addView(play, android.widget.LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
+        previa.addView(progreso, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+        previa.addView(borrar, android.widget.LinearLayout.LayoutParams(-2, Ui.dp(this, 48)))
+        panel.addView(previa)
+        previa.visibility = View.GONE
+        val enviar = control("Enviar solicitud", 0xFF8654DF.toInt(), 52)
+        col.addView(enviar, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 12) })
+        var grabador: android.media.MediaRecorder? = null
+        var reproductor: android.media.MediaPlayer? = null
+        var archivo: java.io.File? = null
+        var inicio = 0L
+        var duracion = 0L
+        var dialogo: android.app.Dialog? = null
+        val reloj = android.os.Handler(android.os.Looper.getMainLooper())
+        fun tiempo(ms: Long): String {
+            val s = ms / 1000
+            return "${s / 60}:${"%02d".format(s % 60)}"
+        }
+        fun limpiar() {
+            reproductor?.release(); reproductor = null
+            archivo?.delete(); archivo = null
+            duracion = 0
+            previa.visibility = View.GONE
+            voz.visibility = View.VISIBLE
+            voz.text = "🎙  Grabar nota de voz"
+            estado.text = "Nota de voz"
+            play.text = "▶"
+            progreso.progress = 0
+        }
+        val tic = object : Runnable {
+            override fun run() {
+                if (grabador != null) estado.text = "● Grabando  " + tiempo(android.os.SystemClock.elapsedRealtime() - inicio)
+                reproductor?.let { p ->
+                    if (p.isPlaying) {
+                        progreso.progress = p.currentPosition
+                        estado.text = tiempo(p.currentPosition.toLong()) + " / " + tiempo(duracion)
+                    }
+                }
+                reloj.postDelayed(this, 150)
+            }
+        }
+        fun detener() {
+            val g = grabador ?: return
+            grabador = null
+            val ok = runCatching { g.stop() }.isSuccess
+            g.release()
+            val f = archivo
+            if (!ok || f == null || f.length() !in 1L..2000000L) {
+                limpiar(); Ui.aviso(this, "No se pudo guardar la nota de voz"); return
+            }
+            try {
+                val p = android.media.MediaPlayer()
+                reproductor = p
+                p.setDataSource(f.absolutePath); p.prepare()
+                duracion = p.duration.toLong()
+                progreso.max = p.duration
+                p.setOnCompletionListener {
+                    play.text = "▶"; progreso.progress = 0; it.seekTo(0)
+                    estado.text = "Nota de voz · " + tiempo(duracion)
+                }
+                estado.text = "Nota de voz · " + tiempo(duracion)
+                voz.visibility = View.GONE
+                previa.visibility = View.VISIBLE
+            } catch (_: Exception) { limpiar(); Ui.aviso(this, "No se pudo preparar el audio") }
+        }
+        voz.setOnClickListener {
+            if (grabador != null) { detener(); return@setOnClickListener }
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 83)
+                return@setOnClickListener
+            }
+            limpiar()
+            try {
+                val f = java.io.File.createTempFile("solicitud_", ".m4a", cacheDir)
+                archivo = f
+                val g = if (android.os.Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(this) else android.media.MediaRecorder()
+                grabador = g
+                g.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+                g.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+                g.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+                g.setAudioEncodingBitRate(64000)
+                g.setOutputFile(f.absolutePath)
+                g.setMaxDuration(60000)
+                g.setOnInfoListener { _, what, _ -> if (what == android.media.MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) detener() }
+                g.prepare(); g.start()
+                inicio = android.os.SystemClock.elapsedRealtime()
+                voz.text = "■  Detener grabación"
+            } catch (_: Exception) {
+                grabador?.release(); grabador = null; limpiar(); Ui.aviso(this, "No se pudo grabar")
+            }
+        }
+        play.setOnClickListener {
+            reproductor?.let { p ->
+                if (p.isPlaying) { p.pause(); play.text = "▶" }
+                else { p.start(); play.text = "Ⅱ" }
+            }
+        }
+        progreso.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: android.widget.SeekBar?, value: Int, fromUser: Boolean) {
+                if (fromUser) reproductor?.seekTo(value)
+            }
+            override fun onStartTrackingTouch(bar: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(bar: android.widget.SeekBar?) {}
+        })
+        borrar.setOnClickListener { limpiar() }
+        enviar.setOnClickListener {
+            if (grabador != null) { detener(); return@setOnClickListener }
+            val mensaje = campo.text.toString()
+            val nota = try { archivo?.let { android.util.Base64.encodeToString(it.readBytes(), android.util.Base64.NO_WRAP) } }
+                catch (_: Exception) { Ui.aviso(this, "No se pudo leer el audio"); return@setOnClickListener }
+            if (mensaje.isBlank() && nota == null) { Ui.aviso(this, "Escribe un mensaje o graba una nota"); return@setOnClickListener }
+            dialogo?.dismiss()
+            enFondo({ Api.post("/api/solicitudes-mensaje", "para" to u.optInt("id"), "texto" to mensaje, "audio" to nota) }) {
+                Ui.aviso(this, "Solicitud enviada")
+            }
+        }
+        dialogo = Ui.dialogo(this, "Solicitud para " + u.optString("nombre"), col, null, "Cancelar")
+        dialogo.setOnDismissListener {
+            reloj.removeCallbacks(tic)
+            grabador?.let { runCatching { it.stop() }; it.release() }; grabador = null
+            limpiar()
+        }
+        reloj.post(tic)
+    }
+
+    private fun solicitudesMensajes() {
+        enFondo({ Api.get("/api/solicitudes-mensaje").getJSONArray("solicitudes") }) { us ->
+            val col = Ui.columna(this)
+            var player: android.media.MediaPlayer? = null
+            var temporal: java.io.File? = null
+            var control: android.widget.TextView? = null
+            fun parar() {
+                player?.release(); player = null
+                temporal?.delete(); temporal = null
+                control?.text = "▶ Escuchar nota de voz"; control = null
+            }
+            if (us.length() == 0) col.addView(Ui.texto(this, "No tienes solicitudes pendientes", 15f, Ui.GRIS))
+            for (i in 0 until us.length()) {
+                val u = us.getJSONObject(i)
+                val tarjeta = Ui.columna(this).apply {
+                    background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 18).toFloat())
+                    setPadding(Ui.dp(context, 14), Ui.dp(context, 12), Ui.dp(context, 14), Ui.dp(context, 12))
+                }
+                col.addView(tarjeta, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@MainActivity, 10) })
+                tarjeta.addView(Ui.texto(this, u.optString("nombre") + " · @" + u.optString("usuario"), 16f, Color.WHITE, true))
+                tarjeta.addView(Ui.texto(this, u.optString("texto"), 14f, Ui.GRIS))
+                val nota = runCatching { org.json.JSONObject(u.optString("audio")) }.getOrNull()
+                if (nota != null) {
+                    val play = Ui.texto(this, "▶ Escuchar nota de voz", 15f, Color.WHITE, true)
+                    tarjeta.addView(play)
+                    play.setOnClickListener {
+                        if (control === play) { parar(); return@setOnClickListener }
+                        parar()
+                        try {
+                            val f = java.io.File.createTempFile("voz_solicitud_", ".m4a", cacheDir)
+                            temporal = f
+                            f.writeBytes(android.util.Base64.decode(nota.getString("datos"), android.util.Base64.DEFAULT))
+                            val m = android.media.MediaPlayer()
+                            player = m; control = play; play.text = "■ Detener audio"
+                            m.setDataSource(f.absolutePath)
+                            m.setOnPreparedListener { if (player === it) it.start() }
+                            m.setOnCompletionListener { if (player === it) parar() }
+                            m.setOnErrorListener { _, _, _ -> parar(); true }
+                            m.prepareAsync()
+                        } catch (_: Exception) { parar(); Ui.aviso(this, "No se pudo reproducir") }
+                    }
+                }
+                val f = Ui.fila(this)
+                for (aceptar in listOf(false, true)) {
+                    val b = Ui.texto(this, if (aceptar) "Aceptar" else "Rechazar", 15f, Color.WHITE, true)
+                    b.gravity = Gravity.CENTER
+                    b.setTextColor(if (aceptar) Color.BLACK else Color.WHITE)
+                    b.background = Ui.fondo(if (aceptar) Color.WHITE else Ui.PANEL, Ui.dp(this, 14).toFloat())
+                    b.setPadding(16, 24, 16, 24)
+                    b.setOnClickListener {
+                        enFondo({ Api.post("/api/solicitudes-mensaje/" + u.optInt("id") + "/resolver", "aceptar" to aceptar) }) { r ->
+                            parar()
+                            b.isEnabled = false
+                            tarjeta.visibility = android.view.View.GONE
+                            actualizarSolicitudes()
+                            if (aceptar) startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
+                            else Ui.aviso(this, "Solicitud rechazada")
+                        }
+                    }
+                    f.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(4, 8, 4, 0) })
+                }
+                tarjeta.addView(f)
+            }
+            Ui.dialogo(this, "Solicitudes de mensajes", android.widget.ScrollView(this).apply { addView(col) }, "Cerrar", alPrimario = {}, alto = 480).setOnDismissListener { parar() }
+        }
     }
 
     /** 📨 Comparte el enlace de la app y mi usuario para que me escriban. */
@@ -927,6 +1564,13 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        private var permisoBoveda: Pair<Int, Int>? = null
+        internal fun consumirPermisoBoveda(chat: Int): Boolean {
+            val valido = permisoBoveda == (Api.miId to chat)
+            permisoBoveda = null
+            return valido && Api.yo.optBoolean("creador")
+        }
+
         fun resumen(m: JSONObject): String = when {
             m.optBoolean("borrado") -> "🚫 Mensaje eliminado"
             m.optBoolean("sistema") -> m.optString("texto")

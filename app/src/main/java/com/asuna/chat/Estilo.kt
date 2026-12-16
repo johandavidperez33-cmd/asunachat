@@ -178,7 +178,7 @@ object Estilo {
 
     // ---- Lo elegido ----
     private fun p(ctx: Context) = ctx.getSharedPreferences("asunachat", Context.MODE_PRIVATE)
-    fun mia(ctx: Context) = burbujas.getOrElse(p(ctx).getInt("burbujaMia", 0)) { burbujas[0] }
+    fun mia(ctx: Context) = if(p(ctx).contains("color.ROSA_OSCURO")) Burbuja("Personalizada","Paleta",Ui.ROSA_OSCURO,Ui.ROSA_OSCURO,0,0) else burbujas.getOrElse(p(ctx).getInt("burbujaMia", 0)) { burbujas[0] }
     fun otro(ctx: Context) = burbujas.getOrElse(p(ctx).getInt("burbujaOtro", -1)) { Burbuja("Gris", "Neutro", Ui.PANEL2, Ui.PANEL2, 0, 0) }
     fun fondo(ctx: Context) = p(ctx).getInt("fondo", 0)
     fun chulito(ctx: Context) = chulitos.getOrElse(p(ctx).getInt("chulito", 0)) { chulitos[0] }
@@ -192,6 +192,7 @@ object Estilo {
         val ctx = v.context
         val f = fondos.getOrElse(fondo(ctx)) { fondos[0] }
         v.background = when {
+            f.colores == null && p(ctx).contains("color.FONDO") -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Ui.FONDO, Ui.PANEL))
             f.colores == null -> android.graphics.drawable.BitmapDrawable(ctx.resources, android.graphics.BitmapFactory.decodeResource(ctx.resources, R.drawable.fondo_chat)).apply {
                 setTileModeXY(android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT) }
             f.colores.isEmpty() -> archivoFoto(ctx).takeIf { it.exists() }?.let { android.graphics.drawable.BitmapDrawable(ctx.resources, it.path).apply { gravity = android.view.Gravity.FILL } }

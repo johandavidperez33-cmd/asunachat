@@ -146,7 +146,7 @@ class InfoChatActivity : Activity() {
             f.addView(Ui.texto(this, "", 15f).apply { text = android.text.SpannableStringBuilder("  ").append(Ui.conInsignia(context, if (yo) "Tú" else m.optString("nombre"), m)).append("  ·  @" + m.optString("usuario") + if (m.optBoolean("creador")) "  👑" else "") }, LinearLayout.LayoutParams(0, -2, 1f))
             if (m.optString("rol") == "owner") f.addView(Ui.texto(this, "👑 Owner", 12f, 0xFFF5C542.toInt(), true))
             else if (m.optString("rol") == "admin") f.addView(Ui.texto(this, "Admin", 12f, Ui.VERDE, true))
-            if (admin && !yo) f.setOnClickListener { opcionesMiembro(m) }
+            if (!yo) f.setOnClickListener { opcionesMiembro(m, admin) }
             col.addView(f, LinearLayout.LayoutParams(-1, -2))
         }
 
@@ -255,12 +255,23 @@ class InfoChatActivity : Activity() {
         }
     }
 
-    private fun opcionesMiembro(m: JSONObject) {
+    private fun opcionesMiembro(m: JSONObject, admin: Boolean) {
+        fun privado() {
+            enFondo({
+                val c = Api.post("/api/privado", "usuario" to m.optString("usuario"),
+                    "usuario_id" to m.optInt("id"), "grupo_id" to chatId).getJSONObject("chat")
+                if (c.optJSONObject("otro")?.optInt("id") != m.optInt("id")) throw Api.Error(409, "Actualiza los miembros del grupo")
+                c.optInt("id")
+            }) { startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", it)) }
+        }
+        if (!admin) { privado(); return }
         val esAdmin = m.optString("rol") == "admin"
         Ui.acciones(this, m.optString("nombre"), listOf(
+            Triple(R.drawable.ic_chat, "Escribir en privado", Ui.TEXTO),
             Triple(R.drawable.ic_estrella, if (esAdmin) "Quitar de admin" else "Hacer admin del grupo", android.graphics.Color.WHITE),
             Triple(R.drawable.ic_bloquear, "Expulsar del grupo", Ui.ROJO))) { i ->
-            if (i == 0) enFondo({ Api.post("/api/chats/$chatId/admin", "usuario_id" to m.optInt("id"), "admin" to !esAdmin) }) { cargar() }
+            if (i == 0) privado()
+            else if (i == 1) enFondo({ Api.post("/api/chats/$chatId/admin", "usuario_id" to m.optInt("id"), "admin" to !esAdmin) }) { cargar() }
             else Ui.confirmar(this, "🚫 Expulsar", "¿Expulsar a ${m.optString("nombre")} del grupo?", "Expulsar") {
                 enFondo({ Api.post("/api/chats/$chatId/expulsar", "usuario_id" to m.optInt("id")) }) { cargar() }
             }

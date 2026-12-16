@@ -38,12 +38,38 @@ servidor.listen(0, async () => {
             revisar(bus.usuarios?.[0]?.usuario === 'beto' && !('telefono' in bus.usuarios[0]), 'buscar por número (sin mostrar el número)');
             revisar((await api('POST', '/api/yo/telefono', { telefono: '+57 300-222-2222' }, a.token)).codigo === 409, 'no puedo tomar el número de otro');
             revisar((await api('POST', '/api/yo/telefono', { telefono: '123' }, a.token)).codigo === 400, 'número inválido se rechaza');
+            for (const destinatario of [b,c]) {
+                revisar((await api('POST','/api/privado',{usuario:destinatario.yo.usuario},a.token)).codigo===403,'requiere solicitud');
+                const sol=await api('POST','/api/solicitudes-mensaje',{para:destinatario.yo.id,texto:'Hola'},a.token);
+                const respuesta=await api('POST','/api/solicitudes-mensaje/'+sol.id+'/resolver',{aceptar:true},destinatario.token);
+                revisar(respuesta.chat,'solicitud aceptada');
+                await api('POST','/api/chats/'+respuesta.chat.id+'/leido',{},destinatario.token);
+                await api('POST','/api/contactos/'+a.yo.id+'/borrar',{},destinatario.token);
+                await api('POST','/api/contactos/'+destinatario.yo.id+'/borrar',{},a.token);
+            }
             const ct = await api('POST', '/api/contactos', { usuario: '+57 300 222 2222', nombre: 'Betico' }, a.token);
             revisar(ct.contacto?.usuario === 'beto', 'agregar contacto por número');
             if (ct.contacto) await api('POST', `/api/contactos/${ct.contacto.id}/borrar`, {}, a.token);   // se quita para no cambiar las otras pruebas
             revisar((await api('POST', '/api/contactos', { usuario: '+57 311 000 0000' }, a.token)).codigo === 404, 'número sin cuenta: aviso amable');
             const cambio = await api('POST', '/api/yo/telefono', { telefono: '+1 555 010 0001' }, c.token);
             revisar(cambio.yo?.telefono === '15550100001' && (await api('GET', '/api/yo', null, c.token)).yo.telefono === '15550100001', 'cambiar mi número');
+        }
+        {
+        const g=(await api('POST','/api/grupos',{nombre:'Checks'},a.token)).chat;
+        const ruta='/api/chats/'+g.id;
+        const info=async()=> (await api('GET',ruta,null,a.token)).chat;
+        await api('POST',ruta+'/agregar',{usuario:'beto'},a.token);
+        const m=(await api('POST',ruta+'/mensajes',{texto:'hola'},a.token)).mensaje;
+        revisar(m._grupo && (await info()).leidoPorTodos<m.id,'grupo sin leer');
+        await api('POST',ruta+'/leido',{},b.token);
+        revisar((await info()).leidoPorTodos>=m.id,'grupo leído');
+        await api('POST',ruta+'/agregar',{usuario:'caro'},a.token);
+        revisar((await info()).leidoPorTodos>=m.id,'ingreso conserva lectura previa');
+        const n=(await api('POST',ruta+'/mensajes',{texto:'todos'},a.token)).mensaje;
+        await api('POST',ruta+'/leido',{},b.token);
+        revisar((await info()).leidoPorTodos<n.id,'falta uno');
+        await api('POST',ruta+'/leido',{},c.token);
+        revisar((await info()).leidoPorTodos>=n.id,'todos leyeron');
         }
         // ⚙️ Ajustes de grupo como WhatsApp
         {
@@ -190,6 +216,7 @@ servidor.listen(0, async () => {
         await api('POST', `/api/mensajes/${m1.id}/borrar`, {}, a.token);
         const tras = (await api('GET', `/api/chats/${p.chat.id}/mensajes`, null, b.token)).mensajes.find(x => x.id === m1.id);
         revisar(tras.borrado && tras.texto === '', 'borrar para todos');
+        await api('POST','/api/presencia',{activa:true},b.token);
         revisar((await api('GET', '/api/chats', null, a.token)).chats.find(x => x.id === p.chat.id).otro.enLinea === true, 'Beto sale "en línea"');
 
         // 😍 Reacciones
@@ -244,6 +271,40 @@ servidor.listen(0, async () => {
         revisar((await api('POST', `/api/chats/${p.chat.id}/mensajes`, { foto_subida: sf.subida }, a.token)).codigo === 400, 'una subida no se usa dos veces');
         revisar((await sube('foto', Buffer.from('no es foto'), a.token)).error, 'subida de foto falsa se rechaza');
         revisar((await sube('foto', png, null)).error, 'subir sin sesión se rechaza');
+        {
+            const g=(await api('POST','/api/grupos',{nombre:'Enlace'},a.token)).chat;
+            const espacio=(u,op,id,datos={})=>api('POST','/api/espacios',{op,id,...datos},u.token);
+            const red=(await espacio(a,'crear',0,{tipo:'Red',nombre:'Comunidad'})).id;
+            const canal=(await espacio(a,'crear',0,{tipo:'Difusión',nombre:'Noticias'})).id;
+            revisar((await espacio(b,'ver',red)).codigo===403,'Red privada para miembros');
+            revisar((await espacio(b,'seguir',red)).ok,'unirse a comunidad');
+            revisar((await espacio(b,'publicar',red,{texto:'Hola'})).codigo===403,'miembros no anuncian');
+            revisar((await espacio(a,'vincular',red,{chat:g.id})).ok,'vincular grupo');
+            revisar((await espacio(b,'ver',red)).grupos[0].id===g.id,'grupo visible');
+            revisar((await espacio(a,'admin',red,{uid:b.yo.id,admin:true})).ok,'delegar permisos');
+            revisar((await espacio(b,'publicar',red,{texto:'Anuncio'})).post,'admin anuncia');
+            revisar((await espacio(b,'admin',red,{uid:a.yo.id})).codigo===403,'proteger propietario');
+            revisar((await espacio(a,'admin',red,{uid:b.yo.id,admin:false})).ok,'revocar permisos');
+            revisar((await espacio(b,'quitar',red,{chat:g.id})).codigo===403,'admin revocado');
+            revisar((await espacio(a,'quitar',red,{chat:g.id})).ok,'desvincular');
+            revisar((await espacio(b,'seguir',canal)).ok,'seguir canal');
+            for(const medio of ['foto','video','audio']){
+                const subida=(await sube(medio,png,a.token)).subida;
+                const {post}=await espacio(a,'publicar',canal,{medio,subida});
+                revisar(post>0,'publicar '+medio);
+                revisar((await espacio(b,'reaccion',red,{post,emoji:'👍'})).codigo===404,'sin reacciones cruzadas');
+                revisar((await espacio(b,'reaccion',canal,{post,emoji:'👍'})).ok,'reaccionar');
+                const pub=(await espacio(b,'ver',canal)).posts[0];
+                revisar(pub.medio===medio && pub.url && pub.reacciones[0].n===1,'publicación con reacción');
+            }
+            revisar((await espacio(b,'salir',canal)).ok,'dejar canal');
+            revisar((await espacio(b,'ver',canal)).codigo===403,'salida efectiva');
+            revisar((await api('POST','/api/estados',{texto:'😀'.repeat(301)},a.token)).codigo===400,'límite estado');
+            const subida=(await sube('video',png,a.token,'&nombre=inst.mp4')).subida;
+            const inst=(await api('POST','/api/instantaneas',{video_subida:subida,duracion:5000},a.token)).instantanea;
+            revisar(inst.video.startsWith('/archivos/'),'ruta vídeo');
+            revisar((await api('POST','/api/instantaneas/'+inst.id+'/borrar',{},a.token)).ok,'borrar vídeo');
+        }
         // ❤️ Reaccionar y responder a estados
         const ra = await api('POST', `/api/estados/${eb[0].estados[0].id}/reaccion`, { emoji: '❤️' }, b.token);
         revisar(ra.ok && !ra.chat, 'reaccionar a un estado (sin mandar mensaje)');
@@ -312,6 +373,9 @@ servidor.listen(0, async () => {
         revisar((await api('POST', `/api/llamadas/${ll.llamada.id}/fin`, { duracion: 5 }, a.token)).ok, 'colgar');
         const hist = await api('GET', '/api/llamadas', null, b.token);
         revisar(hist.llamadas?.[0]?.otro?.id === ana.id && hist.llamadas[0].video === true, 'historial de llamadas');
+        revisar((await api("POST","/api/llamadas",{para:bea.id},c.token)).codigo===403,"llamada sin aceptar bloqueada");
+        const permiso=await api("POST","/api/solicitudes-mensaje",{para:bea.id,texto:"¿Hablamos?"},c.token);
+        revisar((await api("POST","/api/solicitudes-mensaje/"+permiso.id+"/resolver",{aceptar:true},b.token)).chat,"autoriza contacto para llamada");
         revisar((await api('POST', '/api/llamadas', { para: bea.id }, c.token)).llamada?.id, 'llamada de voz');
         // ✓✓ Entregado: sin la app conectada no llega; al pedir eventos sí
         {
@@ -331,9 +395,10 @@ servidor.listen(0, async () => {
         }
         // 🎵 Música en estados y notas
         {
-            const mus = { titulo: 'Canción', artista: 'Artista', audio: 'https://ejemplo.com/a.m4a', portada: 'https://ejemplo.com/p.jpg', inicio: 30 };
+            const mus = { x: 0.17, y: 0.88, titulo: 'Canción', artista: 'Artista', audio: 'https://ejemplo.com/a.m4a', portada: 'https://ejemplo.com/p.jpg', inicio: 30 };
             revisar((await api('POST', '/api/estados', { texto: '', musica: mus }, a.token)).id, 'estado solo con música');
             const est = (await api('GET', '/api/estados', null, a.token)).estados.find(x => x.mio)?.estados.at(-1);
+            revisar(est?.musica?.x === 0.17 && est.musica.y === 0.88, 'posición musical persistente');
             revisar(est?.musica?.titulo === 'Canción' && est.musica.inicio === 30, 'el estado guarda la canción');
             revisar((await api('POST', '/api/estados', { musica: { audio: 'javascript:alert(1)' } }, a.token)).codigo === 400, 'no acepta enlaces raros de música');
             const yoN = (await api('POST', '/api/yo/nota', { nota: 'escuchando', musica: mus }, a.token)).yo;
@@ -378,6 +443,45 @@ servidor.listen(0, async () => {
             const deB = (await api('GET', '/api/estados', null, b.token)).estados.flatMap(g => g.estados).some(x => x.id === id);
             const deA = (await api('GET', '/api/estados', null, a.token)).estados.flatMap(g => g.estados).find(x => x.id === id);
             revisar(!deB && deA?.oculto === true, 'el estado oculto solo lo ve su dueño');
+        }
+        {
+            const grupo = (await api('POST', '/api/grupos', { nombre: 'Menciones' }, a.token)).chat.id;
+            await api('POST', `/api/chats/${grupo}/agregar`, { usuario: 'beto' }, a.token);
+            const uid = (await api('GET', '/api/yo', null, b.token)).yo.id;
+            const privado = await api('POST', '/api/privado', { usuario: 'beto', grupo_id: grupo, usuario_id: uid }, a.token);
+            revisar(privado.chat?.id === p.chat.id, 'abrir el privado existente desde un grupo');
+            revisar((await api('POST', '/api/privado', { usuario: 'beto', grupo_id: grupo, usuario_id: uid }, c.token)).codigo === 403, 'el grupo debe ser compartido');
+            const enviar = async (texto, token) => (await api('POST', `/api/chats/${grupo}/mensajes`, { texto }, token)).mensaje;
+            const m = await enviar('Hola @Beto, @beto y @caro', a.token);
+            revisar(m.menciones.length === 1 && m.menciones[0] === uid, 'menciones únicas solo del grupo');
+            const editar = (id, texto, token) => api('POST', `/api/mensajes/${id}/editar`, { texto }, token);
+            const borrar = (id, token) => api('POST', `/api/mensajes/${id}/borrar`, {}, token);
+            revisar((await editar(m.id, 'ajeno', b.token)).codigo === 403, 'no editar mensajes ajenos');
+            revisar((await editar(m.id, 'fuera', c.token)).codigo === 404, 'no editar desde fuera');
+            revisar((await editar(m.id, ' ', a.token)).codigo === 400, 'no editar en blanco');
+            const cambio = (await editar(m.id, 'Hola @todos!', a.token)).mensaje;
+            revisar(cambio.editado && cambio.menciones[0] === 'todos', 'edición con mención general');
+            const leer = async () => (await api('GET', `/api/chats/${grupo}/mensajes`, null, b.token)).mensajes.find(x => x.id === m.id);
+            await new Promise(r => setTimeout(r, 150));
+            revisar(recibidos.some(e => e.tipo === 'editado' && e.mensaje.id === m.id), 'edición recibida en tiempo real');
+            revisar((await leer()).texto === 'Hola @todos!', 'el otro miembro ve la edición');
+            revisar((await borrar(m.id, b.token)).codigo === 403, 'un miembro no borra mensajes ajenos');
+            await borrar(m.id, a.token);
+            revisar((await leer()).borrado && !(await leer()).texto, 'eliminación para todos en grupo');
+            revisar((await editar(m.id, 'revivir', a.token)).codigo === 404, 'un borrado no se reactiva');
+            const otro = await enviar('mensaje', b.token);
+            revisar((await editar(otro.id, 'admin', a.token)).codigo === 403, 'el admin no edita mensajes ajenos');
+            revisar((await borrar(otro.id, a.token)).ok, 'admin modera grupo');
+            const dm = (await api('POST', `/api/chats/${privado.chat.id}/mensajes`, { texto: 'DM' }, b.token)).mensaje;
+            revisar((await editar(dm.id, 'Corregido', b.token)).mensaje?.texto === 'Corregido', 'editar en privado');
+            revisar((await borrar(dm.id, a.token)).codigo === 403, 'el owner no modera conversaciones privadas');
+            revisar((await borrar(dm.id, b.token)).ok, 'el autor puede eliminar para ambos');
+            const perfil = usuario => api('POST', '/api/yo/perfil', { usuario, nombre: 'Alberto', info: 'En línea' }, b.token);
+            revisar((await perfil('ana')).codigo === 409 && (await perfil('todos')).codigo === 400, 'usuarios repetidos y reservados');
+            revisar((await perfil('123456789')).codigo === 400, 'no confundir un usuario nuevo con un teléfono');
+            const nuevo = (await perfil('Beto.2')).yo;
+            revisar(nuevo.id === uid && nuevo.usuario === 'beto.2' && nuevo.nombre === 'Alberto' && nuevo.info === 'En línea', 'perfil actualizado');
+            revisar((await api('POST', '/api/privado', { usuario: 'beto.2' }, a.token)).chat.id === privado.chat.id, 'renombrar conserva el chat');
         }
         // 🗑️ Eliminar cuenta (solo owner)
         {
