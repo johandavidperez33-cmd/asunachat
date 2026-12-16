@@ -88,6 +88,21 @@ class MainActivity : Activity() {
         raiz = FrameLayout(this).apply { if(Api.prefs.contains("color.FONDO")) setBackgroundColor(Ui.FONDO) else background = resources.getDrawable(R.drawable.fondo_inicio, theme) }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val barra = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 10), Ui.dp(context, 8)) }
+        val yo = Api.yo
+        // 👤 Mi foto arriba a la izquierda (antes de «AsunaChat»), con el chulito azul de verificado en la esquina (si mi cuenta lo tiene)
+        barra.addView(FrameLayout(this).apply {
+            clipChildren = false
+            marcoAvatar = this
+            pintarAvatar(yo)
+            insigniaYo = android.widget.ImageView(context).apply {
+                setImageResource(R.drawable.ic_verificado); visibility = if (yo.optBoolean("verificado")) View.VISIBLE else View.GONE
+                setOnClickListener { Ui.aviso(this@MainActivity, "✔️ Cuenta verificada · 👑 Creador de AsunaChat") }
+            }
+            // Sello completo y redondo: va DENTRO del recuadro (sin salirse del borde), con un aro oscuro alrededor
+            insigniaYo!!.background = Ui.fondo(0xFF141416.toInt(), Ui.dp(context, 11).toFloat())
+            insigniaYo!!.setPadding(Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2))
+            addView(insigniaYo, FrameLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24), Gravity.BOTTOM or Gravity.END))
+        }, LinearLayout.LayoutParams(Ui.dp(this, 54), Ui.dp(this, 54)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
         barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { typeface = if (Build.VERSION.SDK_INT >= 28) android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, 600, false) else android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD); letterSpacing = -0.056f; maxLines = 1; setAutoSizeTextTypeUniformWithConfiguration(14,26,1,android.util.TypedValue.COMPLEX_UNIT_SP); setOnClickListener { toqueBoveda() } }, LinearLayout.LayoutParams(0, -2, 1f))
         barra.addView(FrameLayout(this).apply {
             background = vidrio(Ui.dp(context, 20).toFloat())
@@ -107,21 +122,6 @@ class MainActivity : Activity() {
             addView(Ui.icono(context, R.drawable.ic_buscar, Color.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             setOnClickListener { BuscarActivity.chats = ultimosChats; startActivity(Intent(this@MainActivity, BuscarActivity::class.java)) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
-        val yo = Api.yo
-        // 👤 Mi foto arriba a la derecha, con el chulito azul de verificado en la esquina (si mi cuenta lo tiene)
-        barra.addView(FrameLayout(this).apply {
-            clipChildren = false
-            marcoAvatar = this
-            pintarAvatar(yo)
-            insigniaYo = android.widget.ImageView(context).apply {
-                setImageResource(R.drawable.ic_verificado); visibility = if (yo.optBoolean("verificado")) View.VISIBLE else View.GONE
-                setOnClickListener { Ui.aviso(this@MainActivity, "✔️ Cuenta verificada · 👑 Creador de AsunaChat") }
-            }
-            // Sello completo y redondo: va DENTRO del recuadro (sin salirse del borde), con un aro oscuro alrededor
-            insigniaYo!!.background = Ui.fondo(0xFF141416.toInt(), Ui.dp(context, 11).toFloat())
-            insigniaYo!!.setPadding(Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2), Ui.dp(context, 2))
-            addView(insigniaYo, FrameLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22), Gravity.BOTTOM or Gravity.END))
-        }, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
         col.addView(barra)
         barraNormal = barra
         barraSel = Ui.fila(this).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 8), Ui.dp(context, 8)); visibility = View.GONE }
@@ -223,12 +223,12 @@ class MainActivity : Activity() {
             return boton
         }
         botonSolicitudes = FrameLayout(this).apply {
-            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 20f))
+            background = vidrio(Ui.dp(context, 20).toFloat())   // igual de claro que los botones de al lado
             contentDescription = "Solicitudes de mensajes"
             addView(Ui.icono(context, R.drawable.ic_chat, Ui.TEXTO, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             setOnClickListener { solicitudesMensajes() }
         }
-        barra.addView(botonSolicitudes, barra.indexOfChild(marcoAvatar), LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { marginEnd = Ui.dp(this@MainActivity, 6) })
+        barra.addView(botonSolicitudes, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { marginEnd = Ui.dp(this@MainActivity, 6) })
         contadorSolicitudes = Ui.texto(this,"",11f,Color.WHITE,true).apply {
             gravity = Gravity.CENTER
             background = Ui.fondo(Ui.TEXTO,Ui.dp(context,12f))
@@ -308,9 +308,9 @@ class MainActivity : Activity() {
         if (clave == claveAvatar) return
         if (claveAvatar.isNotEmpty()) marco.removeViewAt(0)
         claveAvatar = clave
-        marco.addView(Ui.avatar(this, 40, yo.optString("nombre"), yo.optString("foto").takeUnless { yo.isNull("foto") || it.isBlank() }).apply {
+        marco.addView(Ui.avatar(this, 46, yo.optString("nombre"), yo.optString("foto").takeUnless { yo.isNull("foto") || it.isBlank() }).apply {
             setOnClickListener { startActivity(Intent(this@MainActivity, PerfilActivity::class.java)) }
-        }, 0, FrameLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40), Gravity.TOP or Gravity.START))
+        }, 0, FrameLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46), Gravity.TOP or Gravity.START))
     }
     private var insigniaYo: android.widget.ImageView? = null
     private var botonOwner: View? = null
