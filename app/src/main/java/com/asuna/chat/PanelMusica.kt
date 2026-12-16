@@ -45,6 +45,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         removeCallbacks(consultar)
         cerrarVideo()
         ejecutor.shutdownNow()
+        colaVideo.shutdownNow()
         super.onDetachedFromWindow()
     }
 
@@ -72,6 +73,16 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         scroll.setSelection(0)
     }
 
+    private fun <T> consultarConReintento(buscar:()->T):T {
+        try { return buscar() } catch(e:Exception) {
+            val temporal=generateSequence<Throwable>(e){it.cause}.take(8).any {
+                it is java.net.SocketException || it is java.net.SocketTimeoutException || it is java.net.UnknownHostException
+            }
+            if(!temporal || Thread.currentThread().isInterrupted) throw e
+            Thread.sleep(950)
+            return buscar()
+        }
+    }
     private fun cargar(n: Int) {
         pendiente = false
         val turno = ++generacion
@@ -80,13 +91,14 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         estado = "Buscando en $fuente…"
         hayMas = false
         pintar()
+        solicitud?.cancel(true)
         solicitud = ejecutor.submit {
-            val r = runCatching {
+            val r = runCatching { consultarConReintento {
                 if (fuente != "YouTube") Catalogos.consultar(fuente, consulta, n)
                 else BusquedaYouTube.videoId(consulta)?.let {
                     listOf(Pista("https://www.youtube.com/watch?v=$it", "Reproducir video", "YouTube", "Video"))
                 } ?: MotorCanciones.videos(consulta)
-            }
+            } }
             a.runOnUiThread {
                 if (turno != generacion || a.isDestroyed) return@runOnUiThread
                 val nuevas = r.getOrNull().orEmpty().filter { p -> red.none { it.url == p.url } }
@@ -109,6 +121,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
 
     private var panelVideo: LinearLayout? = null
     private var vistaWeb: android.webkit.WebView? = null
+    private val colaVideo=java.util.concurrent.Executors.newSingleThreadExecutor()
     private var tareaVideo: java.util.concurrent.Future<*>? = null
     private var compacta=false
     private var pausada=false
@@ -254,7 +267,8 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     }
 
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
-    private fun reproducirVideo(cola:List<Pista>,i:Int) {
+    private fun reproducirVideo(cola:List<Pista>,i:Int,segundoInicial:Int=0) {
+        var ultimoSegundo=segundoInicial
         val pista=cola.getOrNull(i) ?: return
         buscar.clearFocus()
         a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(buscar.windowToken,0)
@@ -297,7 +311,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         var enlace="https://www.youtube.com/results?search_query="+android.net.Uri.encode(pista.artista+" "+pista.titulo)
         marco.addView(Ui.fila(a).apply {
             if(i>0) addView(accion("◀"){ reproducir(cola,i-1) })
-            addView(accion("Reintentar"){ reproducir(cola,i) },LayoutParams(0,-2,1f))
+            addView(accion("Reintentar"){ if(!ServicioMusica.enLlamada){ cerrarVideo(); mini.detenerAudio(); reproducirVideo(cola,i,ultimoSegundo) } },LayoutParams(0,-2,1f))
             addView(accion("Abrir YouTube"){ 
                 val abrir=Intent(Intent.ACTION_VIEW,android.net.Uri.parse(enlace))
                 runCatching { a.startActivity(Intent(abrir).setPackage("com.google.android.youtube")) }
@@ -343,8 +357,8 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         addView(marco,LayoutParams(-1,0,1f))
         mostrarPestana(!compacta)
         if(web==null){ aviso.text="Actualiza Android System WebView"; return }
-        tareaVideo=ejecutor.submit {
-            val r=runCatching { MotorCanciones.identificar(pista.url) }
+        tareaVideo=colaVideo.submit {
+            val r=runCatching { consultarConReintento { MotorCanciones.identificar(pista.url) } }
             a.runOnUiThread {
                 if(panelVideo!==marco || a.isDestroyed) return@runOnUiThread
                 if(pausada || ServicioMusica.enLlamada){ cerrarVideo(); return@runOnUiThread }
@@ -366,7 +380,81 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     mediaPlaybackRequiresUserGesture=false
                 }
                 var listo=false
+                var ronda=0
+                var posicion=segundoInicial
+                var reintentando=false
+                var detenido=false
+                fun vigente()=panelVideo===marco && vistaWeb===web && !a.isDestroyed
+                fun activo()=vigente() && !pausada && !plegado && !ServicioMusica.enLlamada && isShown
+                fun cargarMarco(){
+                    if(!vigente()) return
+                    reintentando=false
+                    listo=false
+                    val turno=++ronda
+                    val html="""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+                        <style>html,body,#player{width:100%;height:100%;margin:0;background:black;border:0}</style></head>
+                        <body><div id="player"></div><script>
+                        var timer,version='$turno|';
+                        function enviar(t){ document.title=version+t }
+                        function posicionActual(){return Math.max(0,Math.floor(window.repro.getCurrentTime()||0))}
+                        function cambio(e){
+                          clearTimeout(timer);
+                          if(e.data===0) enviar('fin');
+                          if(e.data===1) enviar('play');
+                          if(e.data===2) enviar('pausa');
+                          if(e.data===3){
+                            var inicio=posicionActual();
+                            timer=setTimeout(function(){
+                              if(!window.enPausa && window.repro.getPlayerState()===3 && posicionActual()===inicio)
+                                enviar('atasco'+inicio)
+                            },20000)
+                          }
+                        }
+                        function onYouTubeIframeAPIReady(){
+                          window.repro=new YT.Player('player',{videoId:'$id',playerVars:{origin:'$origen',playsinline:1,controls:1,start:$posicion},
+                            events:{onReady:function(){enviar('listo')},
+                            onAutoplayBlocked:function(){clearTimeout(timer);enviar('tocar')},
+                            onError:function(e){clearTimeout(timer);enviar('error'+e.data)},
+                            onStateChange:cambio}})
+                        }
+                        </script><script src="https://www.youtube.com/iframe_api" onerror="enviar('sinred')"></script></body></html>"""
+                    web.loadDataWithBaseURL(origen+"/",html,"text/html","UTF-8",null)
+                    web.postDelayed({
+                        if(vigente() && ronda==turno && !listo && !reintentando) {
+                            if(activo() && ronda<3) {
+                                aviso.text="YouTube tarda en responder · Reintentando…"
+                                cargarMarco()
+                            } else aviso.text="YouTube no respondió. Pulsa Reintentar."
+                        }
+                    },20000)
+                }
+                fun recuperar(){
+                    if(!vigente() || reintentando || detenido) return
+                    if(ronda>=3 || !activo()){
+                        aviso.text="Conexión interrumpida · Pulsa Reintentar"
+                        return
+                    }
+                    aviso.text="Reconectando YouTube · $ronda/2"
+                    reintentando=true
+                    val turno=ronda
+                    web.postDelayed({
+                        if(vigente() && turno==ronda && reintentando) {
+                            reintentando=false
+                            if(activo() && !detenido) cargarMarco()
+                            else aviso.text="Pulsa Reintentar para continuar"
+                        }
+                    },if(ronda==1) 2000L else 5000L)
+                }
                 web.webViewClient=object: android.webkit.WebViewClient(){
+                    override fun onRenderProcessGone(v:android.webkit.WebView,detail:android.webkit.RenderProcessGoneDetail):Boolean {
+                        if(vistaWeb===v){
+                            vistaWeb=null
+                            marco.removeView(v)
+                            v.destroy()
+                            aviso.text="El reproductor se cerró. Pulsa Reintentar."
+                        }
+                        return true
+                    }
                     override fun shouldOverrideUrlLoading(v:android.webkit.WebView,req:android.webkit.WebResourceRequest):Boolean {
                         if(!req.isForMainFrame) return req.url.scheme!="https"
                         if(req.hasGesture() && req.url.scheme=="https")
@@ -376,27 +464,41 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 }
                 web.webChromeClient=object: android.webkit.WebChromeClient(){
                     override fun onReceivedTitle(v:android.webkit.WebView,t:String?) {
-                        if(panelVideo!==marco) return
+                        if(!vigente() || t==null || !t.startsWith("$ronda|")) return
+                        val evento=t.substringAfter('|')
                         when {
-                            t=="YTlisto" -> { listo=true; aviso.text=pista.titulo; continuarVideo() }
-                            t=="YTtocar" -> { listo=true; aviso.text="Toca ▶ en el video" }
-                            t=="YTfin" && i+1<cola.size -> v.post { if(panelVideo===marco && isShown && !pausada && !plegado) reproducir(cola,i+1) }
-                            t?.startsWith("YTerror")==true -> { listo=true; aviso.text="YouTube · Error "+t.removePrefix("YTerror").take(6)+" · Prueba Abrir YouTube" }
+                            evento=="listo" -> { listo=true; reintentando=false; aviso.text=pista.titulo; if(activo()) continuarVideo() }
+                            evento=="play" -> {
+                                detenido=false; reintentando=false; listo=true; aviso.text=pista.titulo
+                                if(!activo()) v.evaluateJavascript("window.repro.pauseVideo()",null)
+                            }
+                            evento=="pausa" || evento=="tocar" -> {
+                                detenido=true; listo=true; reintentando=false; aviso.text="Toca ▶ en el video"
+                            }
+                            evento=="fin" -> {
+                                detenido=true; reintentando=false
+                                if(i+1<cola.size) v.post { if(activo()) reproducir(cola,i+1) }
+                            }
+                            evento.startsWith("atasco") -> {
+                                posicion=evento.removePrefix("atasco").toIntOrNull()?.coerceAtLeast(0) ?: posicion
+                                ultimoSegundo=posicion
+                                recuperar()
+                            }
+                            evento=="sinred" -> recuperar()
+                            evento.startsWith("error") -> {
+                                listo=true; reintentando=false
+                                val codigo=evento.removePrefix("error").take(6)
+                                aviso.text=when(codigo){
+                                    "101","150" -> "Este video solo se puede abrir en YouTube"
+                                    "100" -> "Video privado o no disponible"
+                                    "153" -> "YouTube no validó la app · Abre YouTube"
+                                    else -> "YouTube · Error $codigo · Prueba Abrir YouTube"
+                                }
+                            }
                         }
                     }
                 }
-                web.postDelayed({ if(panelVideo===marco && !listo) aviso.text="YouTube no respondió. Reintenta o abre YouTube." },18000)
-                val html="""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-                    <style>html,body,#player{width:100%;height:100%;margin:0;background:black;border:0}</style></head>
-                    <body><div id="player"></div><script>
-                    function onYouTubeIframeAPIReady(){
-                       window.repro=new YT.Player('player',{videoId:'$id',playerVars:{origin:'$origen',playsinline:1,controls:1},
-                         events:{onReady:function(e){document.title='YTlisto'},
-                         onAutoplayBlocked:function(){document.title='YTtocar'},
-                         onError:function(e){document.title='YTerror'+e.data},
-                         onStateChange:function(e){if(e.data===0)document.title='YTfin'}}})}
-                    </script><script src="https://www.youtube.com/iframe_api"></script></body></html>"""
-                web.loadDataWithBaseURL(origen+"/",html,"text/html","UTF-8",null)
+                cargarMarco()
             }
         }
     }
