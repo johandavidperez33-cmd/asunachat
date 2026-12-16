@@ -12,24 +12,12 @@ jobs:
         shell: python
         run: |
           import urllib.request as u, json, time, urllib.parse as p
-          for ruta in ['feed/search?keywords=Colombia&count=15&region=CO','feed/list?region=CO&count=12','feed/search?keywords=Colombia&count=10&cursor=0']:
+          for link in ["https://www.tiktok.com/@shakira/video/7238426865944382762","https://www.tiktok.com/@shakira/video/7484362670443924782","https://www.tiktok.com/@shakira/video/7599061763161607454","https://www.tiktok.com/@shakira/video/7650651611039141150","https://www.tiktok.com/@shakira/video/7190100711928253742","https://www.tiktok.com/@maluma/video/7304333746692558086","https://www.tiktok.com/@maluma/video/7263636998517230853","https://www.tiktok.com/@monitello3/video/7600961825299107090","https://www.tiktok.com/@_karentovar_/video/7448813705468431622","https://www.tiktok.com/@soydianamelo_/video/6988864794258377990","https://www.tiktok.com/@visitbogota.co/video/7391623218827660550","https://www.tiktok.com/@karolg/video/7402364365887868190","https://www.tiktok.com/@tropicanacolombia/video/7480917360698871046","https://www.tiktok.com/@carlosferiag/video/7409393805352258822"]:
               try:
-                  r=u.urlopen(u.Request('https://www.tikwm.com/api/'+ruta,headers={'Accept':'application/json'}),timeout=12)
+                  r=u.urlopen("https://www.tiktok.com/oembed?url="+p.quote(link,safe=''),timeout=6)
                   b=json.load(r)
-                  d=b.get('data')
-                  v=d.get('videos',[]) if isinstance(d,dict) else d or []
-                  print('PRUEBA',ruta,r.status,b.get('code'),str(b.get('msg'))[:65],len(v))
-                  if v:
-                      for k in ['play','wmplay']:
-                          url=v[0].get(k,'')
-                          print('MEDIO',k,p.urlparse(url).hostname,url.startswith('/'))
-                          if url.startswith('/'):url='https://www.tikwm.com'+url
-                          if p.urlparse(url).hostname in ['www.tikwm.com','tikwm.com']:
-                              try:
-                                  f=u.urlopen(u.Request(url,headers={'Range':'bytes=0-1023'}),timeout=8)
-                                  print('VIDEO',f.status,f.headers.get_content_type(),len(f.read(1024)))
-                              except Exception as e:print('VIDEO',str(e)[:70])
-              except Exception as e:print('PRUEBA',ruta,str(e)[:80])
-              time.sleep(2)
-          with u.urlopen('https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',timeout=10) as r:
-              print('PORTADA',r.status,r.headers.get_content_type())
+                  print('PRUEBA',link.split('/')[-1],b.get('author_name'),str(b.get('title'))[:65],bool(b.get('thumbnail_url')))
+              except Exception as e:print('PRUEBA',link.split('/')[-1],str(e)[:55])
+              time.sleep(0.6)
+          with u.urlopen("https://www.tiktok.com/player/v1/7402364365887868190",timeout=10) as r:
+              print("VIDEO",r.status,r.headers.get_content_type(),len(r.read()))
