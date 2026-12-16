@@ -34,18 +34,8 @@ class ServicioMusica : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val datos = androidx.media3.datasource.ResolvingDataSource.Factory(
-            androidx.media3.datasource.DefaultDataSource.Factory(this),
-            object : androidx.media3.datasource.ResolvingDataSource.Resolver {
-                override fun resolveDataSpec(dataSpec: androidx.media3.datasource.DataSpec): androidx.media3.datasource.DataSpec {
-                    if (dataSpec.uri.scheme != "asuna-music") return dataSpec
-                    return dataSpec.withUri(MotorCanciones.resolver(dataSpec.uri))
-                }
-            }
-        )
         val player =
             ExoPlayer.Builder(this)
-                .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(datos))
                 .setAudioAttributes(AudioAttributes.DEFAULT, true)
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
