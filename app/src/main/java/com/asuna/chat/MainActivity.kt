@@ -148,11 +148,18 @@ class MainActivity : Activity() {
         contenido.addView(filaHistorias)
         lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 4), Ui.dp(context, 12), Ui.dp(context, 72)) }
         contenido.addView(lista)
-        secciones = ScrollView(this).apply { addView(contenido); isVerticalScrollBarEnabled = false }
+        secciones = ScrollView(this).apply {
+            addView(contenido)
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            setPadding(0, 0, 0, Ui.dp(context, 84))
+        }
         musica = PanelMusica(this, mini)
-        col.addView(musica, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(musica, LinearLayout.LayoutParams(-1, 0, 1f).apply {
+            bottomMargin = Ui.dp(this@MainActivity, 84)
+        })
         col.addView(secciones, LinearLayout.LayoutParams(-1, 0, 1f))
-        raiz.addView(col,FrameLayout.LayoutParams(-1,-1).apply { bottomMargin=Ui.dp(this@MainActivity,84) })
+        raiz.addView(col, FrameLayout.LayoutParams(-1, -1))
         // Barra inferior
         val dock = LinearLayout(this).apply {
             contentDescription="Navegación principal"
