@@ -150,6 +150,8 @@ object Eventos {
         if (e.optString("tipo") == "solicitud_mensaje") Notificaciones.aviso(app, 600000 + e.optInt("id"), "Nueva solicitud de mensaje", "Alguien quiere conversar contigo en AsunaChat", 0, abrirSolicitudes = true)
         if (e.optString("tipo") == "reporte") Notificaciones.aviso(app, 400000 + (System.currentTimeMillis() % 1000).toInt(), "🚩 Nuevo reporte",
             "${e.optJSONObject("de")?.optString("nombre") ?: "Alguien"} reportó un ${if (e.optString("que") == "grupo") "grupo" else if (e.optString("que") == "mensaje") "mensaje" else "usuario"}. Ábrelo en el panel 👑", 0)
+        // 🚀 Salió una versión nueva: se baja e instala ya mismo (sin esperar la revisión de cada 15 min)
+        if (e.optString("tipo") == "actualizacion" && e.optInt("version") > BuildConfig.VERSION_CODE) Actualizador.revisarEnFondo(app)
         if (e.optString("tipo") == "anuncio") Notificaciones.aviso(app, 500000 + (System.currentTimeMillis() % 1000).toInt(), "📢 AsunaChat", e.optString("texto"), 0)
         if (e.optString("tipo") == "aprobado") Notificaciones.aviso(app, e.optInt("chat"), "✅ ¡Te aprobaron!", "Ya eres parte de \"${e.optString("nombre")}\"", e.optInt("chat"))
     }
