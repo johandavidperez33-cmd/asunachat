@@ -221,7 +221,11 @@ class EspaciosActivity : Activity() {
                     .find { it.optInt("id") == id }
                     ?.let { e ->
                         if (tipo == "Red" && !soloAvisos) { /* La cabecera se construye con los grupos reales. */ }
-                        else if (tipo != "Red") titulo(e.getString("nombre") + "  ·  " + e.getInt("total"))
+                        else if (tipo != "Red") {
+                            filaRed(R.drawable.ic_avisos_red, e.getString("nombre"), e.getInt("total").toString() + " seguidores", e.optString("foto").takeIf { it.isNotBlank() && it != "null" }) {
+                                Ui.aviso(this, e.optString("descripcion").ifBlank { "Canal público de Asuna" })
+                            }
+                        }
                         if (e.isNull("admin"))
                             boton(if (tipo == "Red") "Unirme" else "Seguir", true) {
                                 ejecutar("seguir")
@@ -339,7 +343,19 @@ class EspaciosActivity : Activity() {
                     })
                 return@enFondo
             }
-            titulo(if (tipo == "Red") "Avisos oficiales" else "Publicaciones")
+            if (tipo == "Difusión") {
+                val aviso = Ui.texto(this, "Este canal es público. Solo los administradores pueden publicar.", 13f, Ui.GRIS)
+                aviso.gravity = android.view.Gravity.CENTER
+                col.addView(aviso)
+                if (admin && r.filas("posts").isEmpty()) {
+                    val bienvenida = Ui.columna(this).apply { background = Ui.fondo(Ui.PANEL, Ui.dp(context, 18f)) }
+                    bienvenida.addView(Ui.texto(this, "Aumenta los seguidores de " + e.getString("nombre"), 17f, Ui.TEXTO, true))
+                    bienvenida.addView(Ui.boton(this, "Añadir descripción", false) {
+                        Ui.pedirTexto(this, "Descripción del canal", "Descripción") { ejecutar("perfil", "descripcion" to it) }
+                    })
+                    col.addView(bienvenida)
+                }
+            } else titulo("Avisos oficiales")
             if (tipo == "Red") col.getChildAt(col.childCount - 1).tag = "avisos-red"
             if (admin && tipo == "Difusión") {
                 (campo.parent as? android.view.ViewGroup)?.removeView(campo)
