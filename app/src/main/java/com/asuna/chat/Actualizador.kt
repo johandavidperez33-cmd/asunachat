@@ -59,16 +59,43 @@ object Actualizador {
 
     /** Descarga la última APK completa sin bloquear la pantalla. */
     fun revisar(act: Activity, avisarSiNoHay: Boolean = false) {
+        iniciarVigilancia(act)
         programar(act)
         revisarEnFondo(act.applicationContext, act, avisarSiNoHay)
     }
 
+    private var vigilanciaIniciada = false
+    private var actividadVisible: Activity? = null
+    private val vigilancia = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun iniciarVigilancia(act: Activity) {
+        if (vigilanciaIniciada) return
+        vigilanciaIniciada = true
+        val app = act.application
+        app.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+            override fun onActivityResumed(a: Activity) { actividadVisible = a; revisarEnFondo(app, a) }
+            override fun onActivityPaused(a: Activity) { if (actividadVisible === a) actividadVisible = null }
+            override fun onActivityStarted(a: Activity) {}
+            override fun onActivityStopped(a: Activity) {}
+            override fun onActivityCreated(a: Activity, state: android.os.Bundle?) {}
+            override fun onActivitySaveInstanceState(a: Activity, state: android.os.Bundle) {}
+            override fun onActivityDestroyed(a: Activity) { if (actividadVisible === a) actividadVisible = null }
+        })
+        vigilancia.postDelayed(object : Runnable {
+            override fun run() {
+                actividadVisible?.let { revisarEnFondo(app) }
+                vigilancia.postDelayed(this, 15000L)
+            }
+        }, 15000L)
+    }
+
     fun programar(c: android.content.Context) {
         val scheduler = c.getSystemService(android.app.job.JobScheduler::class.java)
-        if (scheduler.getPendingJob(8201) != null) return
-        scheduler.schedule(android.app.job.JobInfo.Builder(8201, android.content.ComponentName(c, ActualizacionJob::class.java))
+        if (scheduler.getPendingJob(8202) != null) return
+        scheduler.cancel(8201)
+        scheduler.schedule(android.app.job.JobInfo.Builder(8202, android.content.ComponentName(c, ActualizacionJob::class.java))
             .setRequiredNetworkType(android.app.job.JobInfo.NETWORK_TYPE_ANY)
-            .setPeriodic(30 * 60 * 1000L).setPersisted(true).build())
+            .setPeriodic(15 * 60 * 1000L).setPersisted(true).build())
     }
 
     fun revisarEnFondo(c: android.content.Context, act: Activity? = null, avisarSiNoHay: Boolean = false, terminado: () -> Unit = {}) {
