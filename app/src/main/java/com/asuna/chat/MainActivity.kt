@@ -91,7 +91,7 @@ class MainActivity : Activity() {
         barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { letterSpacing = -0.02f; maxLines = 1; setOnClickListener { toqueBoveda() } }, LinearLayout.LayoutParams(0, -2, 1f))
         barra.addView(FrameLayout(this).apply {
             background = vidrio(Ui.dp(context, 20).toFloat())
-            addView(Ui.icono(context, R.drawable.ic_link, Color.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            addView(Ui.icono(context, R.drawable.ic_asuna_browser, Ui.TEXTO, 24), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             contentDescription = "Asuna Browser"
             setOnClickListener { startActivity(Intent(this@MainActivity, AsunaBrowserActivity::class.java)) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
