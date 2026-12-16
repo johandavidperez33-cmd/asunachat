@@ -1,6 +1,7 @@
 package com.asuna.chat
 
 import android.app.Activity
+import coil.load
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
@@ -58,7 +59,15 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         pagina = 0
         estado = ""
         val texto = buscar.text.toString().trim()
-        if (lista == "TikTok") { pintar(); return }
+        if (lista == "TikTok") {
+            if (texto.isEmpty() || texto.equals("Colombia",true)) {
+                red.addAll(seleccionTik)
+                estado = "Selección Colombia · Videos públicos"
+            } else red.addAll(seleccionTik.filter { it.coincide(texto) })
+            pintar()
+            scroll.setSelection(0)
+            return
+        }
         val fuente = if (lista == "YouTube") "YouTube" else Catalogos.fuente(lista, texto)
         if (activa && fuente != null) {
             if (texto.length == 1) estado = "Escribe al menos dos caracteres"
@@ -91,10 +100,17 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             a.runOnUiThread {
                 if (turno != generacion || a.isDestroyed) return@runOnUiThread
                 val nuevas = r.getOrNull().orEmpty().filter { p -> red.none { it.url == p.url } }
+                if (fuente == "TikTok" && nuevas.isEmpty() && red.isEmpty() && consulta.isNotBlank()) {
+                    estado = "Sin resultados en línea. Prueba un enlace de TikTok o explora la selección."
+                    pintar()
+                    return@runOnUiThread
+                }
                 red.addAll(nuevas)
                 pagina = n
                 hayMas = fuente != "YouTube" && nuevas.isNotEmpty() && (fuente == Catalogos.RADIO || (consulta.isBlank() && n < 4))
                 estado = when {
+                    fuente == "TikTok" && r.isFailure && red.isNotEmpty() -> "Resultados locales · Búsqueda en línea no disponible"
+                    fuente == "TikTok" && r.isFailure -> "Búsqueda no disponible. Pega el enlace completo de un video público."
                     r.isFailure -> "No se pudo consultar $fuente"
                     nuevas.isEmpty() && n == 0 -> "Sin coincidencias en $fuente. Prueba otro título o artista."
                     nuevas.isEmpty() -> "Sin más resultados en $fuente"
@@ -107,6 +123,143 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         }
     }
 
+    private val seleccionTik = listOf(
+        Pista("https://www.tiktok.com/@karolg/video/7402364365887868190", "Karol G · 1:16", "@karolg", "TikTok"),
+        Pista("https://www.tiktok.com/@maluma/video/7304333746692558086", "Maluma bailando · 0:28", "@maluma", "TikTok"),
+        Pista("https://www.tiktok.com/@shakira/video/7484362670443924782", "Shakira · 1:14", "@shakira", "TikTok"),
+        Pista("https://www.tiktok.com/@soydianamelo_/video/6988864794258377990", "Un hotel cerca de Bogotá · 0:29", "@soydianamelo_", "TikTok"),
+        Pista("https://www.tiktok.com/@tropicanacolombia/video/7480917360698871046", "Tropicana Colombia · 2:29", "@tropicanacolombia", "TikTok"),
+        Pista("https://www.tiktok.com/@carlosferiag/video/7409393805352258822", "Carlos Feria · 0:09", "@carlosferiag", "TikTok"),
+        Pista("https://www.tiktok.com/@_karentovar_/video/7448813705468431622", "Karen Tovar · 0:42", "@_karentovar_", "TikTok"),
+        Pista("https://www.tiktok.com/@shakira/video/7238426865944382762", "Shakira · 0:29", "@shakira", "TikTok"),
+        Pista("https://www.tiktok.com/@maluma/video/7263636998517230853", "Maluma · 0:46", "@maluma", "TikTok"),
+        Pista("https://www.tiktok.com/@shakira/video/7599061763161607454", "Shakira · 0:20", "@shakira", "TikTok"),
+        Pista("https://www.tiktok.com/@shakira/video/7650651611039141150", "Shakira · 0:57", "@shakira", "TikTok"),
+        Pista("https://www.tiktok.com/@shakira/video/7190100711928253742", "Shakira · 0:18", "@shakira", "TikTok")
+    )
+
+    private fun idTik(q: String): String? {
+        val uri = android.net.Uri.parse(q)
+        if (uri.scheme != "https" || uri.host !in setOf("tiktok.com","www.tiktok.com","m.tiktok.com")) return null
+        return Regex("/(?:video|player/v1)/(\\d{15,22})(?:/|$)").find(uri.path.orEmpty())?.groupValues?.get(1)
+    }
+
+    private var playerTik: android.webkit.WebView? = null
+
+    private fun sugerenciasTik(web: android.webkit.WebView) {
+        if (web !== playerTik || lista != "TikTok" || red.size >= 48 || buscar.text.isNotBlank()) return
+        web.evaluateJavascript("""Array.from(document.querySelectorAll('a[href*="/video/"]')).slice(0,30).map(function(a){return [a.href,(a.querySelector('img')?.alt || a.innerText || '').slice(0,90)]})""", { datos ->
+            if (web !== playerTik || lista != "TikTok") return@evaluateJavascript
+            val enlaces = runCatching { JSONArray(datos) }.getOrNull() ?: return@evaluateJavascript
+            val inicial = red.size
+            for (i in 0 until enlaces.length()) {
+                if (red.size >= 48) break
+                val item = enlaces.optJSONArray(i) ?: continue
+                val link = item.optString(0).substringBefore('?').substringBefore('#')
+                val id = idTik(link) ?: continue
+                if (red.any { idTik(it.url) == id }) continue
+                val autor = android.net.Uri.parse(link).pathSegments.firstOrNull() ?: continue
+                if (!autor.startsWith("@")) continue
+                red.add(Pista(link, item.optString(1).trim().ifBlank { "Video de $autor" }, autor, "TikTok"))
+            }
+            if (red.size > inicial) {
+                estado = "TikTok · ${red.size} videos con sugerencias"
+                pintar()
+            }
+        })
+    }
+
+    private fun abrirTik(url: String, busqueda: Boolean = false) {
+        if (ServicioMusica.enLlamada) return Ui.aviso(a, "Termina la llamada para ver videos")
+        val link = android.net.Uri.parse(url)
+        val hosts = setOf("www.tiktok.com","m.tiktok.com","tiktok.com","vm.tiktok.com","vt.tiktok.com")
+        if (link.scheme != "https" || link.host !in hosts || link.userInfo != null || link.port != -1) return
+        cerrarVideo()
+        ServicioMusica.interrumpir()
+        val marco = LinearLayout(a).apply { orientation = VERTICAL }
+        val web = android.webkit.WebView(a)
+        playerTik = web
+        panelVideo = marco
+        val info = Ui.texto(a, "TikTok", 14f, Ui.TEXTO, true)
+        marco.addView(Ui.fila(a).apply {
+            addView(info, LayoutParams(0,-2,1f))
+            val posicion = red.indexOfFirst { it.url == url }
+            if (posicion >= 0 && red.size > 1) addView(accion("Siguiente") {
+                val otra = red[(posicion + 1) % red.size]
+                if (idTik(otra.url) != null) abrirTik(otra.url) else verVideo(null, otra)
+            })
+            addView(accion("↻") { abrirTik(url,busqueda) }.apply { contentDescription = "Reintentar" })
+            addView(accion("Cerrar") { cerrarVideo() })
+        })
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mediaPlaybackRequiresUserGesture = true
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            userAgentString = userAgentString.replace("; wv", "").replace("Version/4.0 ", "")
+            useWideViewPort = true
+            loadWithOverviewMode = false
+        }
+        web.setBackgroundColor(android.graphics.Color.BLACK)
+        web.webChromeClient = android.webkit.WebChromeClient()
+        val adaptar = """
+            (function(){
+                if(!document.head || window.asunaVideo)return;
+                window.asunaVideo=true;
+                var meta=document.querySelector('meta[name=viewport]')||document.createElement('meta');
+                meta.name='viewport';meta.content='width=device-width,initial-scale=1';document.head.appendChild(meta);
+                var n=0;
+                var timer=setInterval(function(){
+                    var video=document.querySelector('video');
+                    if(++n>35){clearInterval(timer);return;}
+                    if(!video||video.readyState<1)return;
+                    clearInterval(timer);
+                    video.controls=true;
+                    video.playsInline=true;
+                    video.setAttribute('controlslist','nodownload');
+                    var style=document.createElement('style');
+                    style.textContent='html,body{background:black!important;overflow:hidden!important}body *{visibility:hidden!important}body video[data-asuna]{visibility:visible!important;position:fixed!important;inset:0!important;z-index:2147483647!important;width:100vw!important;height:100vh!important;max-height:none!important;object-fit:contain!important;background:black!important}';
+                    video.setAttribute('data-asuna','1');
+                    for(var p=video.parentElement;p&&p!==document.body;p=p.parentElement){
+                        p.style.setProperty('transform','none','important');
+                        p.style.setProperty('overflow','visible','important');
+                        p.style.setProperty('contain','none','important');
+                    }
+                    document.head.appendChild(style);
+                },350);
+            })()
+        """.trimIndent()
+        web.webViewClient = object : android.webkit.WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: android.webkit.WebView, req: android.webkit.WebResourceRequest): Boolean {
+                val u = req.url
+                if (u.scheme != "https") return true
+                if (!req.isForMainFrame) return false
+                if (u.host !in hosts || u.port != -1 || u.userInfo != null) return true
+                return !u.path.orEmpty().contains("/video/") && !u.path.orEmpty().startsWith("/t/") &&
+                    u.host !in setOf("vm.tiktok.com","vt.tiktok.com") && !(busqueda && u.path.orEmpty().startsWith("/search"))
+            }
+            override fun onPageFinished(v: android.webkit.WebView, pagina: String) {
+                v.postDelayed({ sugerenciasTik(v) }, 5000L)
+                if (playerTik === web && idTik(pagina) != null) v.evaluateJavascript(adaptar,null)
+            }
+            override fun doUpdateVisitedHistory(v: android.webkit.WebView, pagina: String, recarga: Boolean) {
+                if (playerTik === web && idTik(pagina) != null) v.evaluateJavascript(adaptar,null)
+            }
+            override fun onReceivedError(v: android.webkit.WebView, req: android.webkit.WebResourceRequest, e: android.webkit.WebResourceError) {
+                if (req.isForMainFrame) info.text = "Sin conexión"
+            }
+            override fun onReceivedHttpError(v: android.webkit.WebView, req: android.webkit.WebResourceRequest, r: android.webkit.WebResourceResponse) {
+                if (req.isForMainFrame) info.text = "TikTok · HTTP " + r.statusCode
+            }
+        }
+        marco.addView(web, LayoutParams(-1,0,1f))
+        scroll.visibility = GONE
+        addView(marco, LayoutParams(-1,0,1f))
+        web.loadUrl(url)
+    }
+
     private var panelVideo: LinearLayout? = null
     private var reproductor: androidx.media3.exoplayer.ExoPlayer? = null
     private var tareaVideo: java.util.concurrent.Future<*>? = null
@@ -114,6 +267,12 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     fun cerrarVideo(): Boolean {
         val panel = panelVideo ?: return false
         panelVideo = null
+        playerTik?.let { web ->
+            playerTik = null
+            web.stopLoading()
+            panel.removeView(web)
+            web.destroy()
+        }
         tareaVideo?.cancel(true)
         tareaVideo = null
         reproductor?.release()
@@ -265,6 +424,15 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             if (id != null) youtube(id) else { actualizar(); removeCallbacks(consultar); cargar(0) }
             return
         }
+        if (q.isBlank() || q.equals("Colombia", true)) { actualizar(); return }
+        val directa = android.net.Uri.parse(q)
+        if (directa.scheme == "https") {
+            if (idTik(q) != null || directa.host in setOf("vm.tiktok.com","vt.tiktok.com") ||
+                (directa.host == "www.tiktok.com" && directa.path.orEmpty().startsWith("/t/"))) {
+                abrirTik(directa.buildUpon().clearQuery().fragment(null).build().toString())
+            } else Ui.aviso(a, "Pega el enlace público de un video de TikTok")
+            return
+        }
         fun consultarTikTok() {
             if (lista != "TikTok") return
             actualizar()
@@ -368,8 +536,9 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         if (lista == "TikTok" || lista == "YouTube") {
             val videos = red.toList()
             if (lista == "TikTok") {
-                resultados.addView(accion(if (buscar.text.isNullOrBlank()) "Explorar Colombia" else "Buscar en TikTok", true) { buscarVideo() })
-                resultados.addView(Ui.texto(a, estado.ifBlank { "Busca un tema o pega un enlace público · TikWM" }, 14f, Ui.GRIS))
+                resultados.addView(accion(if (buscar.text.isNullOrBlank()) "Explorar Colombia" else if (idTik(buscar.text.toString().trim()) != null) "Ver video" else "Buscar en TikTok", true) { buscarVideo() })
+                if (buscar.text.isNotBlank()) resultados.addView(accion("Ver selección Colombia") { buscar.setText("") })
+                resultados.addView(Ui.texto(a, estado.ifBlank { "Busca un tema o pega un enlace público" }, 14f, Ui.GRIS))
             } else {
                 resultados.addView(Ui.texto(a, estado, 13f, Ui.GRIS))
                 if (estado.startsWith("No se pudo")) resultados.addView(accion("Reintentar") { buscarVideo() })
@@ -380,16 +549,29 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 override fun getItemId(position: Int) = position.toLong()
                 override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
                     val pista = videos[position]
-                    val id = if (pista.album == "TikTok") null else BusquedaYouTube.videoId(pista.url) ?: return View(a)
+                    val id = if (pista.album == "TikTok") null else (BusquedaYouTube.videoId(pista.url) ?: return View(a))
                     return Ui.fila(a).apply {
                         gravity = Gravity.CENTER_VERTICAL
                         setPadding(dp(10),dp(12),dp(10),dp(12))
-                        addView(Ui.texto(a,"▶",22f,0xFFFF4141.toInt(),true),LayoutParams(dp(40),-2))
+                        if (id != null) {
+                            val ancho = dp(112)
+                            addView(ImageView(a).apply {
+                                scaleType = ImageView.ScaleType.CENTER_CROP
+                                background = Ui.fondo(0xFF202127.toInt(), dp(10).toFloat())
+                                clipToOutline = true
+                                contentDescription = "Miniatura de " + pista.titulo
+                                load("https://i.ytimg.com/vi/$id/mqdefault.jpg") {
+                                    crossfade(140)
+                                    placeholder(android.R.drawable.ic_media_play)
+                                    error(android.R.drawable.ic_media_play)
+                                }
+                            }, LayoutParams(ancho, dp(63)).apply { marginEnd = dp(12) })
+                        } else addView(Ui.texto(a,"▶",22f,0xFF25F4EE.toInt(),true),LayoutParams(dp(40),-2))
                         addView(Ui.columna(a,0).apply {
                             addView(Ui.texto(a,pista.titulo,15f,Ui.TEXTO,true).apply { maxLines = 2 })
                             addView(Ui.texto(a,pista.artista,13f,Ui.GRIS).apply { maxLines = 1 })
                         },LayoutParams(0,-2,1f))
-                        setOnClickListener { if (id == null) verVideo(null, pista) else youtube(id) }
+                        setOnClickListener { if (id != null) youtube(id) else if (idTik(pista.url) != null) abrirTik(pista.url) else verVideo(null, pista) }
                     }
                 }
             }
