@@ -752,7 +752,7 @@ class MainActivity : Activity() {
     // ---------- 🪭 Abanico del + (como el de adjuntar) ----------
     private fun abrirAbanico() {
         if (abanico != null) return
-        val capa = FrameLayout(this).apply { setBackgroundColor(0x73000000.toInt()); alpha = 0f; isClickable = true; setOnClickListener { cerrarAbanico() } }
+        val capa = FrameLayout(this).apply { elevation = Ui.dp(context, 18).toFloat(); setBackgroundColor(0x73000000.toInt()); alpha = 0f; isClickable = true; setOnClickListener { cerrarAbanico() } }
         val pos = IntArray(2); botonMas.getLocationInWindow(pos); val rp = IntArray(2); raiz.getLocationInWindow(rp)
         val cx = pos[0] - rp[0] + botonMas.width / 2f; val cy = pos[1] - rp[1] + botonMas.height / 2f
         val radio = Ui.dp(this, 128).toFloat(); val tam = Ui.dp(this, 62)
@@ -761,7 +761,7 @@ class MainActivity : Activity() {
             Triple(R.drawable.ic_chatburbuja, "Nota") { editarNota() }, Triple(R.drawable.ic_link, "Unirme") { unirse() })
         ops.forEachIndexed { i, (ic, nombre, hacer) ->
             val ang = Math.toRadians(-160.0 + i * (140.0 / (ops.size - 1)))   // arco encima del +
-            val x = cx + radio * Math.cos(ang).toFloat(); val y = cy + radio * Math.sin(ang).toFloat()
+            val x = cx + radio * Math.cos(ang).toFloat(); val y = minOf(cy + radio * Math.sin(ang).toFloat(), raiz.height - Ui.dp(this, 84) - tam / 2f)
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = Ui.fondo(0xFFF2F2F2.toInt(), tam / 2f); elevation = 10f
                 addView(Ui.icono(context, ic, Ui.NEGRO, 20).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20)) })
