@@ -82,6 +82,10 @@ class EstadoActivity : Activity() {
     private val paso = object : Runnable {
         override fun run() {
             if(clip!=null) {
+                clip?.let { v ->
+                    if(pausa || !activo || campoResp?.hasFocus()==true) { if(v.isPlaying) v.pause() }
+                    else if(!v.isPlaying && v.duration>0) v.start()
+                }
                 clip?.let { if(it.duration>0) barras[indice].progress=(it.currentPosition*100L/it.duration).toInt() }
             } else if (activo && !pausa && campoResp?.hasFocus() != true && campoResp?.text.isNullOrEmpty()) { progreso += if (musicaVista != null) 1 else 2; barras[indice].progress = progreso; if (progreso >= 100) { siguiente(); return } }
             reloj.postDelayed(this, 100)   // 5 segundos por estado
@@ -253,7 +257,7 @@ class EstadoActivity : Activity() {
         val e = estados.getJSONObject(indice)
         val f = e.optString("foto").takeIf { !e.isNull("foto") && it.isNotEmpty() }
         // ⬇️ Los que siguen se van bajando mientras ves este
-        for (k in indice + 1..minOf(indice + 2, estados.length() - 1)) estados.getJSONObject(k).let { n -> if (!n.isNull("foto")) Imagenes.precargar(n.optString("foto"), 1600) }
+        if(Api.prefs.getBoolean("precargar",true)) for (k in indice + 1..minOf(indice + 2, estados.length() - 1)) estados.getJSONObject(k).let { n -> if (!n.isNull("foto")) Imagenes.precargar(n.optString("foto"), 1600) }
         if (f != null) { foto.visibility = View.VISIBLE; foto.setImageDrawable(null); fondo.setBackgroundColor(Color.BLACK)
             texto.textSize = 18f; texto.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; texto.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 20), Ui.dp(this, 8))
             texto.setShadowLayer(8f, 0f, 0f, Color.BLACK)
@@ -372,6 +376,26 @@ class EstadoActivity : Activity() {
     }
 
     private fun descargar() {
+        val ruta=estados.getJSONObject(indice).optString("video")
+        if(ruta.startsWith("/archivos/")) {
+            enFondo({
+                val origen=CacheEstados.obtener(this,ruta)
+                val nombre="AsunaChat_"+System.currentTimeMillis()+".mp4"
+                if(android.os.Build.VERSION.SDK_INT>=29) {
+                    val datos=android.content.ContentValues().apply {
+                        put("_display_name",nombre); put("mime_type","video/mp4"); put("relative_path","Movies/AsunaChat")
+                    }
+                    val destino=contentResolver.insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,datos) ?: error("No se pudo guardar")
+                    contentResolver.openOutputStream(destino)!!.use { out -> origen.inputStream().use { it.copyTo(out) } }
+                    "Vídeo guardado en Movies/AsunaChat"
+                } else {
+                    val destino=java.io.File(getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES),nombre)
+                    origen.copyTo(destino)
+                    "Guardado en "+destino.path
+                }
+            }) { Ui.aviso(this,it) }
+            return
+        }
         val bm = imagenActual() ?: run { Ui.aviso(this, "Espera a que cargue"); return }
         val nombre = "AsunaChat_${System.currentTimeMillis()}.jpg"
         enFondo({
@@ -406,7 +430,11 @@ class EstadoActivity : Activity() {
                     val t = e.optString("texto").let { if (it.isEmpty()) "📸 De $autor" else "📸 De $autor: $it" }
                     enFondo({
                         val b64 = bm?.let { val o = java.io.ByteArrayOutputStream(); it.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, o); android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP) }
-                        Api.post("/api/chats/${chat.optInt("id")}/mensajes", "texto" to t, "foto" to b64)
+                        val subida=e.optString("video").takeIf { it.startsWith("/archivos/") }?.let {
+                            val f=CacheEstados.obtener(this,it)
+                            Api.subir("archivo",{ f.inputStream() },f.length(),"estado.mp4","video/mp4")
+                        }
+                        Api.post("/api/chats/${chat.optInt("id")}/mensajes", "texto" to t, "foto" to b64,"archivo_subida" to subida,"tipo" to "video")
                     }) { Ui.aviso(this, "Enviado a ${chat.optString("nombre")}"); pausa = false }
                 }
                 .setOnCancelListener { pausa = false }.show()
@@ -544,9 +572,11 @@ class NuevoEstadoActivity : Activity() {
                 val uri=video
                 if (uri==null && t.isEmpty() && fotoB64 == null && musica == null) { Ui.aviso(this@NuevoEstadoActivity, "Escribe algo, elige una foto o una canción"); return@setOnClickListener }
                 isEnabled = false; alpha = 0.6f
+                val publicar=this
                 // La foto se publica tal como quedó acomodada en la pantalla (zoom y posición)
                 val recorte = if (fotoB64 != null) vistaFoto.recorte() else null
                 enFondo({
+                    try {
                     val f = recorte?.let { b -> java.io.ByteArrayOutputStream().also { o -> b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, o) }
                         .toByteArray().let { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) } } ?: fotoB64
                     val subida=uri?.let { u ->
@@ -554,7 +584,8 @@ class NuevoEstadoActivity : Activity() {
                         require(tam in 1L..100L*1024*1024) { "Elige un vídeo local de hasta 100 MB" }
                         Api.subir("archivo",{ contentResolver.openInputStream(u)!! },tam,"estado.mp4",contentResolver.getType(u).orEmpty())
                     }
-                    Api.post("/api/estados","video_subida" to subida, "texto" to t, "color" to colores[color], "foto" to f, "musica" to musica) }) { Ui.aviso(this@NuevoEstadoActivity, "Publicado ✨"); finish() }
+                    Api.post("/api/estados","video_subida" to subida, "texto" to t, "color" to colores[color], "foto" to f, "musica" to musica)
+                    } finally { runOnUiThread { publicar.isEnabled=true; publicar.alpha=1f } } }) { Ui.aviso(this@NuevoEstadoActivity, "Publicado ✨"); finish() }
             } }, LinearLayout.LayoutParams(-2, Ui.dp(this, 52)))
         raiz.addView(android.widget.HorizontalScrollView(this).apply { isFillViewport=true; addView(abajo) }, FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
         setContentView(raiz)

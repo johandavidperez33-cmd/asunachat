@@ -32,7 +32,13 @@ class PerfilActivity : Activity() {
             isChecked=Api.prefs.getBoolean("precargar",true)
             setOnCheckedChangeListener { _,si -> Api.prefs.edit().putBoolean("precargar",si).apply() }
         })
-        col.addView(Ui.boton(this,"Vaciar caché de estados y canales",false) { CacheEstados.vaciar(applicationContext) })
+        val espacio=Ui.texto(this,"Estados y canales",13f,Ui.GRIS)
+        col.addView(espacio)
+        fun cache(vaciar:Boolean)=CacheEstados.gestionar(applicationContext,vaciar) { bytes ->
+            espacio.text="Estados y canales · "+android.text.format.Formatter.formatFileSize(this,bytes)
+        }
+        cache(false)
+        col.addView(Ui.boton(this,"Vaciar caché multimedia",false) { cache(true) })
         val yo = Api.yo
         val av = Ui.avatar(this, 120, yo.optString("nombre"), yo.optString("foto").ifEmpty { null })
         val miFoto = yo.optString("foto").takeIf { !yo.isNull("foto") && it.isNotEmpty() }

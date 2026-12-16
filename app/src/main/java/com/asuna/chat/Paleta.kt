@@ -1,58 +1,145 @@
 package com.asuna.chat
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Color
 import android.widget.*
-import android.content.Intent
 
 object Paleta {
-    fun color(nombre:String,base:Int)=Api.contextoApp?.let { Api.prefs.getInt("color."+nombre,base) } ?: base
-    fun editar(a:Activity) {
-        val claves=listOf("FONDO","PANEL","PANEL2","ROSA","ROSA_OSCURO","NEGRO","TEXTO","GRIS","AZUL","VERDE","ROJO")
-        val nombres=listOf("Fondo","Panel","Panel secundario","Acento","Burbuja propia","Texto sobre acento","Texto","Texto secundario","Azul","Éxito","Alerta")
-        val valores=mutableListOf(Ui.FONDO,Ui.PANEL,Ui.PANEL2,Ui.ROSA,Ui.ROSA_OSCURO,Ui.NEGRO,Ui.TEXTO,Ui.GRIS,Ui.AZUL,Ui.VERDE,Ui.ROJO)
-        val col=Ui.columna(a,4)
-        val vista=Ui.columna(a)
-        val muestra=Ui.texto(a,"AsunaChat",17f)
-        val mensaje=Ui.texto(a,"  Vista previa  ",16f)
-        vista.addView(muestra); vista.addView(mensaje)
+    fun color(nombre: String, base: Int) =
+        Api.contextoApp?.let { Api.prefs.getInt("color." + nombre, base) } ?: base
+
+    fun editar(a: Activity) {
+        val claves =
+            listOf(
+                "FONDO",
+                "PANEL",
+                "PANEL2",
+                "ROSA",
+                "ROSA_OSCURO",
+                "NEGRO",
+                "TEXTO",
+                "GRIS",
+                "AZUL",
+                "VERDE",
+                "ROJO",
+            )
+        val nombres =
+            listOf(
+                "Fondo",
+                "Panel",
+                "Panel secundario",
+                "Acento",
+                "Burbuja propia",
+                "Texto sobre acento",
+                "Texto",
+                "Texto secundario",
+                "Azul",
+                "Éxito",
+                "Alerta",
+            )
+        val valores =
+            mutableListOf(
+                Ui.FONDO,
+                Ui.PANEL,
+                Ui.PANEL2,
+                Ui.ROSA,
+                Ui.ROSA_OSCURO,
+                Ui.NEGRO,
+                Ui.TEXTO,
+                Ui.GRIS,
+                Ui.AZUL,
+                Ui.VERDE,
+                Ui.ROJO,
+            )
+        val inicio = valores.toList()
+        val col = Ui.columna(a, 4)
+        val vista = Ui.columna(a)
+        val muestra = Ui.texto(a, "AsunaChat", 17f)
+        val mensaje = Ui.texto(a, "  Vista previa  ", 16f)
+        vista.addView(muestra)
+        vista.addView(mensaje)
         col.addView(vista)
-        val valor=Ui.texto(a,"",15f)
-        val selector=Spinner(a)
-        selector.adapter=ArrayAdapter(a,android.R.layout.simple_spinner_dropdown_item,nombres)
-        col.addView(selector); col.addView(valor)
-        val barras=List(3) { i -> SeekBar(a).apply { max=255; contentDescription=listOf("Rojo","Verde","Azul")[i]; col.addView(this) } }
-        fun pintar(i:Int) {
-            vista.setBackgroundColor(valores[0]); muestra.setTextColor(valores[6])
-            mensaje.setTextColor(valores[5]); mensaje.background=Ui.fondo(valores[4],Ui.dp(a,14f))
-            valor.text=String.format("  #%06X  ",valores[i] and 0xFFFFFF)
-            valor.setBackgroundColor(valores[i]); valor.setTextColor(if(Color.luminance(valores[i])>0.18f) Color.BLACK else Color.WHITE)
-        }
-        selector.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(p:AdapterView<*>?) {}
-            override fun onItemSelected(p:AdapterView<*>?,v:android.view.View?,i:Int,id:Long) {
-                barras.forEachIndexed { k,b -> b.progress=(valores[i] shr (16-8*k)) and 255 }
-                pintar(i)
+        val valor = Ui.texto(a, "", 15f)
+        val selector = Spinner(a)
+        selector.adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, nombres)
+        col.addView(selector)
+        col.addView(valor)
+        val barras =
+            List(3) { i ->
+                SeekBar(a).apply {
+                    max = 255
+                    contentDescription = listOf("Rojo", "Verde", "Azul")[i]
+                    col.addView(this)
+                }
             }
+        fun pintar(i: Int) {
+            vista.setBackgroundColor(valores[0])
+            muestra.setTextColor(valores[6])
+            mensaje.setTextColor(valores[5])
+            mensaje.background = Ui.fondo(valores[4], Ui.dp(a, 14f))
+            valor.text = String.format("  #%06X  ", valores[i] and 0xFFFFFF)
+            valor.setBackgroundColor(valores[i])
+            valor.setTextColor(
+                if (Color.luminance(valores[i]) > 0.18f) Color.BLACK else Color.WHITE
+            )
         }
-        barras.forEach { b -> b.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
-            override fun onStartTrackingTouch(v:SeekBar) {}
-            override fun onStopTrackingTouch(v:SeekBar) {}
-            override fun onProgressChanged(v:SeekBar,n:Int,user:Boolean) {
-                if(user) {
-                    val i=selector.selectedItemPosition
-                    valores[i]=Color.rgb(barras[0].progress,barras[1].progress,barras[2].progress)
+        selector.onItemSelectedListener =
+            object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+
+                override fun onItemSelected(
+                    p: AdapterView<*>?,
+                    v: android.view.View?,
+                    i: Int,
+                    id: Long,
+                ) {
+                    barras.forEachIndexed { k, b ->
+                        b.progress = (valores[i] shr (16 - 8 * k)) and 255
+                    }
                     pintar(i)
                 }
             }
-        }) }
-        fun guardar(restaurar:Boolean) {
-            val e=Api.prefs.edit()
-            claves.forEachIndexed { i,k -> if(restaurar) e.remove("color."+k) else e.putInt("color."+k,valores[i]) }
-            e.apply()
-            a.startActivity(Intent(a,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        barras.forEach { b ->
+            b.setOnSeekBarChangeListener(
+                object : SeekBar.OnSeekBarChangeListener {
+                    override fun onStartTrackingTouch(v: SeekBar) {}
+
+                    override fun onStopTrackingTouch(v: SeekBar) {}
+
+                    override fun onProgressChanged(v: SeekBar, n: Int, user: Boolean) {
+                        if (user) {
+                            val i = selector.selectedItemPosition.coerceAtLeast(0)
+                            valores[i] =
+                                Color.rgb(
+                                    barras[0].progress,
+                                    barras[1].progress,
+                                    barras[2].progress,
+                                )
+                            pintar(i)
+                        }
+                    }
+                }
+            )
         }
-        col.addView(Ui.boton(a,"Restaurar diseño original",false) { guardar(true) })
-        Ui.dialogo(a,"Colores",col,"Aplicar",alPrimario={guardar(false)})
+        fun guardar(restaurar: Boolean) {
+            val e = Api.prefs.edit()
+            claves.forEachIndexed { i, k ->
+                if (restaurar) e.remove("color." + k)
+                else if (valores[i] != inicio[i]) e.putInt("color." + k, valores[i])
+            }
+            e.apply()
+            a.startActivity(
+                Intent(a, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            )
+        }
+        col.addView(Ui.boton(a, "Restaurar diseño original", false) { guardar(true) })
+        Ui.dialogo(
+            a,
+            "Colores",
+            ScrollView(a).apply { addView(col) },
+            "Aplicar",
+            alPrimario = { guardar(false) },
+        )
     }
 }

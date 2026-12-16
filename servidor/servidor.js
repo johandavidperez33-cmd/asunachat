@@ -1707,6 +1707,8 @@ const servidor = http.createServer(async (req, res) => {
             if (llega) conexiones.set(yo.id, new Set());
             conexiones.get(yo.id).add(res);
 
+            for(const aviso of q("SELECT e.id,e.nombre,e.tipo seccion,a.post FROM avisos_espacio a JOIN espacios e ON e.id=a.espacio WHERE a.uid=? ORDER BY a.post DESC LIMIT 50").all(yo.id))
+                res.write("data: "+JSON.stringify({tipo:"publicacion",...aviso})+"\n\n");
             marcarEntregado(yo.id);
             req.on('close', () => {
                 const s = conexiones.get(yo.id); s?.delete(res);

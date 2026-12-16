@@ -188,6 +188,7 @@ class MainActivity : Activity() {
 
         // Barra inferior
         val dock = LinearLayout(this).apply {
+            contentDescription="Navegación principal"
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             background = Ui.fondo(androidx.core.graphics.ColorUtils.setAlphaComponent(Ui.PANEL2,210), Ui.dp(context, 30).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x35FFFFFF) }; elevation = Ui.dp(context, 14).toFloat()
             setPadding(Ui.dp(context, 6), Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 4))
@@ -270,7 +271,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() { listaActiva = false; pausaRecarga.removeCallbacks(recargaChats); recargaProgramada = false; if (::musica.isInitialized) musica.cerrarVideo(); super.onPause(); reintento.removeCallbacks(reintentar) }
-    override fun onResume() { super.onResume(); listaActiva = true; if (Api.hayCuenta()) {
+    override fun onResume() { super.onResume(); if(Acceso.bloqueada(this)) return; listaActiva = true; if (Api.hayCuenta()) {
         if (ultimosChats.length() == 0) try {
             cache.getString("chats", null)?.let { ultimosChats = JSONArray(it) }
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
@@ -419,7 +420,7 @@ class MainActivity : Activity() {
         botonMas.visibility = secciones.visibility
         botonIA?.visibility = secciones.visibility
         pestanas.forEachIndexed { k, v ->
-            val color = if (orden[k] == i) Color.WHITE else Ui.GRIS
+            val color = if (orden[k] == i) Ui.ROSA else Ui.GRIS
             (v.getChildAt(0) as android.widget.ImageView).setColorFilter(color)
             (v.getChildAt(1) as TextView).apply { setTextColor(color); setTypeface(null, if (orden[k] == i) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL) }
         }
@@ -545,11 +546,11 @@ class MainActivity : Activity() {
                 clipToOutline = true; outlineProvider = android.view.ViewOutlineProvider.BACKGROUND }
             val f = e.optString("foto").takeIf { !e.isNull("foto") && it.isNotEmpty() }
             if (f != null) mini.addView(android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this, f, 200) }, FrameLayout.LayoutParams(-1, -1))
-            else mini.addView(Ui.texto(this, if (e.optJSONObject("musica") != null) "🎵" else e.optString("texto").take(12), 9f, Color.WHITE, true).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
+            else mini.addView(Ui.texto(this, if (e.optString("video").isNotBlank()) "▶" else if (e.optJSONObject("musica") != null) "🎵" else e.optString("texto").take(12), 9f, Color.WHITE, true).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
             fila.addView(mini, LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 62)))
             val vistas = e.optJSONArray("vistos")?.length() ?: 0
             fila.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 6), 0)
-                addView(Ui.texto(context, e.optString("texto").ifEmpty { e.optJSONObject("musica")?.let { "🎵 " + it.optString("titulo") } ?: if (f != null) "📷 Foto" else "Estado" }, 14.5f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                addView(Ui.texto(context, e.optString("texto").ifEmpty { e.optJSONObject("musica")?.let { "🎵 " + it.optString("titulo") } ?: if(e.optString("video").isNotBlank()) "Vídeo" else if (f != null) "📷 Foto" else "Estado" }, 14.5f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
                 addView(Ui.texto(context, Ui.haceCuanto(e.optLong("creado")) + " · 👁 $vistas" + if (e.optBoolean("oculto")) " · 🔒 Privado" else "", 12.5f, Ui.GRIS)) }, LinearLayout.LayoutParams(0, -2, 1f))
             fila.addView(Ui.icono(this, R.drawable.ic_puntos, Color.WHITE, 20), LinearLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22)))
             fila.setOnClickListener { d?.dismiss(); opcionesEstado(g, i) }

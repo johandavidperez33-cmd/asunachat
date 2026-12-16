@@ -158,10 +158,11 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
 
     init {
         orientation = VERTICAL
-        setPadding(dp(14), 0, dp(10), dp(80))
+        setPadding(dp(14), 0, dp(10), dp(8))
         prefs.all.filterKeys { it.startsWith("audio:") }.forEach { (key, value) ->
-            val datos = JSONArray(value.toString())
-            biblioteca.add(Pista(key.removePrefix("audio:"), datos.getString(0), datos.getString(1), datos.getString(2)))
+            val datos = runCatching { JSONArray(value.toString()) }.getOrNull() ?: return@forEach
+            if(datos.length()<3) return@forEach
+            biblioteca.add(Pista(key.removePrefix("audio:"), datos.optString(0), datos.optString(1), datos.optString(2)))
         }
         addView(Ui.fila(a).apply {
             addView(Ui.texto(a, "Asuna Music", 23f, Ui.TEXTO, true), LayoutParams(0, -2, 1f))

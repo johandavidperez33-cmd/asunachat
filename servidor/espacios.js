@@ -9,6 +9,10 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
         chat INTEGER REFERENCES chats ON DELETE CASCADE, PRIMARY KEY(espacio,chat));
     CREATE TABLE IF NOT EXISTS publicaciones(id INTEGER PRIMARY KEY, espacio INTEGER REFERENCES espacios ON DELETE CASCADE,
         texto TEXT, medio TEXT, url TEXT, creado INTEGER);
+    CREATE INDEX IF NOT EXISTS idx_publicaciones ON publicaciones(espacio,id);
+    CREATE INDEX IF NOT EXISTS idx_seguidores ON seguidores(uid,espacio);
+    CREATE TABLE IF NOT EXISTS avisos_espacio(espacio INTEGER,uid INTEGER,post INTEGER,
+        PRIMARY KEY(espacio,uid),FOREIGN KEY(espacio,uid) REFERENCES seguidores(espacio,uid) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS aplausos(post INTEGER REFERENCES publicaciones ON DELETE CASCADE,
         uid INTEGER REFERENCES usuarios ON DELETE CASCADE, emoji TEXT, PRIMARY KEY(post,uid));`);
 
@@ -34,6 +38,7 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
         else if(!s) falla(403,'Únete primero');
         else if(op==='ver'){
             const antes=Number(b.antes)||Number.MAX_SAFE_INTEGER;
+            if(!b.antes) q('DELETE FROM avisos_espacio WHERE espacio=? AND uid=?').run(id,uid);
             const posts=q(`SELECT p.*, (SELECT emoji FROM aplausos WHERE post=p.id AND uid=?) AS mia
                 FROM publicaciones p WHERE espacio=? AND id<? ORDER BY id DESC LIMIT 30`).all(uid,id,antes);
             for(const p of posts) p.reacciones=q('SELECT emoji,count(*) n FROM aplausos WHERE post=? GROUP BY emoji').all(p.id);
@@ -61,8 +66,9 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
             if((!texto&&!medio)||texto.length>4000||!['','foto','video','audio'].includes(medio)) falla(400,'Revisa la publicación');
             const archivo=medio?tomarSubida(b.subida,yo,medio==='foto'?'foto':'archivo'):null;
             const post=q('INSERT INTO publicaciones(espacio,texto,medio,url,creado) VALUES (?,?,?,?,?)').run(id,texto,medio,archivo?.url||'',ahora()).lastInsertRowid;
+            q('INSERT OR REPLACE INTO avisos_espacio SELECT espacio,uid,? FROM seguidores WHERE espacio=? AND uid!=?').run(post,id,uid);
             for(const f of q('SELECT uid FROM seguidores WHERE espacio=? AND uid!=?').all(id,uid))
-                avisar(f.uid,{tipo:'publicacion',id,post,nombre:e.nombre});
+                avisar(f.uid,{tipo:'publicacion',id,post,nombre:e.nombre,seccion:e.tipo});
             return {post};
         } else falla(403,'Acción no permitida');
         return {ok:true};

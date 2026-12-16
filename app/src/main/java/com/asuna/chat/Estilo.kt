@@ -178,7 +178,7 @@ object Estilo {
 
     // ---- Lo elegido ----
     private fun p(ctx: Context) = ctx.getSharedPreferences("asunachat", Context.MODE_PRIVATE)
-    fun mia(ctx: Context) = burbujas.getOrElse(p(ctx).getInt("burbujaMia", 0)) { burbujas[0] }
+    fun mia(ctx: Context) = if(p(ctx).contains("color.ROSA_OSCURO")) Burbuja("Personalizada","Paleta",Ui.ROSA_OSCURO,Ui.ROSA_OSCURO,0,0) else burbujas.getOrElse(p(ctx).getInt("burbujaMia", 0)) { burbujas[0] }
     fun otro(ctx: Context) = burbujas.getOrElse(p(ctx).getInt("burbujaOtro", -1)) { Burbuja("Gris", "Neutro", Ui.PANEL2, Ui.PANEL2, 0, 0) }
     fun fondo(ctx: Context) = p(ctx).getInt("fondo", 0)
     fun chulito(ctx: Context) = chulitos.getOrElse(p(ctx).getInt("chulito", 0)) { chulitos[0] }

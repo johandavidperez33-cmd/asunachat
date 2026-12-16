@@ -7,6 +7,7 @@ plugins {
 val numeroVersion = (System.getenv("NUMERO_VERSION") ?: "1").toInt()
 
 android {
+    testOptions.unitTests.isIncludeAndroidResources = true
     namespace = "com.asuna.chat"
     compileSdk = 34
 
@@ -15,7 +16,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = numeroVersion
-        versionName = "1.$numeroVersion"
+        versionName = "1.$numeroVersion" + if (System.getenv("ASUNA_PRUEBA") == "1") "-prueba" else ""
         // Solo los celulares de hoy (la librería de llamadas pesa mucho con todas las arquitecturas)
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -45,6 +46,7 @@ android {
 }
 
 dependencies {
+    testImplementation("org.robolectric:robolectric:4.13")
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("androidx.biometric:biometric:1.1.0")
@@ -63,4 +65,12 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.camera:camera-view:1.3.4")
     implementation("androidx.camera:camera-video:1.3.4")
+}
+
+// Usar el mismo proxy y almacén de certificados que Gradle para las imágenes de prueba.
+tasks.withType<Test>().configureEach {
+    for (key in listOf("https.proxyHost", "https.proxyPort", "javax.net.ssl.trustStore")) {
+        System.getProperty(key)?.let { systemProperty(key, it) }
+    }
+    maxHeapSize = "2g"
 }

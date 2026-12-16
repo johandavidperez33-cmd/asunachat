@@ -319,7 +319,9 @@ object ServidorLocal {
             }
             camino == "/api/estados" && metodo == "POST" -> {
                 if (b.optString("texto").isBlank() && !b.has("foto") && !b.has("musica")) throw Api.Error(400, "El estado está vacío")
-                val e = JSONObject().put("id", nuevoId()).put("usuario", uid).put("texto", b.optString("texto").take(300)).put("color", b.optString("color", "#1A1A1A"))
+                val texto=b.optString("texto")
+                if(texto.codePointCount(0,texto.length)>300) throw Api.Error(400,"Máximo 300 caracteres")
+                val e = JSONObject().put("id", nuevoId()).put("usuario", uid).put("texto", texto).put("color", b.optString("color", "#1A1A1A"))
                     .put("foto", if (b.has("foto")) guardarFoto(b.getString("foto")) else "").put("creado", ahora()).put("vistas", JSONArray())
                 e.put("musica", b.optJSONObject("musica"))
                 lista("estados").put(e)

@@ -149,10 +149,30 @@ object Notificaciones {
         conFotos(c, perfiles, imagen) { pintarMensajes(c, chat, sonar = true) }
     }
 
+    fun publicacion(c:Context,e:JSONObject) {
+        val id=e.optInt("id")
+        val clave="publicacion.${Api.miId}.$id"
+        val post=e.optInt("post")
+        if(post<=Api.prefs.getInt(clave,0)) return
+        canales(c)
+        val i=Intent(c,EspaciosActivity::class.java).putExtra("id",id).putExtra("tipo",e.optString("seccion"))
+            .putExtra("cuenta",Api.miId)
+        val abrir=PendingIntent.getActivity(c,id,i,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n=Notification.Builder(c,CANAL_GRUPOS).setSmallIcon(R.drawable.ic_grupo)
+            .setContentTitle(if(Acceso.protegido(0)) "AsunaChat" else e.optString("nombre"))
+            .setContentText("Nueva publicación").setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(abrir).setAutoCancel(true).build()
+        try {
+            if(nm(c).areNotificationsEnabled()) {
+                nm(c).notify("espacio",id,n)
+                Api.prefs.edit().putInt(clave,post).apply()
+            }
+        } catch(_:SecurityException) {}
+    }
     fun ocultar(c:Context,chat:Int) {
         if(chat==0) historial.clear() else historial.remove(chat)
         nm(c).activeNotifications.filter { it.id==RESUMEN || it.id==chat || it.id==300000+chat ||
-            (chat==0 && it.notification.channelId in listOf(CANAL_MENSAJES,CANAL_GRUPOS)) }.forEach { nm(c).cancel(it.id) }
+            (chat==0 && it.notification.channelId in listOf(CANAL_MENSAJES,CANAL_GRUPOS)) }.forEach { nm(c).cancel(it.tag,it.id) }
     }
     private fun reservado(c:Context,chat:Int) {
         canales(c)
