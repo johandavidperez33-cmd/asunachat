@@ -123,6 +123,11 @@ class MainActivity : Activity() {
             addView(insigniaYo, FrameLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22), Gravity.BOTTOM or Gravity.END))
         }, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
         col.addView(barra)
+        val filaSolicitudes = Ui.fila(this).apply {
+            gravity = Gravity.END
+            setPadding(0, 0, Ui.dp(context, 14), Ui.dp(context, 4))
+        }
+        col.addView(filaSolicitudes)
         barraNormal = barra
         barraSel = Ui.fila(this).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 8), Ui.dp(context, 8)); visibility = View.GONE }
         barraSel.addView(Ui.icono(this, R.drawable.ic_cerrar, Color.WHITE, 24).apply { setPadding(Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6)); setOnClickListener { salirSeleccion() } })
@@ -228,16 +233,23 @@ class MainActivity : Activity() {
             })
             return boton
         }
-        botonSolicitudes = lateral("Solicitudes",R.drawable.ic_chat,Gravity.START) { solicitudesMensajes() }
+        botonSolicitudes = FrameLayout(this).apply {
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 20f))
+            contentDescription = "Solicitudes de mensajes"
+            addView(Ui.icono(context, R.drawable.ic_chat, Ui.TEXTO, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            setOnClickListener { solicitudesMensajes() }
+        }
+        filaSolicitudes.addView(botonSolicitudes, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 40)))
         contadorSolicitudes = Ui.texto(this,"",11f,Color.WHITE,true).apply {
             gravity = Gravity.CENTER
-            background = Ui.fondo(0xFF8654DF.toInt(),Ui.dp(context,12f))
+            background = Ui.fondo(Ui.TEXTO,Ui.dp(context,12f))
+            setTextColor(Ui.FONDO)
             minimumWidth = Ui.dp(context,20)
             setPadding(Ui.dp(context,3),0,Ui.dp(context,3),0)
             visibility = View.GONE
         }
         botonSolicitudes.addView(contadorSolicitudes,FrameLayout.LayoutParams(-2,Ui.dp(this,20),Gravity.TOP or Gravity.END).apply {
-            topMargin = -Ui.dp(this@MainActivity,7); marginEnd = topMargin
+            topMargin = Ui.dp(this@MainActivity, 1); marginEnd = Ui.dp(this@MainActivity, 1)
         })
         botonIA = lateral("Asuna IA",R.drawable.ic_ia,Gravity.END) {
                 // ✨ Abre el chat con Asuna IA (un contacto más que contesta con inteligencia artificial)
@@ -425,6 +437,7 @@ class MainActivity : Activity() {
         botonMas.visibility = secciones.visibility
         botonIA.visibility = secciones.visibility
         botonSolicitudes.visibility = secciones.visibility
+        (botonSolicitudes.parent as? View)?.visibility = secciones.visibility
         pestanas.forEachIndexed { k, v ->
             val color = if (orden[k] == i) Ui.ROSA else Ui.GRIS
             (v.getChildAt(0) as android.widget.ImageView).setColorFilter(color)
@@ -724,7 +737,7 @@ class MainActivity : Activity() {
     }
 
     private lateinit var botonIA: BotonRGB
-    private lateinit var botonSolicitudes: BotonRGB
+    private lateinit var botonSolicitudes: FrameLayout
     private var pila: PilaInstantaneas? = null
     private var pilaVacia = true
     private fun cargarInstantaneas() { if (Api.esLocal) return
@@ -851,12 +864,12 @@ class MainActivity : Activity() {
     private fun alternarSeleccion(id: Int) {
         if (!seleccion.add(id)) seleccion.remove(id)
         if (seleccion.isEmpty()) { salirSeleccion(); return }
-        barraNormal.visibility = View.GONE; barraSel.visibility = View.VISIBLE
+        barraNormal.visibility = View.GONE; barraSel.visibility = View.VISIBLE; (botonSolicitudes.parent as? View)?.visibility = View.GONE
         cuentaSel.text = "${seleccion.size}"
         pintarLista()
     }
 
-    private fun salirSeleccion() { seleccion.clear(); barraSel.visibility = View.GONE; barraNormal.visibility = View.VISIBLE; pintarLista() }
+    private fun salirSeleccion() { seleccion.clear(); barraSel.visibility = View.GONE; barraNormal.visibility = View.VISIBLE; (botonSolicitudes.parent as? View)?.visibility = secciones.visibility; pintarLista() }
 
     private fun alternar(clave: String) {
         val s = ids(clave); val todos = seleccion.all { it.toString() in s }
