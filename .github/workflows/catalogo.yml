@@ -21,14 +21,9 @@ jobs:
             const p=await b.newPage(cfg);
             await p.goto('https://www.tiktok.com/'+path,{waitUntil:'domcontentloaded',timeout:18000}).catch(()=>{});
             await p.waitForTimeout(7500);
-            const links=await p.evaluate(()=>Array.from(document.querySelectorAll('a[href*="/video/"]')).slice(0,50).map(a=>[a.href,(a.querySelector('img')?.alt||a.innerText||a.title||'').slice(0,90),a.querySelector('img')?.currentSrc||a.querySelector('img')?.src||'']));
-            const uniq=[...new Map(links.map(x=>[x[0].split('?')[0],x])).values()].filter(x=>!x[0].includes(path));
-            console.log("RESULT",path,uniq.length,JSON.stringify(uniq.slice(0,1).map(x=>[x[0],x[1].slice(0,40),x[2].split('/')[2]])));
-            if(uniq.length){
-             await p.goto(uniq[0][0],{waitUntil:'domcontentloaded',timeout:18000}).catch(()=>{});
-             await p.waitForTimeout(6500);
-             console.log('RESULT next',await p.evaluate(()=>[document.querySelector('video')?.readyState,document.querySelector('video')?.duration].join('|')));
-            }
+            const estado=await p.evaluate("(function(){\n const v=document.querySelector('video');\n if(!document.head||!v)return 'waiting';\n if(!v.hasAttribute('data-asuna')){\n   const meta=document.querySelector('meta[name=viewport]')||document.createElement('meta');\n   meta.name='viewport';meta.content='width=device-width,initial-scale=1';document.head.appendChild(meta);\n   v.playsInline=true;v.controls=true;v.loop=true;v.setAttribute('data-asuna','1');\n   v.setAttribute('controlslist','nodownload nofullscreen');\n   v.disablePictureInPicture=true;\n   const style=document.createElement('style');\n   style.textContent='html,body{background:black!important;overflow:hidden!important}body *{visibility:hidden!important}body video[data-asuna]{visibility:visible!important;position:fixed!important;inset:0!important;z-index:2147483647!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:contain!important;background:black!important}';\n   for(let p=v.parentElement;p&&p!==document.body;p=p.parentElement){\n     ['transform','filter','perspective','contain'].forEach(k=>p.style.setProperty(k,'none','important'));\n     p.style.setProperty('overflow','visible','important');\n   }\n   document.head.appendChild(style);\n   v.play().catch(()=>{});\n }\n if(v.error)return 'error';\n return v.readyState>=1?'ready':'waiting';\n})()");
+            await p.waitForTimeout(1800);
+            console.log('RESULT',path,estado,await p.evaluate(()=>{let v=document.querySelector('video');return [v?.currentTime,v?.controls,v?.getBoundingClientRect().width,v?.getBoundingClientRect().height,document.querySelectorAll('a[href*="/video/"]').length].join('|')}));
             await p.close()
             }));
             await b.close()
