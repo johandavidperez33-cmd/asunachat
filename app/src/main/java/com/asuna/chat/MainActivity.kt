@@ -156,6 +156,7 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, espacioBarra)
         }
         musica = PanelMusica(this, mini)
+        musica.volverAMusica = { elegirPestana(4) }
         col.addView(musica, LinearLayout.LayoutParams(-1, 0, 1f).apply {
             bottomMargin = espacioBarra
         })
@@ -284,8 +285,8 @@ class MainActivity : Activity() {
         Actualizador.revisar(this)
     }
 
-    override fun onPause() { listaActiva = false; pausaRecarga.removeCallbacks(recargaChats); recargaProgramada = false; if (::musica.isInitialized) musica.cerrarVideo(); super.onPause(); reintento.removeCallbacks(reintentar) }
-    override fun onResume() { super.onResume(); if(Acceso.bloqueada(this)) return; listaActiva = true; if (Api.hayCuenta()) {
+    override fun onPause() { listaActiva = false; pausaRecarga.removeCallbacks(recargaChats); recargaProgramada = false; if (::musica.isInitialized) musica.pausarWeb(); super.onPause(); reintento.removeCallbacks(reintentar) }
+    override fun onResume() { super.onResume(); if(Acceso.bloqueada(this)) return; if (::musica.isInitialized) musica.regresarWeb(); listaActiva = true; if (Api.hayCuenta()) {
         if (ultimosChats.length() == 0) try {
             cache.getString("chats", null)?.let { ultimosChats = JSONArray(it) }
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
@@ -441,8 +442,8 @@ class MainActivity : Activity() {
         pestana = i; verArchivados = false
         (secciones.layoutParams as LinearLayout.LayoutParams).let { lp -> lp.bottomMargin = Ui.dp(this, 0); secciones.layoutParams = lp }
         lista.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 72))
-        musica.visibility = if (i == 4) View.VISIBLE else View.GONE
-        if (i == 4) musica.abrir() else musica.cerrarVideo()
+        musica.mostrarPestana(i == 4)
+        if (i == 4) musica.abrir()
         secciones.visibility = if (i == 4) View.GONE else View.VISIBLE
         botonMas.visibility = View.VISIBLE
         botonIA.visibility = secciones.visibility
