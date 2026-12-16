@@ -63,15 +63,17 @@ object Paleta {
         val valor = Ui.texto(a, "", 15f)
         val selector = Spinner(a)
         selector.adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, nombres)
-        col.addView(Ui.texto(a, "Personalización avanzada", 16f, Ui.TEXTO, true))
-        col.addView(selector)
-        col.addView(valor)
+        val avanzado = Ui.columna(a, 8).apply { visibility = android.view.View.GONE }
+        col.addView(Ui.boton(a, "Personalización avanzada", false) { avanzado.visibility = if (avanzado.visibility == android.view.View.VISIBLE) android.view.View.GONE else android.view.View.VISIBLE })
+        col.addView(avanzado)
+        avanzado.addView(selector)
+        avanzado.addView(valor)
         val barras =
             List(3) { i ->
                 SeekBar(a).apply {
                     max = 255
                     contentDescription = listOf("Rojo", "Verde", "Azul")[i]
-                    col.addView(this)
+                    avanzado.addView(this)
                 }
             }
         fun pintar(i: Int) {
@@ -146,14 +148,14 @@ object Paleta {
             contador.text = "${lista.size} temas · Página ${actual + 1} de ${maxOf(1, (lista.size + 11) / 12)}"
             tarjetas.removeAllViews()
             lista.drop(actual * 12).take(12).forEach { (_, nombre, colores) ->
-                val tarjeta = Ui.columna(a, 10)
+                val tarjeta = Ui.columna(a, 14)
                 tarjeta.background = Ui.fondo(Ui.PANEL2, Ui.dp(a, 16f)).apply { if (elegido == nombre) setStroke(Ui.dp(a, 2), Ui.ROSA) }
                 tarjeta.addView(Ui.texto(a, nombre, 15f, Ui.TEXTO, true))
-                val muestras = Ui.fila(a)
+                val muestras = Ui.fila(a).apply { setPadding(0, Ui.dp(a, 10), 0, Ui.dp(a, 4)) }
                 listOf(0, 1, 2, 3, 4, 6).forEach { k ->
                     muestras.addView(android.view.View(a).apply {
-                        background = Ui.fondo(Color.parseColor("#" + colores[k]), Ui.dp(a, 8f))
-                    }, LinearLayout.LayoutParams(0, Ui.dp(a, 28), 1f).apply { marginEnd = Ui.dp(a, 4) })
+                        background = Ui.fondo(Color.parseColor("#" + colores[k]), Ui.dp(a, 24f)).apply { setStroke(Ui.dp(a, 1), Ui.GRIS) }
+                    }, LinearLayout.LayoutParams(0, Ui.dp(a, 40), 1f).apply { marginEnd = Ui.dp(a, 8) })
                 }
                 tarjeta.addView(muestras)
                 tarjeta.contentDescription = "Elegir tema " + nombre
@@ -165,7 +167,7 @@ object Paleta {
                     pintar(i)
                     listar()
                 }
-                tarjetas.addView(tarjeta, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(a, 8) })
+                tarjetas.addView(tarjeta, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(a, 14) })
             }
         }
         pagina.addView(Ui.boton(a, "Anterior", false) { actual--; listar() }, LinearLayout.LayoutParams(0, -2, 1f))
