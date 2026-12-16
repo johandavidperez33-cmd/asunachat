@@ -92,15 +92,40 @@ class EspaciosActivity : Activity() {
         Api.post("/api/espacios", "op" to op, "id" to id, *pares)
 
     private fun ejecutar(op: String, vararg pares: Pair<String, Any?>) {
-        enFondo({ pedir(op, *pares) }) { cargar() }
+        enFondo({ pedir(op, *pares) }) { r ->
+            if (op == "crear")
+                startActivity(
+                    Intent(this, EspaciosActivity::class.java)
+                        .putExtra("tipo", tipo)
+                        .putExtra("id", r.getInt("id"))
+                )
+            else cargar()
+        }
     }
 
     private fun cargar() {
         val n = ++revision
+        if (col.childCount == 0) titulo("Cargando…")
         enFondo({
-            Api.get("/api/espacios").filas("lista").filter { it.optString("tipo") == tipo }
+            try {
+                Api.get("/api/espacios").filas("lista").filter { it.optString("tipo") == tipo }
+            } catch (e: Exception) {
+                if (e is Api.Error && e.codigo == 401) throw e
+                runOnUiThread {
+                    if (n == revision && !isFinishing && !isDestroyed) {
+                        col.removeAllViews()
+                        titulo(
+                            if (e is Api.Error && e.codigo == 404)
+                                "Este servidor aún no admite Red y Difusión. Hace falta actualizar el servidor."
+                            else "No se pudo cargar $tipo. " + Api.motivo(e)
+                        )
+                        boton("Reintentar", true) { cargar() }
+                    }
+                }
+                null
+            }
         }) { lista ->
-            if (n != revision) return@enFondo
+            if (n != revision || lista == null || isDestroyed) return@enFondo
             col.removeAllViews()
             if (id == 0) {
                 boton(if (tipo == "Red") "+ Crear comunidad" else "+ Crear canal", true) {
@@ -109,6 +134,16 @@ class EspaciosActivity : Activity() {
                     }
                 }
                 titulo(if (tipo == "Red") "Comunidades" else "Canales")
+                if (lista.isEmpty())
+                    col.addView(
+                        Ui.texto(
+                            this,
+                            if (tipo == "Red") "Crea la primera comunidad para vincular tus grupos."
+                            else "Crea el primer canal para compartir publicaciones.",
+                            15f,
+                            Ui.GRIS,
+                        )
+                    )
                 lista.forEach { e ->
                     boton(
                         e.getString("nombre") +
@@ -133,7 +168,7 @@ class EspaciosActivity : Activity() {
                                 ejecutar("seguir")
                             }
                         else detalle(e, n)
-                    }
+                    } ?: titulo("Este espacio ya no está disponible")
         }
     }
 
@@ -338,13 +373,15 @@ class EspaciosActivity : Activity() {
                         android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
                             ?: "bin"
                     val subida =
-                        Api.subir(
-                            if (medio == "foto") "foto" else "archivo",
-                            { contentResolver.openInputStream(uri)!! },
-                            tam,
-                            "medio." + ext,
-                            mime,
-                        )
+                        if (Api.esLocal) ServidorLocal.guardarAdjuntoEspacio(uri, ext)
+                        else
+                            Api.subir(
+                                if (medio == "foto") "foto" else "archivo",
+                                { contentResolver.openInputStream(uri)!! },
+                                tam,
+                                "medio." + ext,
+                                mime,
+                            )
                     pedir("publicar", "texto" to t, "medio" to medio, "subida" to subida)
                 }
             } finally {

@@ -122,14 +122,6 @@ class MainActivity : Activity() {
             addView(insigniaYo, FrameLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22), Gravity.BOTTOM or Gravity.END))
         }, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
         col.addView(barra)
-        col.addView(Ui.fila(this).apply {
-            gravity=Gravity.CENTER
-            for(tipo in listOf("Red","Difusión")) addView(Ui.texto(context,tipo,14f,Ui.ROSA,true).apply {
-                gravity=Gravity.CENTER
-                background=Ui.fondo(Ui.PANEL2,Ui.dp(context,18f))
-                setOnClickListener { startActivity(Intent(context,EspaciosActivity::class.java).putExtra("tipo",tipo)) }
-            },LinearLayout.LayoutParams(0,Ui.dp(context,38),1f).apply { setMargins(12,4,12,4) })
-        })
         barraNormal = barra
         barraSel = Ui.fila(this).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 8), Ui.dp(context, 8)); visibility = View.GONE }
         barraSel.addView(Ui.icono(this, R.drawable.ic_cerrar, Color.WHITE, 24).apply { setPadding(Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6)); setOnClickListener { salirSeleccion() } })
@@ -148,24 +140,6 @@ class MainActivity : Activity() {
         col.addView(barraSel, 0)
         val mini = MiniMusica(this) { elegirPestana(4) }
         col.addView(mini)
-        val accesoSolicitudes = Ui.fila(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = vidrio(Ui.dp(context, 18).toFloat(), 0x258654DF)
-            setPadding(Ui.dp(context, 14), 0, Ui.dp(context, 14), 0)
-            contentDescription = "Abrir solicitudes recibidas"
-            setOnClickListener { solicitudesMensajes() }
-        }
-        accesoSolicitudes.addView(Ui.icono(this, R.drawable.ic_chat, Color.WHITE, 24))
-        accesoSolicitudes.addView(Ui.texto(this, "Solicitudes recibidas", 15f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 12), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
-        contadorSolicitudes = Ui.texto(this, "", 13f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER
-            background = Ui.fondo(0xFF8654DF.toInt(), Ui.dp(context, 14).toFloat())
-            setPadding(Ui.dp(context, 10), Ui.dp(context, 5), Ui.dp(context, 10), Ui.dp(context, 5))
-            visibility = View.GONE
-        }
-        accesoSolicitudes.addView(contadorSolicitudes)
-        accesoSolicitudes.addView(Ui.texto(this, "  ›", 24f, Color.WHITE))
-        col.addView(accesoSolicitudes, LinearLayout.LayoutParams(-1, Ui.dp(this, 52)).apply { setMargins(Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 4)) })
         // 📸 Historias arriba, en fila
         historias = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(Ui.dp(context, 10), Ui.dp(context, 4), Ui.dp(context, 10), Ui.dp(context, 8)) }
         val contenido = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -195,7 +169,8 @@ class MainActivity : Activity() {
         }
         val nombres = listOf(Triple(R.drawable.ic_chat, "Chats", 0), Triple(R.drawable.ic_grupo, "Grupos", 3),
             Triple(R.drawable.ic_estados, "Estados", 1), Triple(R.drawable.ic_llamada, "Llamadas", 2),
-            Triple(R.drawable.ic_musica, "Música", 4))
+            Triple(R.drawable.ic_musica, "Música", 4),
+            Triple(R.drawable.ic_red, "Red", 5), Triple(R.drawable.ic_difusion, "Difusión", 6))
         for (n in nombres) {
             val (ic, t, idx) = n
             val item = LinearLayout(this).apply {
@@ -207,12 +182,17 @@ class MainActivity : Activity() {
                 })
                 addView(Ui.texto(context, t, 10f, Ui.GRIS).apply {
                     gravity = Gravity.CENTER; maxLines = 1; includeFontPadding = false
+                    setAutoSizeTextTypeUniformWithConfiguration(7,10,1,android.util.TypedValue.COMPLEX_UNIT_SP)
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, 3) }
                 })
-                setOnClickListener { elegirPestana(idx) }
+                contentDescription = t
+                setOnClickListener {
+                    if (idx in orden) elegirPestana(idx)
+                    else startActivity(Intent(this@MainActivity, EspaciosActivity::class.java).putExtra("tipo",t))
+                }
             }
-            pestanas.add(item)
-            dock.addView(item, LinearLayout.LayoutParams(0, -1, 1f))
+            if (idx in orden) pestanas.add(item)
+            dock.addView(item, LinearLayout.LayoutParams(0, -1, if(idx==5) 0.8f else if(idx==2 || idx==6) 1.2f else 1f))
         }
         raiz.addView(dock, FrameLayout.LayoutParams(-1, Ui.dp(this, 60), Gravity.BOTTOM).apply {
             setMargins(Ui.dp(this@MainActivity, 14), 0, Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 16)) })
@@ -225,22 +205,45 @@ class MainActivity : Activity() {
         }
         raiz.addView(botonMas, FrameLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = Ui.dp(this@MainActivity, 80) })
-        // ✨ Asuna IA: píldora con borde RGB que gira, encima de "Grupos"
-        val ia = BotonRGB(this).also { botonIA = it }.apply {
-            addView(Ui.fila(context).apply {
-                gravity = Gravity.CENTER; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 14), 0)
-                addView(Ui.icono(context, R.drawable.ic_ia, Color.WHITE, 16).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 16), Ui.dp(context, 16)) })
-                addView(Ui.texto(context, "Asuna IA", 13f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 6), 0, 0, 0) })
-            }, FrameLayout.LayoutParams(-2, -1))
-            setOnClickListener {
+        fun lateral(nombre: String, icono: Int, lado: Int, abrir: () -> Unit): BotonRGB {
+            val boton = BotonRGB(this).apply {
+                contentDescription = nombre
+                addView(Ui.fila(context).apply {
+                    gravity = Gravity.CENTER
+                    val pad = Ui.dp(context, 5)
+                    setPadding(pad,0,pad,0)
+                    addView(Ui.icono(context, icono, Color.WHITE, 16), LinearLayout.LayoutParams(Ui.dp(context,16),Ui.dp(context,16)))
+                    addView(Ui.texto(context,nombre,13f,Color.WHITE,true).apply {
+                        gravity = Gravity.CENTER
+                        maxLines = 1
+                        setAutoSizeTextTypeUniformWithConfiguration(8,13,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                    },LinearLayout.LayoutParams(0,-1,1f))
+                },FrameLayout.LayoutParams(-1,-1))
+                setOnClickListener { abrir() }
+            }
+            val ancho = minOf(Ui.dp(this,136), (resources.displayMetrics.widthPixels - Ui.dp(this,82))/2)
+            raiz.addView(boton,FrameLayout.LayoutParams(ancho,Ui.dp(this,52),Gravity.BOTTOM or lado).apply {
+                setMargins(Ui.dp(this@MainActivity,6),0,Ui.dp(this@MainActivity,6),Ui.dp(this@MainActivity,81))
+            })
+            return boton
+        }
+        botonSolicitudes = lateral("Solicitudes",R.drawable.ic_chat,Gravity.START) { solicitudesMensajes() }
+        contadorSolicitudes = Ui.texto(this,"",11f,Color.WHITE,true).apply {
+            gravity = Gravity.CENTER
+            background = Ui.fondo(0xFF8654DF.toInt(),Ui.dp(context,12f))
+            minimumWidth = Ui.dp(context,20)
+            setPadding(Ui.dp(context,3),0,Ui.dp(context,3),0)
+            visibility = View.GONE
+        }
+        botonSolicitudes.addView(contadorSolicitudes,FrameLayout.LayoutParams(-2,Ui.dp(this,20),Gravity.TOP or Gravity.END).apply {
+            topMargin = -Ui.dp(this@MainActivity,7); marginEnd = topMargin
+        })
+        botonIA = lateral("Asuna IA",R.drawable.ic_ia,Gravity.END) {
                 // ✨ Abre el chat con Asuna IA (un contacto más que contesta con inteligencia artificial)
-                if (Api.esLocal) { Ui.aviso(this@MainActivity, "Asuna IA solo funciona con el servidor de verdad"); return@setOnClickListener }
+                if (Api.esLocal) { Ui.aviso(this@MainActivity, "Asuna IA solo funciona con el servidor de verdad"); return@lateral }
                 enFondo({ Api.post("/api/privado", "usuario" to "asunaia") }) { r ->
                     startActivity(Intent(this@MainActivity, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id"))) }
-            }
         }
-        raiz.addView(ia, FrameLayout.LayoutParams(-2, Ui.dp(this, 52), Gravity.BOTTOM or Gravity.END).apply {
-            rightMargin = Ui.dp(this@MainActivity, 10); bottomMargin = Ui.dp(this@MainActivity, 76) })
         // 📸 Instantáneas: pila de fotitos (como Instagram). Toca = verlas; sin ninguna = tomar una
         pila = PilaInstantaneas(this).apply {
             setOnClickListener { startActivity(Intent(this@MainActivity, InstantaneasActivity::class.java).putExtra("camara", pilaVacia)) }
@@ -418,7 +421,8 @@ class MainActivity : Activity() {
         if (i == 4) musica.abrir() else musica.cerrarVideo()
         secciones.visibility = if (i == 4) View.GONE else View.VISIBLE
         botonMas.visibility = secciones.visibility
-        botonIA?.visibility = secciones.visibility
+        botonIA.visibility = secciones.visibility
+        botonSolicitudes.visibility = secciones.visibility
         pestanas.forEachIndexed { k, v ->
             val color = if (orden[k] == i) Ui.ROSA else Ui.GRIS
             (v.getChildAt(0) as android.widget.ImageView).setColorFilter(color)
@@ -699,6 +703,7 @@ class MainActivity : Activity() {
                 addView(Ui.icono(context, ic, Ui.NEGRO, 20).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20)) })
                 addView(TextView(context).apply {
                     text = nombre; setTextColor(Ui.NEGRO); setTypeface(typeface, android.graphics.Typeface.BOLD); gravity = Gravity.CENTER; maxLines = 1; includeFontPadding = false
+                    setAutoSizeTextTypeUniformWithConfiguration(7,10,1,android.util.TypedValue.COMPLEX_UNIT_SP)
                     setAutoSizeTextTypeUniformWithConfiguration(6, 10, 1, android.util.TypedValue.COMPLEX_UNIT_SP); setPadding(Ui.dp(context, 3), Ui.dp(context, 2), Ui.dp(context, 3), 0)
                 }, LinearLayout.LayoutParams(-1, Ui.dp(this@MainActivity, 14)))
                 setOnClickListener { cerrarAbanico(); hacer() }
@@ -716,19 +721,25 @@ class MainActivity : Activity() {
         abanico = capa
     }
 
-    private var botonIA: View? = null
+    private lateinit var botonIA: BotonRGB
+    private lateinit var botonSolicitudes: BotonRGB
     private var pila: PilaInstantaneas? = null
     private var pilaVacia = true
     private fun cargarInstantaneas() { if (Api.esLocal) return
         enFondo({ Api.get("/api/instantaneas").optJSONArray("recibidas") ?: JSONArray() }, {}) { CacheEstados.anticipar(applicationContext,it); pilaVacia = it.length() == 0; pila?.pintar(it) } }
     private fun desenfocar(si: Boolean) {
-        botonIA?.animate()?.alpha(if (si) 0f else 1f)?.setDuration(150)?.withEndAction { botonIA?.visibility = if (si) View.INVISIBLE else View.VISIBLE }?.start()
-        if (!si) botonIA?.visibility = View.VISIBLE
+        for (boton in listOf(botonIA, botonSolicitudes)) {
+            boton.animate().cancel()
+            if(!si) boton.visibility = secciones.visibility
+            boton.animate().alpha(if(si) 0f else 1f).setDuration(150).withEndAction {
+                if(si) boton.visibility = View.INVISIBLE
+            }.start()
+        }
         // ✎ y 📷 de Estados también se esconden con el + abierto (como el de la IA)
         if (si) botonesEstado.visibility = View.GONE else if (pestana == 1) { botonesEstado.alpha = 1f; botonesEstado.visibility = View.VISIBLE }
         for (i in 0 until raiz.childCount) {
             val v = raiz.getChildAt(i)
-            if (v === botonMas || v === abanico) continue
+            if (v === botonMas || v === abanico || v === botonIA || v === botonSolicitudes) continue
             if (android.os.Build.VERSION.SDK_INT >= 31)
                 v.setRenderEffect(if (si) android.graphics.RenderEffect.createBlurEffect(22f, 22f, android.graphics.Shader.TileMode.CLAMP) else null)
             else v.animate().alpha(if (si) 0.15f else 1f).setDuration(150).start()

@@ -113,13 +113,24 @@ class PrivacidadTest {
         raiz.layout(0, 0, 1080, 1920)
         val textos = vistas(raiz).filterIsInstance<TextView>()
         val dock = vistas(raiz).single { it.contentDescription == "Navegación principal" }
-        assertEquals(5, (dock as LinearLayout).childCount)
+        assertEquals(7, (dock as LinearLayout).childCount)
         assertTrue(
             "dock=" + dock.top + " contenido=" + raiz.getChildAt(0).bottom,
             dock.top >= raiz.getChildAt(0).bottom,
         )
-        textos.first { it.text == "Red" }.performClick()
-        assertEquals("Red", Shadows.shadowOf(a).nextStartedActivity.getStringExtra("tipo"))
+        for (tipo in listOf("Red","Difusión")) {
+            val boton=vistas(dock).single { it.contentDescription==tipo }
+            assertTrue(boton.performClick())
+            assertEquals(tipo,Shadows.shadowOf(a).nextStartedActivity.getStringExtra("tipo"))
+        }
+        val solicitudes=vistas(raiz).filterIsInstance<BotonRGB>().single { it.contentDescription=="Solicitudes" }
+        val ia=vistas(raiz).filterIsInstance<BotonRGB>().single { it.contentDescription=="Asuna IA" }
+        assertEquals(ia.top, solicitudes.top)
+        assertEquals(ia.width, solicitudes.width)
+        assertTrue(solicitudes.right<=raiz.width/2-Ui.dp(a,31))
+        assertTrue(ia.left>=raiz.width/2+Ui.dp(a,31))
+        assertTrue(solicitudes.bottom<=dock.top)
+        assertTrue(textos.none { it.text=="Solicitudes recibidas" })
         c.destroy()
     }
 

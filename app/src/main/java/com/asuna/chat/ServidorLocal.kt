@@ -166,6 +166,14 @@ object ServidorLocal {
         val n = codigo() + codigo() + ".jpg"
         File(carpetaFotos, n).writeBytes(bytes); return n
     }
+    fun guardarAdjuntoEspacio(uri: android.net.Uri, ext:String):String {
+        val nombre="local-${Api.miId}-${java.util.UUID.randomUUID()}."+ext
+        val destino=File(carpetaFotos,nombre)
+        try {
+            Api.contextoApp!!.contentResolver.openInputStream(uri)!!.use { input -> destino.outputStream().use { input.copyTo(it) } }
+            return nombre
+        } catch(e:Exception) { destino.delete(); throw e }
+    }
     fun foto(ruta: String): ByteArray = File(carpetaFotos, ruta.substringAfterLast('/')).takeIf { it.exists() }?.readBytes() ?: throw Api.Error(404, "No existe")
 
     /** 🤖 La gente de prueba lee, escribe "escribiendo…" y responde sola. */
@@ -253,6 +261,7 @@ object ServidorLocal {
         }
         val ok = JSONObject().put("ok", true)
         return when {
+            camino == "/api/espacios" -> EspaciosLocales(lista("espacios"),::nuevoId,::usuario,::chat,::miembro).pedir(uid,metodo,b)
             camino == "/api/salir" -> ok
             camino == "/api/yo" && metodo == "GET" -> JSONObject().put("yo", publico(yo))
             camino == "/api/yo" -> { yo.put("nombre", b.optString("nombre").trim().ifEmpty { yo.optString("nombre") }); JSONObject().put("yo", publico(yo)) }
