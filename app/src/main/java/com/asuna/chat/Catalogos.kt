@@ -85,6 +85,7 @@ object Catalogos {
 
 private object RedMusica : org.schabi.newpipe.extractor.downloader.Downloader() {
     override fun execute(request: org.schabi.newpipe.extractor.downloader.Request): org.schabi.newpipe.extractor.downloader.Response {
+        if(Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException()
         val con = URI(request.url()).toURL().openConnection() as javax.net.ssl.HttpsURLConnection
         try {
             con.connectTimeout = 8000
@@ -157,6 +158,7 @@ object MotorCanciones {
     private fun buscarMusica(q:String):List<Pista> {
         val lista = runCatching { canciones(q) }.getOrNull()
         if (!lista.isNullOrEmpty()) return lista
+        if(Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException()
         return videos(q).mapNotNull { t ->
             val id = BusquedaYouTube.videoId(t.url) ?: return@mapNotNull null
             Pista("asuna-music://video/$id", t.titulo,t.artista,"YouTube")
@@ -178,16 +180,18 @@ object MotorCanciones {
     fun olvidarAudio(ruta:String) { pistasResueltas.remove(ruta) }
 
     @Throws(java.io.IOException::class)
-    fun audio(ruta:String):android.net.Uri {
+    fun audio(ruta:String,medida:Boolean):android.net.Uri {
         pistasResueltas.get(ruta)?.let {
             if(android.os.SystemClock.elapsedRealtime()<it.first) return it.second
         }
         try {
             val id=identificar(ruta) ?: throw java.io.IOException("Sin coincidencia")
             val info=org.schabi.newpipe.extractor.stream.StreamInfo.getInfo(yt,"https://www.youtube.com/watch?v=$id")
-            val fuente=info.audioStreams.asSequence()
+            val fuentes=info.audioStreams.asSequence()
                 .filter { it.isUrl && it.content.startsWith("https://") }
-                .maxByOrNull { it.averageBitrate } ?: throw java.io.IOException("Audio no disponible")
+                .toList()
+            val fuente=(if(medida) fuentes.filter { it.averageBitrate in 1..128 }.maxByOrNull { it.averageBitrate } else null)
+                ?: fuentes.maxByOrNull { it.averageBitrate } ?: throw java.io.IOException("Audio no disponible")
             val uri=android.net.Uri.parse(fuente.content)
             pistasResueltas.put(ruta,(android.os.SystemClock.elapsedRealtime()+180000L) to uri)
             return uri
