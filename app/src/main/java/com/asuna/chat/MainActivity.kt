@@ -418,7 +418,7 @@ class MainActivity : Activity() {
 
     private fun elegirPestana(i: Int, cargarAhora: Boolean = true) {
         pestana = i; verArchivados = false
-        (secciones.layoutParams as LinearLayout.LayoutParams).let { lp -> lp.bottomMargin = Ui.dp(this, if(i==1) 174 else 68); secciones.layoutParams = lp }
+        (secciones.layoutParams as LinearLayout.LayoutParams).let { lp -> lp.bottomMargin = Ui.dp(this, 0); secciones.layoutParams = lp }
         lista.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 72))
         musica.visibility = if (i == 4) View.VISIBLE else View.GONE
         if (i == 4) musica.abrir() else musica.cerrarVideo()
