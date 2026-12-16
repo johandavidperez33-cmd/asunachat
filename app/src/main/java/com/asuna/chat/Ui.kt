@@ -82,7 +82,7 @@ object Ui {
 
     fun campo(c: Context, pista: String) = EditText(c).apply {
         hint = pista; setHintTextColor(GRIS); setTextColor(TEXTO); textSize = 16f
-        background = fondo(0x1AFFFFFF, dp(c, 16).toFloat()).apply { setStroke(dp(c, 1), 0x30FFFFFF) }   // vidrio, como la app
+        background = fondo(PANEL2, dp(c, 16).toFloat()).apply { setStroke(dp(c, 1), GRIS) }   // vidrio, como la app
         setPadding(dp(c, 16), dp(c, 13), dp(c, 16), dp(c, 13))
     }
 
@@ -127,17 +127,12 @@ object Ui {
         val d = android.app.Dialog(a)
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL
             // El fondo es una imagen grande: sin esto la ventana se estiraba a toda la pantalla. Así mide lo que traiga adentro.
-            background = object : android.graphics.drawable.LayerDrawable(arrayOf(
-                a.resources.getDrawable(R.drawable.fondo_inicio, a.theme),
-                fondo(0x14FFFFFF, dp(a, 26).toFloat()).apply { setStroke(dp(a, 1), 0x38FFFFFF) })) {
-                override fun getIntrinsicHeight() = -1
-                override fun getIntrinsicWidth() = -1
-            }
+            background = fondo(PANEL, dp(a, 26).toFloat()).apply { setStroke(dp(a, 1), GRIS) }
             outlineProvider = object : android.view.ViewOutlineProvider() {
                 override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(a, 26).toFloat()) } }
             clipToOutline = true
             setPadding(dp(a, 22), dp(a, 22), dp(a, 22), dp(a, 18)) }
-        col.addView(texto(a, titulo, 20f, android.graphics.Color.WHITE, true))
+        col.addView(texto(a, titulo, 20f, TEXTO, true))
         if (subtitulo != null) col.addView(texto(a, subtitulo, 13f, GRIS).apply { setPadding(0, dp(a, 4), 0, 0) })
         col.addView(contenido, LinearLayout.LayoutParams(-1, if (alto > 0) dp(a, alto) else -2).apply {
             topMargin = dp(a, 14)
@@ -145,10 +140,10 @@ object Ui {
             if (contenido is android.widget.ScrollView && alto == 0) weight = 1f
         })
         val fila = fila(a).apply { gravity = Gravity.END; setPadding(0, dp(a, 16), 0, 0) }
-        fun pildora(t: String, lleno: Boolean, hacer: () -> Unit) = texto(a, t, 15f, if (lleno) NEGRO else android.graphics.Color.WHITE, true).apply {
+        fun pildora(t: String, lleno: Boolean, hacer: () -> Unit) = texto(a, t, 15f, if (lleno) NEGRO else TEXTO, true).apply {
             gravity = Gravity.CENTER; setPadding(dp(a, 20), dp(a, 11), dp(a, 20), dp(a, 11))
             background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x44888888),
-                fondo(if (lleno) android.graphics.Color.WHITE else 0x00000000, dp(a, 22).toFloat()).apply { if (!lleno) setStroke(dp(a, 1), 0x55FFFFFF) }, null)
+                fondo(if (lleno) ROSA else 0x00000000, dp(a, 22).toFloat()).apply { if (!lleno) setStroke(dp(a, 1), GRIS) }, null)
             setOnClickListener { hacer() } }
         if (secundario != null) fila.addView(pildora(secundario, false) { d.dismiss() })
         if (primario != null) fila.addView(pildora(primario, true) { d.dismiss(); alPrimario?.invoke() }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(a, 10) })
