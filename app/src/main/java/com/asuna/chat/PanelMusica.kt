@@ -58,8 +58,8 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         pagina = 0
         estado = ""
         val texto = buscar.text.toString().trim()
-        if (lista in listOf("YouTube", "TikTok")) { pintar(); return }
-        val fuente = Catalogos.fuente(lista, texto)
+        if (lista == "TikTok") { pintar(); return }
+        val fuente = if (lista == "YouTube") "YouTube" else Catalogos.fuente(lista, texto)
         if (activa && fuente != null) {
             if (texto.length == 1) estado = "Escribe al menos dos caracteres"
             else {
@@ -76,18 +76,23 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         pendiente = false
         val turno = ++generacion
         val consulta = buscar.text.toString().trim()
-        val fuente = Catalogos.fuente(lista, consulta) ?: return
+        val fuente = if (lista == "YouTube") "YouTube" else Catalogos.fuente(lista, consulta) ?: return
         estado = "Buscando en $fuente…"
         hayMas = false
         pintar()
         solicitud = ejecutor.submit {
-            val r = runCatching { Catalogos.consultar(fuente, consulta, n) }
+            val r = runCatching {
+                if (fuente != "YouTube") Catalogos.consultar(fuente, consulta, n)
+                else BusquedaYouTube.videoId(consulta)?.let {
+                    listOf(Pista("https://www.youtube.com/watch?v=$it", "Reproducir video", "YouTube", "Video"))
+                } ?: MotorCanciones.videos(consulta)
+            }
             a.runOnUiThread {
                 if (turno != generacion || a.isDestroyed) return@runOnUiThread
                 val nuevas = r.getOrNull().orEmpty().filter { p -> red.none { it.url == p.url } }
                 red.addAll(nuevas)
                 pagina = n
-                hayMas = nuevas.isNotEmpty() && (fuente == Catalogos.RADIO || (consulta.isBlank() && n < 4))
+                hayMas = fuente != "YouTube" && nuevas.isNotEmpty() && (fuente == Catalogos.RADIO || (consulta.isBlank() && n < 4))
                 estado = when {
                     r.isFailure -> "No se pudo consultar $fuente"
                     nuevas.isEmpty() && n == 0 -> "Sin coincidencias en $fuente. Prueba otro título o artista."
@@ -174,7 +179,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH &&
                 (event?.keyCode != android.view.KeyEvent.KEYCODE_ENTER ||
                     event.action != android.view.KeyEvent.ACTION_UP)) return@setOnEditorActionListener false
-            if (lista in listOf("YouTube", "TikTok")) { buscarYouTube(); return@setOnEditorActionListener true }
+            if (lista in listOf("YouTube", "TikTok")) { buscarVideo(); return@setOnEditorActionListener true }
             if (pendiente) {
                 removeCallbacks(consultar)
                 cargar(0)
@@ -194,137 +199,118 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         seleccionar(Catalogos.MUSICA)
     }
 
-    private fun buscarYouTube() {
-        if (ServicioMusica.enLlamada) return Ui.aviso(a, "Termina la llamada para escuchar música")
+    private fun buscarVideo() {
+        val q = buscar.text.toString().trim()
+        a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            .hideSoftInputFromWindow(buscar.windowToken, 0)
+        buscar.clearFocus()
+        if (lista == "YouTube") {
+            val id = BusquedaYouTube.videoId(q)
+            if (id != null) youtube(id) else { actualizar(); removeCallbacks(consultar); cargar(0) }
+            return
+        }
+        if (ServicioMusica.enLlamada) return Ui.aviso(a, "Termina la llamada para ver videos")
         cerrarVideo()
         ServicioMusica.interrumpir()
-        a.getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(buscar.windowToken, 0)
-        buscar.clearFocus()
-                val consulta = buscar.text.toString().trim()
-                val tiktok = lista == "TikTok"
-                val hosts = if (tiktok) setOf("www.tiktok.com", "tiktok.com", "m.tiktok.com") else setOf("m.youtube.com", "www.youtube.com", "youtube.com", "consent.youtube.com", "consent.google.com")
-                val web = android.webkit.WebView(a)
-                web.settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    mediaPlaybackRequiresUserGesture = true
-                    if (tiktok) {
-                        userAgentString = userAgentString.replace("; wv", "").replace("Version/4.0 ", "")
-                        useWideViewPort = true
-                        loadWithOverviewMode = false
-                        builtInZoomControls = false
-                        displayZoomControls = false
-                    }
-                }
-                val escudoPrefs = a.getSharedPreferences("asuna_browser", 0)
-                val escudoActivo = escudoPrefs.getBoolean("escudo", true)
-                val bloqueos = java.util.concurrent.atomic.AtomicInteger(0)
-                val limpiarPagina = """
-                    (() => {
-                        if (window.__asunaClean) return;
-                        window.__asunaClean = true;
-                        const limpiar = () => {
-                            const selectors = ${if (tiktok) "'[data-e2e=app-download-banner], [data-e2e=bottom-banner]'" else "'ytm-app-promo, ytm-companion-ad-renderer, ytm-promoted-sparkles-web-renderer, ytm-display-ad-renderer, ytm-in-feed-ad-layout-renderer, ytm-ad-slot-renderer, ytd-ad-slot-renderer, ytd-promoted-sparkles-web-renderer, ytd-display-ad-renderer, ytd-in-feed-ad-layout-renderer'"};
-                            if ($escudoActivo) {
-                                if (!document.getElementById('asuna-ad-css')) {
-                                    const css = document.createElement('style');
-                                    css.id = 'asuna-ad-css';
-                                    css.textContent = selectors + '{display:none!important}';
-                                    (document.head || document.documentElement).appendChild(css);
-                                }
-                                document.querySelectorAll(selectors).forEach(e => e.style.setProperty('display','none','important'));
-                                document.querySelectorAll('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button').forEach(b => { if (b.getClientRects().length && !b.disabled) b.click(); });
-                            }
-                            if ($tiktok) {
-                                let viewport = document.querySelector('meta[name="viewport"]');
-                                if (!viewport) { viewport = document.createElement('meta'); viewport.name = 'viewport'; document.head.appendChild(viewport); }
-                                const fit = 'width=device-width, initial-scale=1';
-                                if (viewport.content !== fit) viewport.content = fit;
-                                if (!document.getElementById('asuna-fit')) {
-                                    const style = document.createElement('style');
-                                    style.id = 'asuna-fit';
-                                    style.textContent = 'html,body{max-width:100vw;overflow-x:hidden} video{max-width:100%;max-height:100%;object-fit:contain}';
-                                    document.head.appendChild(style);
-                                }
-                                document.querySelectorAll('[role=dialog], [aria-modal=true]').forEach(d => {
-                                    const t = (d.innerText || '').toLowerCase();
-                                    if (/abrir tiktok|open tiktok|disfruta de una experiencia completa/.test(t)) {
-                                        const close = d.querySelector('button[aria-label*="Close"], button[aria-label*="Cerrar"], [data-e2e*="close"]');
-                                        if (close) close.click();
-                                    }
-                                });
-                            }
-                        };
-                        limpiar();
-                        let pendiente = false;
-                        new MutationObserver(() => { if (!pendiente) { pendiente = true; setTimeout(() => { pendiente = false; limpiar(); }, 250); } }).observe(document.documentElement, {childList:true, subtree:true});
-                    })();
-                """.trimIndent()
-                android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, !escudoPrefs.getBoolean("escudo", true))
-                web.webViewClient = object : android.webkit.WebViewClient() {
-                    override fun shouldInterceptRequest(view: android.webkit.WebView, req: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
-                        if (escudoPrefs.getBoolean("escudo", true) && !req.isForMainFrame && AsunaBrowser.bloqueadaUrl(req.url.toString())) {
-                            bloqueos.incrementAndGet()
-                            return android.webkit.WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
-                        }
-                        return null
-                    }
-                    override fun onPageFinished(v: android.webkit.WebView, url: String) {
-                        super.onPageFinished(v, url)
-                        if (android.net.Uri.parse(url).host in hosts) v.evaluateJavascript(limpiarPagina, null)
-                    }
-                    override fun shouldOverrideUrlLoading(v: android.webkit.WebView, req: android.webkit.WebResourceRequest): Boolean {
-                        val u = req.url
-                        return u.scheme != "https" || (req.isForMainFrame && u.host !in hosts)
-                    }
-                }
-                web.webChromeClient = android.webkit.WebChromeClient()
+        val web = android.webkit.WebView(a)
         webMusica = web
-        scroll.visibility = GONE
-        val acento = if (tiktok) 0xFF25F4EE.toInt() else 0xFFFF0033.toInt()
+        val progreso = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal)
+        val normal = web.settings.userAgentString
+        val escritorio = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" +
+            normal.substringAfter("Chrome/", "130.0.0.0").substringBefore(" ") + " Safari/537.36"
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            mediaPlaybackRequiresUserGesture = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            userAgentString = escritorio
+        }
+        val hosts = setOf("www.tiktok.com","tiktok.com","m.tiktok.com","vm.tiktok.com","vt.tiktok.com")
+        fun valido(uri: android.net.Uri) = uri.scheme == "https" && uri.host in hosts && uri.userInfo == null && uri.port == -1
+        fun codigo(uri: android.net.Uri): String? {
+            if (!valido(uri)) return null
+            return Regex("/(?:video|photo|player/v1)/(\\d{10,22})(?:/|$)").find(uri.path.orEmpty())?.groupValues?.get(1)
+        }
+        val entrada = android.net.Uri.parse(q)
+        val inicio = if (q.isBlank() || valido(entrada)) "https://www.tiktok.com/explore"
+            else "https://www.tiktok.com/search?q=" + android.net.Uri.encode(q)
+        var actual: String? = null
+        fun mostrar(id: String) {
+            if (webMusica !== web || id == actual) return
+            actual = id
+            web.stopLoading()
+            web.settings.userAgentString = normal
+            web.settings.loadWithOverviewMode = false
+            web.loadUrl("https://www.tiktok.com/player/v1/$id?controls=1&description=1&music_info=1&playsinline=1")
+        }
+        fun explorar() {
+            actual = null
+            web.settings.userAgentString = escritorio
+            web.settings.loadWithOverviewMode = true
+            web.loadUrl(inicio)
+        }
+        web.webChromeClient = object : android.webkit.WebChromeClient() {
+            override fun onProgressChanged(view: android.webkit.WebView, valor: Int) {
+                progreso.progress = valor
+                progreso.visibility = if (valor >= 100) GONE else VISIBLE
+            }
+        }
+        web.webViewClient = object : android.webkit.WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: android.webkit.WebView, req: android.webkit.WebResourceRequest): Boolean {
+                val u = req.url
+                if (!req.isForMainFrame) return u.scheme != "https"
+                if (!valido(u)) return true
+                val id = codigo(u)
+                if (id != null && !u.path.orEmpty().startsWith("/player/")) { mostrar(id); return true }
+                return actual != null && id == null
+            }
+            override fun doUpdateVisitedHistory(view: android.webkit.WebView, url: String, reload: Boolean) {
+                val uri = android.net.Uri.parse(url)
+                if (actual == null && !uri.path.orEmpty().startsWith("/player/")) {
+                    codigo(uri)?.let { id -> view.post { if (actual == null && view.url == url) mostrar(id) } }
+                }
+            }
+            override fun onReceivedError(view: android.webkit.WebView, req: android.webkit.WebResourceRequest, error: android.webkit.WebResourceError) {
+                if (req.isForMainFrame && webMusica === web) Ui.aviso(a, "No se pudo cargar TikTok. Prueba otro video público.")
+            }
+        }
         val marco = LinearLayout(a).apply {
             orientation = VERTICAL
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xFF101014.toInt())
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), acento)
-            }
-            clipToOutline = true
-            setPadding(dp(3), dp(2), dp(3), dp(3))
             addView(Ui.fila(a).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(Ui.texto(a, if (tiktok) "♫  TikTok" else "▶  YouTube", 18f, acento, true), LayoutParams(0, -2, 1f))
-                addView(accion(if (escudoPrefs.getBoolean("escudo", true)) "Escudo ✓" else "Escudo") {
-                    val activo = !escudoPrefs.getBoolean("escudo", true)
-                    escudoPrefs.edit().putBoolean("escudo", activo).apply()
-                    buscarYouTube()
-                })
-                addView(accion("Info") { Ui.aviso(a, "Solicitudes bloqueadas: " + bloqueos.get()) })
+                addView(Ui.texto(a, "TikTok", 16f, 0xFF25F4EE.toInt(), true), LayoutParams(0,-2,1f))
+                addView(accion("Explorar") { explorar() })
                 addView(accion("Cerrar") { cerrarVideo() })
             })
+            addView(progreso, LayoutParams(-1, dp(2)))
             addView(web, LayoutParams(-1, 0, 1f))
-            addView(View(a).apply {
-                background = android.graphics.drawable.GradientDrawable(
-                    android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                    if (tiktok) intArrayOf(acento, 0xFF29252F.toInt(), 0xFFFE2C55.toInt()) else intArrayOf(acento, 0xFF29252F.toInt(), acento)
-                )
-            }, LayoutParams(-1, dp(2)).apply { topMargin = dp(6) })
         }
         marcoWeb = marco
-        addView(marco, LayoutParams(-1, 0, 1f).apply { topMargin = dp(2); bottomMargin = dp(2) })
-        web.loadUrl(if (tiktok) {
-            if (consulta.isBlank()) "https://www.tiktok.com/" else "https://www.tiktok.com/search?q=" + android.net.Uri.encode(consulta)
-        } else if (consulta.isBlank()) "https://m.youtube.com/" else "https://m.youtube.com/results?search_query=" + android.net.Uri.encode(consulta))
+        scroll.visibility = GONE
+        addView(marco, LayoutParams(-1, 0, 1f))
+        val id = codigo(entrada)
+        when {
+            id != null -> mostrar(id)
+            valido(entrada) -> web.loadUrl(entrada.toString())
+            else -> explorar()
+        }
     }
 
     private fun listas() = prefs.all.keys.filter { it.startsWith("lista:") }.sorted()
     private fun leer(key: String) = prefs.getStringSet(key, emptySet()).orEmpty()
     private fun seleccionar(key: String) {
         lista = key
-        buscar.hint = if (key == Catalogos.RADIO) "Buscar emisora" else "Canción, artista o álbum"
+        buscar.hint = when (key) {
+            "YouTube" -> "Buscar videos o pegar enlace"
+            "TikTok" -> "Buscar en TikTok o pegar enlace"
+            Catalogos.RADIO -> "Buscar emisora"
+            else -> "Canción, artista o álbum"
+        }
         plataformas.removeAllViews()
         val web = key in listOf("TikTok", "YouTube")
         for ((k, titulo) in listOf(Catalogos.MUSICA to "♫ Música", "TikTok" to "♫ TikTok", "YouTube" to "▶ YouTube")) {
@@ -356,7 +342,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         }
         filtros.addView(accion("＋ Lista") { crear(null) })
         actualizar()
-        if (web) buscarYouTube()
+        if (key == "TikTok") buscarVideo()
     }
 
     private fun crear(p: Pista?) {
@@ -399,9 +385,36 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
 
     private fun pintar() {
         resultados.removeAllViews()
-        if (lista in listOf("YouTube", "TikTok")) { resultados.addView(accion(if (lista == "TikTok") "▶ Abrir TikTok" else "▶ Buscar canciones", true) { buscarYouTube() }); if (lista == "YouTube") {
-            resultados.addView(accion("Volver a Asuna Music") { seleccionar(Catalogos.MUSICA) })
-        }; scroll.adapter = object : BaseAdapter() { override fun getCount() = 0; override fun getItem(position: Int): Any? = null; override fun getItemId(position: Int) = position.toLong(); override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = View(a) }; return }
+        if (lista == "TikTok" || lista == "YouTube") {
+            val videos = if (lista == "YouTube") red.toList() else emptyList()
+            if (lista == "TikTok") {
+                resultados.addView(accion("Ver TikTok aquí", true) { buscarVideo() })
+                resultados.addView(Ui.texto(a, "Busca un tema o pega el enlace de un video público.", 14f, Ui.GRIS))
+            } else {
+                resultados.addView(Ui.texto(a, estado, 13f, Ui.GRIS))
+                if (estado.startsWith("No se pudo")) resultados.addView(accion("Reintentar") { buscarVideo() })
+            }
+            scroll.adapter = object : BaseAdapter() {
+                override fun getCount() = videos.size
+                override fun getItem(position: Int) = videos[position]
+                override fun getItemId(position: Int) = position.toLong()
+                override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                    val pista = videos[position]
+                    val id = BusquedaYouTube.videoId(pista.url) ?: return View(a)
+                    return Ui.fila(a).apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(10),dp(12),dp(10),dp(12))
+                        addView(Ui.texto(a,"▶",22f,0xFFFF4141.toInt(),true),LayoutParams(dp(40),-2))
+                        addView(Ui.columna(a,0).apply {
+                            addView(Ui.texto(a,pista.titulo,15f,Ui.TEXTO,true).apply { maxLines = 2 })
+                            addView(Ui.texto(a,pista.artista,13f,Ui.GRIS).apply { maxLines = 1 })
+                        },LayoutParams(0,-2,1f))
+                        setOnClickListener { youtube(id) }
+                    }
+                }
+            }
+            return
+        }
         val guardadas = a.getSharedPreferences("biblioteca_guardada", 0)
         val carpetaBot = java.io.File(a.filesDir, "musica_guardada")
         val pistasBot = carpetaBot.listFiles().orEmpty().filter { it.isFile }.map { f ->
