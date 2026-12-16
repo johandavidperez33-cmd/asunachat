@@ -150,7 +150,7 @@ async function revisarVersionApp() {
         if (v > versionApp) versionApp = v;
     } catch { }
 }
-if (!process.env.SIN_ACTUALIZACIONES) { setTimeout(revisarVersionApp, 5000).unref(); setInterval(revisarVersionApp, 60_000).unref(); }
+if (!process.env.SIN_ACTUALIZACIONES) { setTimeout(revisarVersionApp, 5000).unref(); setInterval(revisarVersionApp, 15_000).unref(); }
 
 // ---------- 🧩 Ayudantes ----------
 const presenciaActiva = new Map();
