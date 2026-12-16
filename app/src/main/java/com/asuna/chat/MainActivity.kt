@@ -905,7 +905,7 @@ class MainActivity : Activity() {
         if (chats.isEmpty()) lista.addView(vacio(if (verArchivados) "No tienes chats archivados." else siVacio))
         for (c in chats) {
             val u = c.optJSONObject("ultimo")?.takeIf { it.optInt("id") > AccionesChat.vaciadoHasta(this, c.optInt("id")) || AccionesChat.vaciadoHasta(this, c.optInt("id")) == 0 }
-            val vista: CharSequence = if (u == null) "" else {
+            val vista: CharSequence = if(Acceso.protegido(c.optInt("id"))) "🔒 Chat protegido" else if (u == null) "" else {
                 val mio = u.optJSONObject("de")?.optInt("id") == Api.miId
                 val leido = mio && u.optInt("id") > 0 && u.optInt("id") <= c.optInt("leidoPorTodos")
                 val marca = if (mio) (if (u.optInt("id") <= maxOf(c.optInt("leidoPorTodos"), c.optInt("entregadoPorTodos"))) "✓✓ " else "✓ ") else ""

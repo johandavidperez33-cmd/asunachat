@@ -25,6 +25,7 @@ class PerfilActivity : Activity() {
 
     private fun pintar() {
         col.removeAllViews()
+        col.addView(Ui.boton(this,"Bloqueo de la aplicación",false) { Acceso.configurar(this,0) })
         col.addView(Ui.boton(this,"Colores de la aplicación",false) { Paleta.editar(this) })
         col.addView(android.widget.CheckBox(this).apply {
             text="Descargar estados automáticamente"; setTextColor(Ui.TEXTO)

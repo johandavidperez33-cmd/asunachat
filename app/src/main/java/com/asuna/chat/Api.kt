@@ -205,6 +205,7 @@ object Api {
     }
 
     fun cerrarSesion() {
+        Acceso.cerrar()
         contexto?.let { c ->
             androidx.credentials.CredentialManager.create(c).clearCredentialStateAsync(
                 androidx.credentials.ClearCredentialStateRequest(), null, androidx.core.content.ContextCompat.getMainExecutor(c),
