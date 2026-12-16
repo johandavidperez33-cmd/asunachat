@@ -92,8 +92,8 @@ class EspaciosActivity : Activity() {
             setOnClickListener { accion() }
         }
         val icon = FrameLayout(this).apply {
-            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 14f))
-            addView(Ui.icono(context, icono, Ui.ROSA, 24), FrameLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24), android.view.Gravity.CENTER))
+            background = Ui.fondo(if (icono == R.drawable.ic_avisos_red) Ui.ROSA_OSCURO else Ui.PANEL2, Ui.dp(context, if (icono == R.drawable.ic_avisos_red) 12f else 24f))
+            addView(Ui.icono(context, icono, if (icono == R.drawable.ic_avisos_red) Ui.TEXTO else Ui.ROSA, 24), FrameLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24), android.view.Gravity.CENTER))
         }
         fila.addView(icon, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
         val textos = LinearLayout(this).apply {
@@ -266,7 +266,7 @@ class EspaciosActivity : Activity() {
             if (tipo == "Red" && !soloAvisos) {
                 titulo("Tus grupos")
                 col.addView(Ui.texto(this, "Grupos vinculados a esta comunidad", 14f, Ui.GRIS))
-                filaRed(android.R.drawable.ic_lock_silent_mode_off, "Avisos", r.filas("posts").firstOrNull()?.optString("texto")?.take(80)?.ifBlank { "Publicación multimedia" } ?: "Todavía no hay avisos") {
+                filaRed(R.drawable.ic_avisos_red, "Avisos", r.filas("posts").firstOrNull()?.optString("texto")?.take(80)?.ifBlank { "Publicación multimedia" } ?: "Todavía no hay avisos") {
                     startActivity(Intent(this, javaClass).putExtra("tipo", tipo).putExtra("id", id).putExtra("avisos", true))
                 }
 
