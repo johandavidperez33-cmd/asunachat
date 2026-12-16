@@ -87,8 +87,8 @@ class MainActivity : Activity() {
         // Fondo oscuro con manchas suaves (estilo vidrio)
         raiz = FrameLayout(this).apply { if(Api.prefs.contains("color.FONDO")) setBackgroundColor(Ui.FONDO) else background = resources.getDrawable(R.drawable.fondo_inicio, theme) }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val barra = Ui.fila(this).apply { setPadding(Ui.dp(context, 18), Ui.dp(context, 18), Ui.dp(context, 14), Ui.dp(context, 8)) }
-        barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { letterSpacing = -0.02f; maxLines = 1; setOnClickListener { toqueBoveda() } }, LinearLayout.LayoutParams(0, -2, 1f))
+        val barra = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 10), Ui.dp(context, 8)) }
+        barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { letterSpacing = -0.02f; maxLines = 1; setAutoSizeTextTypeUniformWithConfiguration(14,26,1,android.util.TypedValue.COMPLEX_UNIT_SP); setOnClickListener { toqueBoveda() } }, LinearLayout.LayoutParams(0, -2, 1f))
         barra.addView(FrameLayout(this).apply {
             background = vidrio(Ui.dp(context, 20).toFloat())
             addView(Ui.icono(context, R.drawable.ic_asuna_browser, Ui.TEXTO, 24), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
@@ -123,11 +123,6 @@ class MainActivity : Activity() {
             addView(insigniaYo, FrameLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22), Gravity.BOTTOM or Gravity.END))
         }, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
         col.addView(barra)
-        val filaSolicitudes = Ui.fila(this).apply {
-            gravity = Gravity.END
-            setPadding(0, 0, Ui.dp(context, 14), Ui.dp(context, 4))
-        }
-        col.addView(filaSolicitudes)
         barraNormal = barra
         barraSel = Ui.fila(this).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 8), Ui.dp(context, 8)); visibility = View.GONE }
         barraSel.addView(Ui.icono(this, R.drawable.ic_cerrar, Color.WHITE, 24).apply { setPadding(Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6)); setOnClickListener { salirSeleccion() } })
@@ -151,7 +146,7 @@ class MainActivity : Activity() {
         val contenido = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         filaHistorias = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(historias) }
         contenido.addView(filaHistorias)
-        lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 4), Ui.dp(context, 12), Ui.dp(context, 160)) }
+        lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 4), Ui.dp(context, 12), Ui.dp(context, 72)) }
         contenido.addView(lista)
         secciones = ScrollView(this).apply { addView(contenido); isVerticalScrollBarEnabled = false }
         musica = PanelMusica(this, mini)
@@ -170,7 +165,7 @@ class MainActivity : Activity() {
         val dock = LinearLayout(this).apply {
             contentDescription="Navegación principal"
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = Ui.fondo(androidx.core.graphics.ColorUtils.setAlphaComponent(Ui.PANEL2,210), Ui.dp(context, 30).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x35FFFFFF) }; elevation = Ui.dp(context, 14).toFloat()
+            background = Ui.fondo(androidx.core.graphics.ColorUtils.setAlphaComponent(Ui.PANEL2,255), Ui.dp(context, 30).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x35FFFFFF) }; elevation = Ui.dp(context, 14).toFloat()
             setPadding(Ui.dp(context, 6), Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 4))
         }
         val nombres = listOf(Triple(R.drawable.ic_chat, "Chats", 0), Triple(R.drawable.ic_grupo, "Grupos", 3),
@@ -239,7 +234,7 @@ class MainActivity : Activity() {
             addView(Ui.icono(context, R.drawable.ic_chat, Ui.TEXTO, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             setOnClickListener { solicitudesMensajes() }
         }
-        filaSolicitudes.addView(botonSolicitudes, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 40)))
+        barra.addView(botonSolicitudes, barra.indexOfChild(marcoAvatar), LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { marginEnd = Ui.dp(this@MainActivity, 6) })
         contadorSolicitudes = Ui.texto(this,"",11f,Color.WHITE,true).apply {
             gravity = Gravity.CENTER
             background = Ui.fondo(Ui.TEXTO,Ui.dp(context,12f))
@@ -430,14 +425,14 @@ class MainActivity : Activity() {
     private fun elegirPestana(i: Int, cargarAhora: Boolean = true) {
         pestana = i; verArchivados = false
         (secciones.layoutParams as LinearLayout.LayoutParams).let { lp -> lp.bottomMargin = Ui.dp(this, if(i==1) 174 else 68); secciones.layoutParams = lp }
-        lista.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 8))
+        lista.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 72))
         musica.visibility = if (i == 4) View.VISIBLE else View.GONE
         if (i == 4) musica.abrir() else musica.cerrarVideo()
         secciones.visibility = if (i == 4) View.GONE else View.VISIBLE
         botonMas.visibility = secciones.visibility
         botonIA.visibility = secciones.visibility
         botonSolicitudes.visibility = secciones.visibility
-        (botonSolicitudes.parent as? View)?.visibility = secciones.visibility
+
         pestanas.forEachIndexed { k, v ->
             val color = if (orden[k] == i) Ui.ROSA else Ui.GRIS
             (v.getChildAt(0) as android.widget.ImageView).setColorFilter(color)
@@ -864,12 +859,12 @@ class MainActivity : Activity() {
     private fun alternarSeleccion(id: Int) {
         if (!seleccion.add(id)) seleccion.remove(id)
         if (seleccion.isEmpty()) { salirSeleccion(); return }
-        barraNormal.visibility = View.GONE; barraSel.visibility = View.VISIBLE; (botonSolicitudes.parent as? View)?.visibility = View.GONE
+        barraNormal.visibility = View.GONE; barraSel.visibility = View.VISIBLE
         cuentaSel.text = "${seleccion.size}"
         pintarLista()
     }
 
-    private fun salirSeleccion() { seleccion.clear(); barraSel.visibility = View.GONE; barraNormal.visibility = View.VISIBLE; (botonSolicitudes.parent as? View)?.visibility = secciones.visibility; pintarLista() }
+    private fun salirSeleccion() { seleccion.clear(); barraSel.visibility = View.GONE; barraNormal.visibility = View.VISIBLE; pintarLista() }
 
     private fun alternar(clave: String) {
         val s = ids(clave); val todos = seleccion.all { it.toString() in s }
