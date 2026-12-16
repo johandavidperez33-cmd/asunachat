@@ -63,19 +63,53 @@ object Paleta {
         val valor = Ui.texto(a, "", 15f)
         val selector = Spinner(a)
         selector.adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, nombres)
-        val avanzado = Ui.columna(a, 8).apply { visibility = android.view.View.GONE }
-        col.addView(Ui.boton(a, "Personalización avanzada", false) { avanzado.visibility = if (avanzado.visibility == android.view.View.VISIBLE) android.view.View.GONE else android.view.View.VISIBLE })
-        col.addView(avanzado)
-        avanzado.addView(selector)
-        avanzado.addView(valor)
-        val barras =
-            List(3) { i ->
-                SeekBar(a).apply {
-                    max = 255
-                    contentDescription = listOf("Rojo", "Verde", "Azul")[i]
-                    avanzado.addView(this)
-                }
+        col.addView(Ui.texto(a, "Personalizar color", 17f, Ui.TEXTO, true))
+        col.addView(selector)
+        col.addView(valor)
+        val hsv = floatArrayOf(0f, 0f, 1f)
+        var cambiar: () -> Unit = {}
+        val cuadro = object : android.view.View(a) {
+            val p = android.graphics.Paint(3)
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                val w = width.toFloat(); val h = height.toFloat()
+                if (w <= 0 || h <= 0) return
+                val rect = android.graphics.RectF(0f,0f,w,h)
+                val ruta = android.graphics.Path().apply { addRoundRect(rect, Ui.dp(a,16f), Ui.dp(a,16f), android.graphics.Path.Direction.CW) }
+                canvas.save(); canvas.clipPath(ruta)
+                p.shader = android.graphics.LinearGradient(0f,0f,w,0f,Color.WHITE,Color.HSVToColor(floatArrayOf(hsv[0],1f,1f)),android.graphics.Shader.TileMode.CLAMP)
+                canvas.drawRect(rect,p)
+                p.shader = android.graphics.LinearGradient(0f,0f,0f,h,Color.TRANSPARENT,Color.BLACK,android.graphics.Shader.TileMode.CLAMP)
+                canvas.drawRect(rect,p); p.shader = null
+                canvas.restore()
+                p.color = Color.WHITE; p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = Ui.dp(a,3f)
+                canvas.drawCircle((hsv[1]*w).coerceIn(10f,w.coerceAtLeast(20f)-10f),((1f-hsv[2])*h).coerceIn(10f,h.coerceAtLeast(20f)-10f),Ui.dp(a,8f),p)
+                p.style = android.graphics.Paint.Style.FILL
             }
+            override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+                if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN || e.actionMasked == android.view.MotionEvent.ACTION_MOVE) {
+                    parent.requestDisallowInterceptTouchEvent(true)
+                    hsv[1]=(e.x/width.coerceAtLeast(1)).coerceIn(0f,1f)
+                    hsv[2]=(1f-e.y/height.coerceAtLeast(1)).coerceIn(0f,1f)
+                    cambiar(); invalidate(); return true
+                }
+                parent.requestDisallowInterceptTouchEvent(false)
+                if(e.actionMasked == android.view.MotionEvent.ACTION_UP) performClick()
+                return true
+            }
+            override fun performClick(): Boolean { super.performClick(); return true }
+        }
+        cuadro.contentDescription = "Saturación e intensidad"
+        col.addView(cuadro, LinearLayout.LayoutParams(-1,Ui.dp(a,180)))
+        val tonos = Ui.fila(a)
+        (0 until 12).forEach { n ->
+            tonos.addView(android.view.View(a).apply {
+                background = Ui.fondo(Color.HSVToColor(floatArrayOf(n*30f,0.85f,0.95f)),Ui.dp(a,20f))
+                contentDescription = "Tono " + (n*30)
+                setOnClickListener { hsv[0]=n*30f; cambiar(); cuadro.invalidate() }
+            },LinearLayout.LayoutParams(0,Ui.dp(a,36),1f).apply { marginEnd=Ui.dp(a,3) })
+        }
+        col.addView(tonos)
+        fun sincronizar(i: Int) { Color.colorToHSV(valores[i],hsv); cuadro.invalidate() }
         fun pintar(i: Int) {
             vista.setBackgroundColor(valores[0])
             muestra.setTextColor(valores[6])
@@ -97,9 +131,7 @@ object Paleta {
                     i: Int,
                     id: Long,
                 ) {
-                    barras.forEachIndexed { k, b ->
-                        b.progress = (valores[i] shr (16 - 8 * k)) and 255
-                    }
+                    sincronizar(i)
                     pintar(i)
                 }
             }
@@ -163,7 +195,7 @@ object Paleta {
                     elegido = nombre
                     colores.forEachIndexed { i, h -> valores[i] = Color.parseColor("#" + h) }
                     val i = selector.selectedItemPosition.coerceAtLeast(0)
-                    barras.forEachIndexed { k, b -> b.progress = (valores[i] shr (16 - 8 * k)) and 255 }
+                    sincronizar(i)
                     pintar(i)
                     listar()
                 }
@@ -188,28 +220,13 @@ object Paleta {
         col.addView(tarjetas, 4)
         col.addView(pagina, 5)
         listar()
-        barras.forEach { b ->
-            b.setOnSeekBarChangeListener(
-                object : SeekBar.OnSeekBarChangeListener {
-                    override fun onStartTrackingTouch(v: SeekBar) {}
-
-                    override fun onStopTrackingTouch(v: SeekBar) {}
-
-                    override fun onProgressChanged(v: SeekBar, n: Int, user: Boolean) {
-                        if (user) {
-                            val i = selector.selectedItemPosition.coerceAtLeast(0)
-                            valores[i] =
-                                Color.rgb(
-                                    barras[0].progress,
-                                    barras[1].progress,
-                                    barras[2].progress,
-                                )
-                            pintar(i)
-                        }
-                    }
-                }
-            )
+        cambiar = {
+            val i = selector.selectedItemPosition.coerceAtLeast(0)
+            valores[i] = Color.HSVToColor(hsv)
+            pintar(i)
         }
+        sincronizar(0)
+        pintar(0)
         fun guardar(restaurar: Boolean) {
             val e = Api.prefs.edit()
             claves.forEachIndexed { i, k ->
