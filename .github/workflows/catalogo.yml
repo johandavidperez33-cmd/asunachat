@@ -22,14 +22,10 @@ jobs:
             await p.goto('https://www.tiktok.com/'+path,{waitUntil:'domcontentloaded',timeout:18000}).catch(()=>{});
             await p.waitForTimeout(7500);
             const links=await p.evaluate(()=>Array.from(document.querySelectorAll('a[href*="/video/"]')).slice(0,50).map(a=>[a.href,(a.querySelector('img')?.alt||a.innerText||a.title||'').slice(0,90),a.querySelector('img')?.currentSrc||a.querySelector('img')?.src||'']));
-            const src=await p.evaluate(()=>document.querySelector('video')?.currentSrc);
-            if(src?.startsWith('https://')){
-             const r=await fetch(src,{headers:{'User-Agent':cfg.userAgent,Referer:'https://www.tiktok.com/',Range:'bytes=0-1023'}}).catch(()=>null);
-             console.log('RESULT',path,r?.status,r?.headers.get('content-type'),JSON.stringify(links.slice(2,4).map(x=>[x[0],x[1].slice(0,35),x[2].split('/')[2]])));
-             await r?.body?.cancel();
-            }
-            if(links.length>3){
-             await p.goto(links[3][0],{waitUntil:'domcontentloaded',timeout:18000}).catch(()=>{});
+            const uniq=[...new Map(links.map(x=>[x[0].split('?')[0],x])).values()].filter(x=>!x[0].includes(path));
+            console.log("RESULT",path,uniq.length,JSON.stringify(uniq.slice(0,1).map(x=>[x[0],x[1].slice(0,40),x[2].split('/')[2]])));
+            if(uniq.length){
+             await p.goto(uniq[0][0],{waitUntil:'domcontentloaded',timeout:18000}).catch(()=>{});
              await p.waitForTimeout(6500);
              console.log('RESULT next',await p.evaluate(()=>[document.querySelector('video')?.readyState,document.querySelector('video')?.duration].join('|')));
             }
