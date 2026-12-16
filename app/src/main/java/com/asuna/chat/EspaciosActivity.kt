@@ -86,7 +86,7 @@ class EspaciosActivity : Activity() {
     private fun filaRed(icono: Int, nombre: String, subtitulo: String, foto: String? = null, hora: String = "", accion: () -> Unit) {
         val fila = Ui.fila(this).apply {
             gravity = android.view.Gravity.CENTER_VERTICAL
-            background = Ui.fondo(Ui.FONDO, 0)
+            background = Ui.fondo(Ui.FONDO, 0f)
             setPadding(Ui.dp(context, 4), Ui.dp(context, 7), Ui.dp(context, 4), Ui.dp(context, 7))
             isClickable = true
             setOnClickListener { accion() }
