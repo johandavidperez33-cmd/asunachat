@@ -14,7 +14,7 @@ import androidx.core.widget.doAfterTextChanged
  */
 internal class PanelAcceso(private val a: Activity, private val clave: String, app: Boolean) {
     private val prefs = a.getSharedPreferences("panelAcceso", 0)
-    private val original = if (app) "AsunaChat" else "Chat privado"
+    private val original = if (app) "Asuna" else "Chat privado"
     private val indicacion = "Usa tu huella o reconocimiento facial"
     private val temas =
         listOf(
@@ -23,6 +23,9 @@ internal class PanelAcceso(private val a: Activity, private val clave: String, a
             "Bosque" to intArrayOf(0xff145543.toInt(), 0xff081f1d.toInt()),
             "Cerezo" to intArrayOf(0xff742f56.toInt(), 0xff230f20.toInt()),
             "Medianoche" to intArrayOf(0xff20212a.toInt(), Color.BLACK),
+            "Oro" to intArrayOf(0xff62452b.toInt(), 0xff1c1612.toInt()),
+            "Lavanda" to intArrayOf(0xff645080.toInt(), 0xff241b36.toInt()),
+            "Grafito" to intArrayOf(0xff252525.toInt(), 0xff252525.toInt()),
         )
     private val iconos = listOf("🔒", "🌙", "🌸", "🛡️", "✨", "🦋")
     private var tema = prefs.getInt("$clave.tema", 0).coerceIn(temas.indices)
@@ -76,7 +79,7 @@ internal class PanelAcceso(private val a: Activity, private val clave: String, a
                 bottomMargin = Ui.dp(a, 10)
             },
         )
-        encabezado = texto(titulo.ifBlank { original }, 26f, true)
+        encabezado = texto(original, 26f, true)
         detalle = texto(nota.ifBlank { indicacion }, 15f)
         col.addView(encabezado)
         col.addView(detalle)
@@ -104,11 +107,6 @@ internal class PanelAcceso(private val a: Activity, private val clave: String, a
                     this,
                     LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(a, 8) },
                 )
-            }
-        val nombre =
-            campo("Título", titulo, 32) {
-                titulo = it
-                encabezado.text = it.ifBlank { original }
             }
         val frase =
             campo("Mensaje", nota, 90) {
@@ -168,7 +166,7 @@ internal class PanelAcceso(private val a: Activity, private val clave: String, a
         col.addView(
             texto("Restaurar panel original", 14f, true).apply {
                 setOnClickListener {
-                    nombre.setText("")
+                    titulo = ""
                     frase.setText("")
                     tema = 0
                     icono = 0
@@ -178,7 +176,7 @@ internal class PanelAcceso(private val a: Activity, private val clave: String, a
         )
         col.addView(
             texto(
-                "El título y el mensaje se ven antes de desbloquear. Usa solo texto público.",
+                "El mensaje se ve antes de desbloquear. Usa solo texto público.",
                 12f,
             )
         )
