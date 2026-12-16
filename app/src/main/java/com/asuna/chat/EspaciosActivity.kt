@@ -189,7 +189,8 @@ class EspaciosActivity : Activity() {
                 lista
                     .find { it.optInt("id") == id }
                     ?.let { e ->
-                        titulo(e.getString("nombre") + "  ·  " + e.getInt("total"))
+                        if (tipo == "Red") filaRed(R.drawable.ic_grupo, e.getString("nombre"), e.getInt("total").toString() + " miembros", { Ui.aviso(this, if (e.optInt("propietario") == Api.miId) "Eres el creador de esta comunidad" else "Comunidad Asuna Red") })
+                        else titulo(e.getString("nombre") + "  ·  " + e.getInt("total"))
                         if (e.isNull("admin"))
                             boton(if (tipo == "Red") "Unirme" else "Seguir", true) {
                                 ejecutar("seguir")
@@ -228,6 +229,10 @@ class EspaciosActivity : Activity() {
                         }
                 }
             if (tipo == "Red") {
+                filaRed(R.drawable.ic_chatburbuja, "Avisos oficiales", r.filas("posts").firstOrNull()?.optString("texto")?.take(80)?.ifBlank { "Publicación multimedia" } ?: "Todavía no hay avisos") {
+                    val destino = col.findViewWithTag<android.view.View>("avisos-red")
+                    (col.parent as? ScrollView)?.smoothScrollTo(0, destino?.top ?: 0)
+                }
                 titulo("Grupos vinculados")
                 r.filas("grupos").forEach { g ->
                     val chat = g.getInt("id")
@@ -272,7 +277,8 @@ class EspaciosActivity : Activity() {
                         }
                     }
             }
-            titulo(if (tipo == "Red") "Anuncios" else "Publicaciones")
+            titulo(if (tipo == "Red") "Avisos oficiales" else "Publicaciones")
+            if (tipo == "Red") col.getChildAt(col.childCount - 1).tag = "avisos-red"
             if (admin) {
                 col.addView(campo)
                 col.addView(adjuntar)
