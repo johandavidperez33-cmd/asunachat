@@ -1,0 +1,192 @@
+package com.asuna.chat
+
+import android.app.Activity
+import android.app.Dialog
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.widget.*
+import org.json.JSONObject
+
+private fun JSONObject.filas(key: String) = getJSONArray(key).let { a ->
+    List(a.length()) { a.getJSONObject(it) }
+}
+
+class EspaciosActivity : Activity() {
+    private val tipo by lazy { intent.getStringExtra("tipo") ?: "Difusión" }
+    private val id by lazy { intent.getIntExtra("id", 0) }
+    private val col by lazy { Ui.columna(this) }
+    private var revision = 0
+    private var adjunto: Uri? = null
+    private val campo by lazy { Ui.campo(this,"Escribe una publicación") }
+    private val adjuntar by lazy { Ui.boton(this,"Adjuntar imagen, vídeo o audio",false) {
+        if (adjunto != null) seleccionar(null)
+        else startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("image/*","video/*","audio/*")),17)
+    } }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        Api.iniciar(this)
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Ui.FONDO)
+            addView(Ui.barra(this@EspaciosActivity,tipo).first)
+            addView(ScrollView(context).apply { addView(col) })
+        })
+    }
+    override fun onResume() { super.onResume(); cargar() }
+    private fun boton(t:String, principal:Boolean=false, accion:()->Unit) {
+        val v=Ui.boton(this,t,principal,accion)
+        col.addView(v)
+        Ui.margen(v,this,arriba=8)
+    }
+    private fun titulo(t:String) {
+        col.addView(Ui.texto(this,t,19f,Ui.TEXTO,true).apply { setPadding(0,Ui.dp(context,18),0,Ui.dp(context,6)) })
+    }
+    private fun pedir(op:String,vararg pares:Pair<String,Any?>) =
+        Api.post("/api/espacios","op" to op,"id" to id,*pares)
+
+    private fun ejecutar(op:String,vararg pares:Pair<String,Any?>) {
+        enFondo({ pedir(op,*pares) }) { cargar() }
+    }
+    private fun cargar() {
+        val n=++revision
+        enFondo({ Api.get("/api/espacios").filas("lista").filter { it.optString("tipo")==tipo } }) { lista ->
+            if(n!=revision) return@enFondo
+            col.removeAllViews()
+            if(id==0) {
+                boton(if(tipo=="Red") "+ Crear comunidad" else "+ Crear canal",true) {
+                    Ui.pedirTexto(this,"Nuevo espacio público","Nombre") { ejecutar("crear","tipo" to tipo,"nombre" to it) }
+                }
+                titulo(if(tipo=="Red") "Comunidades" else "Canales")
+                lista.forEach { e ->
+                    boton(e.getString("nombre")+"   ·   "+e.getInt("total")+if(e.isNull("admin")) "   +" else "   ✓") {
+                        startActivity(Intent(this,javaClass).putExtra("tipo",tipo).putExtra("id",e.getInt("id")))
+                    }
+                }
+            } else lista.find { it.optInt("id")==id }?.let { e ->
+                titulo(e.getString("nombre")+"  ·  "+e.getInt("total"))
+                if(e.isNull("admin")) boton(if(tipo=="Red") "Unirme" else "Seguir",true) { ejecutar("seguir") }
+                else detalle(e,n)
+            }
+        }
+    }
+    private fun detalle(e:JSONObject,n:Int) {
+        enFondo({ pedir("ver") }) { r ->
+            if(n!=revision) return@enFondo
+            val admin=e.optInt("admin")==1
+            if(e.optInt("propietario")!=Api.miId) boton("Dejar de seguir") { ejecutar("salir") }
+            else boton("Administrar permisos") {
+                val personas=r.filas("personas")
+                if(personas.isEmpty()) Ui.aviso(this,"Todavía no hay otros miembros")
+                else Ui.elegir(this,"Cambiar rol",personas.map { it.getString("nombre") to
+                    (if(it.optInt("admin")==1) "Retirar administrador" else "Hacer administrador") },-1) { i ->
+                    ejecutar("admin","uid" to personas[i].getInt("id"),"admin" to (personas[i].optInt("admin")==0))
+                }
+            }
+            if(tipo=="Red") {
+                titulo("Grupos vinculados")
+                r.filas("grupos").forEach { g ->
+                    val chat=g.getInt("id")
+                    boton(g.getString("nombre")+if(g.optBoolean("dentro")) "  ›" else "  ·  Unirme") {
+                        if(g.optBoolean("dentro")) startActivity(Intent(this,ChatActivity::class.java).putExtra("chat",chat))
+                        else enFondo({ Api.post("/api/unirse","codigo" to g.getString("invitacion")) }) {
+                            Ui.aviso(this,if(it.has("chat")) "Ya eres miembro" else "Solicitud enviada"); cargar()
+                        }
+                    }
+                    if(admin) boton("Desvincular "+g.getString("nombre")) { ejecutar("quitar","chat" to chat) }
+                }
+                if(admin) boton("+ Vincular grupo") {
+                    enFondo({ Api.get("/api/chats").filas("chats").filter { it.optString("tipo")=="grupo" && it.optString("rol")=="admin" } }) { grupos ->
+                        if(grupos.isEmpty()) Ui.aviso(this,"Debes administrar un grupo")
+                        else Ui.elegir(this,"Compartir invitación con la comunidad",grupos.map { it.getString("nombre") to null },-1) {
+                            ejecutar("vincular","chat" to grupos[it].getInt("id"))
+                        }
+                    }
+                }
+            }
+            titulo(if(tipo=="Red") "Anuncios" else "Publicaciones")
+            if(admin) {
+                col.addView(campo); col.addView(adjuntar)
+                boton("Publicar",true) { publicar() }
+            }
+            publicaciones(r,n)
+        }
+    }
+    private fun publicaciones(r:JSONObject,n:Int) {
+        val posts=r.filas("posts")
+        posts.forEach { p ->
+            val tarjeta=Ui.columna(this).apply { background=Ui.fondo(Ui.PANEL,Ui.dp(context,20f)) }
+            col.addView(tarjeta); Ui.margen(tarjeta,this,arriba=16)
+            tarjeta.addView(Ui.texto(this,Ui.haceCuanto(p.getLong("creado")),12f,Ui.GRIS))
+            tarjeta.addView(Ui.texto(this,p.getString("texto"),17f))
+            val url=p.getString("url")
+            when(val medio=p.getString("medio")){
+                "foto" -> tarjeta.addView(ImageView(this).apply { adjustViewBounds=true; Imagenes.poner(this,url,1200) })
+                "video","audio" -> tarjeta.addView(Ui.boton(this,"▶ Reproducir "+medio,false) {
+                    enFondo({ CacheEstados.obtener(this,"/archivos/"+url) }) { f ->
+                        val d=Dialog(this)
+                        val v=VideoView(this)
+                        d.setContentView(v)
+                        d.window?.setLayout(-1,Ui.dp(this,320))
+                        v.setMediaController(MediaController(this))
+                        v.setVideoPath(f.path)
+                        v.setOnPreparedListener { ServicioMusica.interrumpir(); v.start() }
+                        d.setOnDismissListener { v.stopPlayback() }
+                        d.show()
+                    }
+                })
+            }
+            val conteo=p.filas("reacciones").joinToString("  ") { it.getString("emoji")+" "+it.getInt("n") }
+            tarjeta.addView(Ui.boton(this,conteo.ifEmpty { "Reaccionar" },false) {
+                val opciones=listOf("❤️","👍","😂","🔥","😮","Quitar reacción")
+                Ui.elegir(this,"Reacción",opciones.map { it to null },opciones.indexOf(p.optString("mia"))) {
+                    ejecutar("reaccion","post" to p.getInt("id"),"emoji" to if(it==5) "" else opciones[it])
+                }
+            })
+        }
+        if(posts.size==30) {
+            val mas=Ui.boton(this,"Anteriores",false) {
+                enFondo({ pedir("ver","antes" to posts.last().getInt("id")) }) {
+                    if(n==revision) { col.removeViewAt(col.childCount-1); publicaciones(it,n) }
+                }
+            }
+            col.addView(mas)
+        }
+    }
+    override fun onActivityResult(req:Int,res:Int,data:Intent?) {
+        super.onActivityResult(req,res,data)
+        if(req==17 && res==RESULT_OK) seleccionar(data?.data)
+    }
+    private fun seleccionar(uri:Uri?) {
+        adjunto=uri
+        adjuntar.text=if(uri==null) "Adjuntar imagen, vídeo o audio" else "Quitar adjunto · "+contentResolver.getType(uri)
+    }
+    private var enviando=false
+    private fun publicar() {
+        if(enviando) return
+        val t=campo.text.toString()
+        val uri=adjunto
+        enviando=true
+        enFondo({
+            try {
+                if(uri==null) pedir("publicar","texto" to t)
+                else {
+                    val mime=contentResolver.getType(uri).orEmpty()
+                    val medio=when(mime.substringBefore('/')){
+                        "video" -> "video"
+                        "audio" -> "audio"
+                        "image" -> "foto"
+                        else -> error("Formato no admitido")
+                    }
+                    val tam=contentResolver.openAssetFileDescriptor(uri,"r")?.use { it.length } ?: -1L
+                    require(tam>0) { "Selecciona un archivo local con tamaño conocido" }
+                    val ext=android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
+                    val subida=Api.subir(if(medio=="foto") "foto" else "archivo",{ contentResolver.openInputStream(uri)!! },tam,"medio."+ext,mime)
+                    pedir("publicar","texto" to t,"medio" to medio,"subida" to subida)
+                }
+            } finally { runOnUiThread { enviando=false } }
+        }) { campo.setText(""); seleccionar(null); cargar() }
+    }
+}

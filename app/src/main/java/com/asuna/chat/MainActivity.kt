@@ -85,7 +85,7 @@ class MainActivity : Activity() {
         }
 
         // Fondo oscuro con manchas suaves (estilo vidrio)
-        raiz = FrameLayout(this).apply { background = resources.getDrawable(R.drawable.fondo_inicio, theme) }
+        raiz = FrameLayout(this).apply { if(Api.prefs.contains("color.FONDO")) setBackgroundColor(Ui.FONDO) else background = resources.getDrawable(R.drawable.fondo_inicio, theme) }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val barra = Ui.fila(this).apply { setPadding(Ui.dp(context, 18), Ui.dp(context, 18), Ui.dp(context, 14), Ui.dp(context, 8)) }
         barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { letterSpacing = -0.02f; maxLines = 1; setOnClickListener { toqueBoveda() } }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -122,6 +122,14 @@ class MainActivity : Activity() {
             addView(insigniaYo, FrameLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22), Gravity.BOTTOM or Gravity.END))
         }, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
         col.addView(barra)
+        col.addView(Ui.fila(this).apply {
+            gravity=Gravity.CENTER
+            for(tipo in listOf("Red","Difusión")) addView(Ui.texto(context,tipo,14f,Ui.ROSA,true).apply {
+                gravity=Gravity.CENTER
+                background=Ui.fondo(Ui.PANEL2,Ui.dp(context,18f))
+                setOnClickListener { startActivity(Intent(context,EspaciosActivity::class.java).putExtra("tipo",tipo)) }
+            },LinearLayout.LayoutParams(0,Ui.dp(context,38),1f).apply { setMargins(12,4,12,4) })
+        })
         barraNormal = barra
         barraSel = Ui.fila(this).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 8), Ui.dp(context, 8)); visibility = View.GONE }
         barraSel.addView(Ui.icono(this, R.drawable.ic_cerrar, Color.WHITE, 24).apply { setPadding(Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6)); setOnClickListener { salirSeleccion() } })
@@ -169,12 +177,19 @@ class MainActivity : Activity() {
         musica = PanelMusica(this, mini)
         col.addView(musica, LinearLayout.LayoutParams(-1, 0, 1f))
         col.addView(secciones, LinearLayout.LayoutParams(-1, 0, 1f))
-        raiz.addView(col)
+        raiz.addView(col,FrameLayout.LayoutParams(-1,-1).apply { bottomMargin=Ui.dp(this@MainActivity,84) })
+        // Desenfocar únicamente la capa de fondo, nunca los iconos ni las etiquetas.
+        if(android.os.Build.VERSION.SDK_INT>=31) raiz.addView(View(this).apply {
+            background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Ui.PANEL2,Ui.ROSA,Ui.PANEL))
+            alpha=0.45f
+            setRenderEffect(android.graphics.RenderEffect.createBlurEffect(14f,14f,android.graphics.Shader.TileMode.CLAMP))
+        },FrameLayout.LayoutParams(-1,Ui.dp(this,54),Gravity.BOTTOM).apply { setMargins(54,0,54,Ui.dp(this@MainActivity,19)) })
 
         // Barra inferior
         val dock = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = Ui.fondo(0xF2212128.toInt(), Ui.dp(context, 30).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x35FFFFFF) }; elevation = Ui.dp(context, 14).toFloat()
+            background = Ui.fondo(androidx.core.graphics.ColorUtils.setAlphaComponent(Ui.PANEL2,210), Ui.dp(context, 30).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x35FFFFFF) }; elevation = Ui.dp(context, 14).toFloat()
             setPadding(Ui.dp(context, 6), Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 4))
         }
         val nombres = listOf(Triple(R.drawable.ic_chat, "Chats", 0), Triple(R.drawable.ic_grupo, "Grupos", 3),
@@ -386,9 +401,7 @@ class MainActivity : Activity() {
     private fun cargarHistorias(): Unit = enFondo({ Api.get("/api/estados").getJSONArray("estados") }, ::servidorCaido) {
         servidorVolvio(); cache.edit().putString("estados", it.toString()).apply()
         ultimasHistorias = it; pintarHistorias(it); if (pestana == 1) pintarLista()
-        // ⬇️ Los estados que todavía no has visto se van bajando solos (para que abran al instante)
-        for (i in 0 until it.length()) it.getJSONObject(i).optJSONArray("estados")?.let { e -> for (k in 0 until e.length()) e.getJSONObject(k).let { x ->
-            if (!x.optBoolean("visto") && !x.isNull("foto") && x.optString("foto").isNotEmpty()) Imagenes.precargar(x.optString("foto"), 1600) } }
+        CacheEstados.anticipar(applicationContext,it)
     }
 
     /** Vidrio: blanco muy transparente con borde claro. */
@@ -398,8 +411,8 @@ class MainActivity : Activity() {
 
     private fun elegirPestana(i: Int, cargarAhora: Boolean = true) {
         pestana = i; verArchivados = false
-        (secciones.layoutParams as LinearLayout.LayoutParams).let { lp -> lp.bottomMargin = if (i == 2) Ui.dp(this, 150) else 0; secciones.layoutParams = lp }
-        lista.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, if (i == 2) 8 else 160))
+        (secciones.layoutParams as LinearLayout.LayoutParams).let { lp -> lp.bottomMargin = Ui.dp(this, if(i==1) 174 else 68); secciones.layoutParams = lp }
+        lista.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 8))
         musica.visibility = if (i == 4) View.VISIBLE else View.GONE
         if (i == 4) musica.abrir() else musica.cerrarVideo()
         secciones.visibility = if (i == 4) View.GONE else View.VISIBLE
@@ -706,7 +719,7 @@ class MainActivity : Activity() {
     private var pila: PilaInstantaneas? = null
     private var pilaVacia = true
     private fun cargarInstantaneas() { if (Api.esLocal) return
-        enFondo({ Api.get("/api/instantaneas").optJSONArray("recibidas") ?: JSONArray() }, {}) { pilaVacia = it.length() == 0; pila?.pintar(it) } }
+        enFondo({ Api.get("/api/instantaneas").optJSONArray("recibidas") ?: JSONArray() }, {}) { CacheEstados.anticipar(applicationContext,it); pilaVacia = it.length() == 0; pila?.pintar(it) } }
     private fun desenfocar(si: Boolean) {
         botonIA?.animate()?.alpha(if (si) 0f else 1f)?.setDuration(150)?.withEndAction { botonIA?.visibility = if (si) View.INVISIBLE else View.VISIBLE }?.start()
         if (!si) botonIA?.visibility = View.VISIBLE

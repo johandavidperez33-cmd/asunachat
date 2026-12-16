@@ -8,7 +8,10 @@ import android.view.Gravity
 import android.widget.ScrollView
 
 /** Entrar o crear cuenta (usuario o número de teléfono + contraseña), como WhatsApp. */
-class EntrarActivity : Activity() {
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import androidx.credentials.*
+class EntrarActivity : androidx.activity.ComponentActivity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Api.iniciar(this)
@@ -29,6 +32,12 @@ class EntrarActivity : Activity() {
         for (v in listOf(usuario, telefono, nombre, clave)) { col.addView(v); Ui.margen(v, this, arriba = 12) }
         nombre.visibility = android.view.View.GONE; telefono.visibility = android.view.View.GONE
 
+        val gestor=CredentialManager.create(this)
+        val guardar=android.widget.CheckBox(this).apply {
+            text="Guardar en mi gestor de contraseñas"; setTextColor(Ui.TEXTO)
+        }
+        clave.isSaveEnabled=false
+        col.addView(guardar)
         val entrar = Ui.boton(this, "Entrar") {
             val u = usuario.text.toString().trim(); val c = clave.text.toString()
             if (u.isEmpty() || c.isEmpty()) { Ui.aviso(this, if (registro) "Escribe usuario y contraseña" else "Escribe tu usuario o número y la contraseña"); return@boton }
@@ -40,7 +49,16 @@ class EntrarActivity : Activity() {
                 else Api.post("/api/entrar", "usuario" to u, "clave" to c)
             }) { r ->
                 Api.token = r.getString("token"); Api.yo = r.getJSONObject("yo")
-                startActivity(Intent(this, MainActivity::class.java)); finish()
+                clave.text.clear()
+                lifecycleScope.launch {
+                    if(guardar.isChecked && Api.servidor==Api.SERVIDOR_POR_DEFECTO) {
+                        try { gestor.createCredential(this@EntrarActivity,CreatePasswordRequest(u,c)) }
+                        catch(_:androidx.credentials.exceptions.CreateCredentialException) {
+                            Ui.aviso(this@EntrarActivity,"Se inició sesión sin guardar la contraseña")
+                        }
+                    }
+                    startActivity(Intent(this@EntrarActivity, MainActivity::class.java)); finish()
+                }
             }
         }
         col.addView(entrar); Ui.margen(entrar, this, arriba = 20)
@@ -55,6 +73,24 @@ class EntrarActivity : Activity() {
             cambiar.text = if (registro) "¿Ya tienes cuenta? Entrar" else "¿No tienes cuenta? Crear una"
         }
         col.addView(cambiar)
+        col.addView(Ui.boton(this,"Usar contraseña guardada",false) {
+            if(registro || servidor.text.toString().trim()!=Api.SERVIDOR_POR_DEFECTO) {
+                Ui.aviso(this,"Usa el inicio de sesión con el servidor oficial")
+                return@boton
+            }
+            lifecycleScope.launch {
+                try {
+                    val solicitud=GetCredentialRequest(listOf(GetPasswordOption()))
+                    val cred=gestor.getCredential(this@EntrarActivity,solicitud).credential as? PasswordCredential
+                    if(cred!=null && !registro && servidor.text.toString().trim()==Api.SERVIDOR_POR_DEFECTO) {
+                        usuario.setText(cred.id); clave.setText(cred.password); guardar.isChecked=false
+                        entrar.performClick()
+                    }
+                } catch(_:androidx.credentials.exceptions.GetCredentialException) {
+                    Ui.aviso(this@EntrarActivity,"Sin credencial seleccionada. Puedes entrar manualmente.")
+                }
+            }
+        })
         // El servidor ya viene puesto. Oculto: mantener presionado el logo lo muestra (para pruebas, "local" = modo prueba)
         val avisoServ = Ui.texto(this, "Servidor  (\"local\" = modo prueba dentro del celular, sin internet)", 12f, Ui.GRIS)
         avisoServ.visibility = android.view.View.GONE; servidor.visibility = android.view.View.GONE

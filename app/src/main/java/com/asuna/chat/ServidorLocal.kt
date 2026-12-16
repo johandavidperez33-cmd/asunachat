@@ -29,6 +29,12 @@ object ServidorLocal {
         carpetaFotos = File(c.filesDir, "fotos_prueba").apply { mkdirs() }
         d = try { JSONObject(archivo.readText()) } catch (e: Exception) { JSONObject() }
         if (!d.has("usuarios")) sembrar()
+        val antiguas=cada("usuarios").filter { it.has("clave") }
+        antiguas.forEach { u ->
+            if(!u.optBoolean("demo")) u.put("verificador",Verificador.crear(u.getString("clave")))
+            u.remove("clave")
+        }
+        if(antiguas.isNotEmpty()) guardar()
         // 💭 Notas de prueba (nunca vencen)
         mapOf("asuna" to "Maratón de anime 🍿", "kirito" to "Entrenando ⚔️").forEach { (u, n) -> usuarioPorNombre(u)?.let { if (!it.has("nota")) it.put("nota", n) } }
     }
@@ -53,7 +59,7 @@ object ServidorLocal {
     private fun esDemo(uid: Int) = usuario(uid)?.optBoolean("demo") == true
 
     private fun crearUsuario(u: String, nombre: String, clave: String, demo: Boolean = false): JSONObject {
-        val o = JSONObject().put("id", nuevoId()).put("usuario", u).put("nombre", nombre).put("clave", clave).put("info", if (demo) "Usuario de prueba 🧪" else "")
+        val o = JSONObject().put("id", nuevoId()).put("usuario", u).put("nombre", nombre).put("verificador", if(demo) "" else Verificador.crear(clave)).put("info", if (demo) "Usuario de prueba 🧪" else "")
             .put("demo", demo)
         lista("usuarios").put(o); return o
     }
@@ -214,7 +220,7 @@ object ServidorLocal {
             }
             camino == "/api/entrar" -> {
                 val yo = usuarioPorNombre(b.optString("usuario"))
-                if (yo == null || yo.optBoolean("demo") || yo.optString("clave") != b.optString("clave")) throw Api.Error(401, "Usuario o contraseña incorrectos")
+                if (yo == null || yo.optBoolean("demo") || !Verificador.valido(b.optString("clave"),yo.optString("verificador"))) throw Api.Error(401, "Usuario o contraseña incorrectos")
                 JSONObject().put("token", "local-" + yo.optInt("id")).put("yo", publico(yo))
             }
             else -> conSesion(metodo, camino, partes, b, ::param)

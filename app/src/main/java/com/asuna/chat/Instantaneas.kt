@@ -125,14 +125,13 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
                 addView(reproductor, FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
                 reproductor.setOnTouchListener { _, evento -> if (evento.actionMasked == android.view.MotionEvent.ACTION_UP) siguiente(null); true }
                 enFondo({
-                    val archivo = java.io.File.createTempFile("inst_rec_", ".mp4", cacheDir)
-                    try { Api.descargar(o.getString("video"),archivo) {}; archivo } catch (e: Exception) { archivo.delete(); throw e }
+                    CacheEstados.obtener(context,o.getString("video"))
                 }) { archivo ->
-                    if (!reproductor.isAttachedToWindow) archivo.delete()
+                    if (!reproductor.isAttachedToWindow) return@enFondo
                     else {
                         reproductor.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                             override fun onViewAttachedToWindow(v: View) {}
-                            override fun onViewDetachedFromWindow(v: View) { reproductor.stopPlayback(); archivo.delete() }
+                            override fun onViewDetachedFromWindow(v: View) { reproductor.stopPlayback() }
                         })
                         reproductor.setVideoURI(android.net.Uri.fromFile(archivo))
                         reproductor.setOnPreparedListener { reproductor.start() }
@@ -498,16 +497,15 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         marco.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; Imagenes.poner(this,m.optString("foto"),1600) },FrameLayout.LayoutParams(-1,-1))
         if (!m.isNull("video") && m.optString("video").isNotEmpty()) {
             enFondo({
-                val f = java.io.File.createTempFile("inst_mia_",".mp4",cacheDir)
-                try { Api.descargar(m.getString("video"),f) {}; f } catch(e:Exception) { f.delete(); throw e }
+                CacheEstados.obtener(this,m.getString("video"))
             }) { f ->
-                if (!marco.isAttachedToWindow) f.delete()
+                if (!marco.isAttachedToWindow) return@enFondo
                 else {
                     val v = android.widget.VideoView(this)
                     marco.addView(v,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
                     v.addOnAttachStateChangeListener(object: View.OnAttachStateChangeListener {
                         override fun onViewAttachedToWindow(view:View) {}
-                        override fun onViewDetachedFromWindow(view:View) { v.stopPlayback(); f.delete() }
+                        override fun onViewDetachedFromWindow(view:View) { v.stopPlayback() }
                     })
                     v.setVideoURI(android.net.Uri.fromFile(f)); v.setOnPreparedListener { it.isLooping = true; v.start() }
                 }

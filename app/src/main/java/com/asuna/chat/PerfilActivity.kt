@@ -25,6 +25,13 @@ class PerfilActivity : Activity() {
 
     private fun pintar() {
         col.removeAllViews()
+        col.addView(Ui.boton(this,"Colores de la aplicación",false) { Paleta.editar(this) })
+        col.addView(android.widget.CheckBox(this).apply {
+            text="Descargar estados automáticamente"; setTextColor(Ui.TEXTO)
+            isChecked=Api.prefs.getBoolean("precargar",true)
+            setOnCheckedChangeListener { _,si -> Api.prefs.edit().putBoolean("precargar",si).apply() }
+        })
+        col.addView(Ui.boton(this,"Vaciar caché de estados y canales",false) { CacheEstados.vaciar(applicationContext) })
         val yo = Api.yo
         val av = Ui.avatar(this, 120, yo.optString("nombre"), yo.optString("foto").ifEmpty { null })
         val miFoto = yo.optString("foto").takeIf { !yo.isNull("foto") && it.isNotEmpty() }

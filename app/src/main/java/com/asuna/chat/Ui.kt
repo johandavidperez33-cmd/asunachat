@@ -28,17 +28,17 @@ import java.util.concurrent.Executors
 
 /** Colores y piezas de pantalla de AsunaChat (blanco y negro, neutros). */
 object Ui {
-    const val FONDO = 0xFF0A0A0A.toInt()
-    const val PANEL = 0xFF141414.toInt()
-    const val PANEL2 = 0xFF222222.toInt()
-    const val ROSA = 0xFFFFFFFF.toInt()          // acento: blanco
-    const val ROSA_OSCURO = 0xFFF2F2F2.toInt()   // burbuja propia: blanca
-    const val NEGRO = 0xFF0A0A0A.toInt()         // texto sobre blanco
-    const val TEXTO = 0xFFF2F2F2.toInt()
-    const val GRIS = 0xFF8C8C8C.toInt()
-    const val AZUL = 0xFF2F80ED.toInt()
-    const val VERDE = 0xFF3DDC84.toInt()
-    const val ROJO = 0xFFEB5757.toInt()
+    val FONDO get() = Paleta.color("FONDO",0xFF0A0A0A.toInt())
+    val PANEL get() = Paleta.color("PANEL",0xFF141414.toInt())
+    val PANEL2 get() = Paleta.color("PANEL2",0xFF222222.toInt())
+    val ROSA get() = Paleta.color("ROSA",0xFFFFFFFF.toInt())          // acento: blanco
+    val ROSA_OSCURO get() = Paleta.color("ROSA_OSCURO",0xFFF2F2F2.toInt())   // burbuja propia: blanca
+    val NEGRO get() = Paleta.color("NEGRO",0xFF0A0A0A.toInt())         // texto sobre blanco
+    val TEXTO get() = Paleta.color("TEXTO",0xFFF2F2F2.toInt())
+    val GRIS get() = Paleta.color("GRIS",0xFF8C8C8C.toInt())
+    val AZUL get() = Paleta.color("AZUL",0xFF2F80ED.toInt())
+    val VERDE get() = Paleta.color("VERDE",0xFF3DDC84.toInt())
+    val ROJO get() = Paleta.color("ROJO",0xFFEB5757.toInt())
 
     fun dp(c: Context, v: Int) = (v * c.resources.displayMetrics.density).toInt()
     fun dp(c: Context, v: Float) = v * c.resources.displayMetrics.density
@@ -384,7 +384,7 @@ object Imagenes {
         }
         hilos.execute {
             val bmp = try {
-                val f = archivo(foto)
+                val f = CacheEstados.foto(foto) ?: archivo(foto)
                 val bytes = if (f != null && f.exists()) f.readBytes() else Api.bytes("/fotos/$foto").also { b -> try { f?.writeBytes(b) } catch (_: Exception) { } }
                 val op = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, op)

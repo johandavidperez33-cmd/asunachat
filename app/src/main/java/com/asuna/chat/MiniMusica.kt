@@ -105,34 +105,36 @@ class MiniMusica(private val a: Activity, abrir: (() -> Unit)? = null) : LinearL
     }
 
     override fun onDetachedFromWindow() {
-        player?.removeListener(this)
+        pedido++; player?.removeListener(this)
         player = null
         liberar?.invoke()
         liberar = null
         super.onDetachedFromWindow()
     }
 
-    private var pedido = 0
+    @Volatile private var pedido = 0
 
     fun reproducir(cola: List<Pista>, inicio: Int) {
+        if(inicio !in cola.indices) return
         val p = player ?: return Ui.aviso(a, "Reproductor no disponible")
         if (ServicioMusica.enLlamada) return Ui.aviso(a, "Termina la llamada para escuchar música")
         val numero = ++pedido
         val cuenta = Api.miId
         Thread {
-            val items = cola.map { pista ->
+            val items = cola.toList().mapIndexed { i,pista ->
+                if(numero!=pedido) return@Thread
                 val bytes = ByteArrayOutputStream()
-                pista.portada(a).compress(Bitmap.CompressFormat.JPEG, 80, bytes)
+                if(i==inicio) runCatching { pista.portada(a).compress(Bitmap.CompressFormat.JPEG, 80, bytes) }
                 MediaItem.Builder().setMediaId(pista.url).setUri(Uri.parse(pista.url))
                     .setMediaMetadata(MediaMetadata.Builder().setTitle(pista.titulo).setArtist(pista.artista)
-                        .setAlbumTitle(pista.album).setArtworkData(bytes.toByteArray(), MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                        .setAlbumTitle(pista.album).apply { if(bytes.size()>0) setArtworkData(bytes.toByteArray(), MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
                         .build()).build()
             }
             a.runOnUiThread {
                 if (numero == pedido && player === p && cuenta == Api.miId && !ServicioMusica.enLlamada) {
-                    p.setMediaItems(items, inicio, 0L)
+                    runCatching { p.setMediaItems(items, inicio, 0L)
                     p.prepare()
-                    p.play()
+                    p.play() }.onFailure { Ui.aviso(a,"No se pudo iniciar la reproducción") }
                 }
             }
         }.start()
@@ -148,7 +150,7 @@ class MiniMusica(private val a: Activity, abrir: (() -> Unit)? = null) : LinearL
         visibility = if (p.currentMediaItem == null) GONE else VISIBLE
         val m = p.mediaMetadata
         nombre.text = "${m.title}\n${m.artist}"
-        m.artworkData?.let { art.setImageBitmap(BitmapFactory.decodeByteArray(it, 0, it.size)) }
+        art.setImageBitmap(m.artworkData?.let { BitmapFactory.decodeByteArray(it,0,it.size) })
         val activo = p.playWhenReady && p.playbackState != Player.STATE_ENDED
         play.text = if (activo) "Ⅱ" else "▶"
         play.contentDescription = if (activo) "Pausar" else "Reproducir"

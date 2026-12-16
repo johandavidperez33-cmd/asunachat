@@ -1401,14 +1401,16 @@ ruta('POST', '/api/chats/(\\d+)/foto', ({ yo, params, cuerpo }) => {
 });
 
 // 📸 Estados / instantáneas (duran 24 horas, los ven las personas con las que compartes un chat)
+if (!q('PRAGMA table_info(estados)').all().some(c=>c.name==='video')) db.exec('ALTER TABLE estados ADD COLUMN video TEXT');
 ruta('POST', '/api/estados', ({ yo, cuerpo }) => {
     const t = String(cuerpo.texto ?? '').trim();
     if ([...t].length > 300) falla(400,'Máximo 300 caracteres');
     const musica = musicaValida(cuerpo.musica);
-    if (!t && !cuerpo.foto && !musica) falla(400, 'El estado está vacío');
+    if (!t && !cuerpo.foto && !musica && !cuerpo.video_subida) falla(400, 'El estado está vacío');
     const color = /^#[0-9a-fA-F]{6}$/.test(cuerpo.color || '') ? cuerpo.color : '#1A1A1A';
     const foto = cuerpo.foto ? guardarFoto(cuerpo.foto) : null;
-    const r = q('INSERT INTO estados (usuario_id, foto, texto, color, creado, musica) VALUES (?,?,?,?,?,?)').run(yo.id, foto, t, color, ahora(), musica);
+    const video=cuerpo.video_subida ? tomarSubida(cuerpo.video_subida,yo,'archivo').url : null;
+    const r = q('INSERT INTO estados (usuario_id, foto, texto, color, creado, musica, video) VALUES (?,?,?,?,?,?,?)').run(yo.id, foto, t, color, ahora(), musica,video);
     for (const uid of contactosDe(yo.id)) avisar(uid, { tipo: 'estado', usuario: yo.id });
     return { id: Number(r.lastInsertRowid) };
 });
@@ -1420,7 +1422,7 @@ ruta('GET', '/api/estados', ({ yo }) => {
         if (!est.length) continue;
         const u = q('SELECT * FROM usuarios WHERE id = ?').get(uid);
         lista.push({ usuario: publico(u), mio: uid === yo.id, estados: est.map(e => ({
-            id: e.id, foto: e.foto, texto: e.texto || '', color: e.color, creado: e.creado, musica: leerMusica(e.musica), oculto: !!e.oculto,
+            id: e.id, video:e.video?'/archivos/'+e.video:'', foto: e.foto, texto: e.texto || '', color: e.color, creado: e.creado, musica: leerMusica(e.musica), oculto: !!e.oculto,
             visto: !!q('SELECT 1 FROM vistas WHERE estado_id = ? AND usuario_id = ?').get(e.id, yo.id),
             vistas: uid === yo.id ? q('SELECT u.nombre FROM vistas v JOIN usuarios u ON u.id = v.usuario_id WHERE v.estado_id = ? ORDER BY v.creado DESC').all(e.id).map(v => v.nombre) : undefined,
             // 👁 Quién lo vio, con foto, hora y su reacción (solo para el dueño)
@@ -1503,7 +1505,7 @@ ruta('POST', '/api/estados/(\\d+)/editar', ({ yo, params, cuerpo }) => {
     if (!e) falla(404, 'Ese estado no existe');
     const texto = cuerpo.texto === undefined ? e.texto : String(cuerpo.texto).trim();
     if ([...texto].length > 300) falla(400, 'Máximo 300 caracteres');
-    if (!texto && !e.foto && !e.musica) falla(400, 'El estado quedaría vacío');
+    if (!texto && !e.foto && !e.musica && !e.video) falla(400, 'El estado quedaría vacío');
     const oculto = cuerpo.oculto === undefined ? e.oculto : (cuerpo.oculto ? 1 : 0);
     q('UPDATE estados SET texto = ?, oculto = ? WHERE id = ?').run(texto, oculto, e.id);
     return { ok: true, texto, oculto: !!oculto };
@@ -1511,7 +1513,7 @@ ruta('POST', '/api/estados/(\\d+)/editar', ({ yo, params, cuerpo }) => {
 ruta('POST', '/api/estados/(\\d+)/borrar', ({ yo, params }) => {
     const e = q('SELECT * FROM estados WHERE id = ? AND usuario_id = ?').get(parseInt(params[1], 10) || 0, yo.id);
     if (!e) falla(404, 'Ese estado no existe');
-    q('DELETE FROM estados WHERE id = ?').run(e.id); borrarFoto(e.foto);
+    q('DELETE FROM estados WHERE id = ?').run(e.id); limpiarInst(e);
     return { ok: true };
 });
 // ---------- 📸 Instantáneas (como Instagram): foto rápida, sin editar, se borra al verla y dura 24 h ----------
@@ -1571,7 +1573,7 @@ ruta('POST', '/api/instantaneas/(\\d+)/borrar', ({ yo, params }) => {
 
 // Cada hora se borran los estados de más de 24 h (y sus fotos)
 setInterval(() => {
-    for (const e of q('SELECT * FROM estados WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM estados WHERE id = ?').run(e.id); borrarFoto(e.foto); }
+    for (const e of q('SELECT * FROM estados WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM estados WHERE id = ?').run(e.id); limpiarInst(e); }
     for (const u of q('SELECT id, instantanea FROM usuarios WHERE instantanea IS NOT NULL AND instantanea_creado < ?').all(ahora() - DIA)) {
         q('UPDATE usuarios SET instantanea = NULL WHERE id = ?').run(u.id); borrarFoto(u.instantanea); }
     for (const i of q('SELECT * FROM instantaneas WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM instantaneas WHERE id = ?').run(i.id); limpiarInst(i); }

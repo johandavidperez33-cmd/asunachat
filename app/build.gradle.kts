@@ -45,6 +45,9 @@ android {
 }
 
 dependencies {
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation("com.pierfrancescosoffritti.androidyoutubeplayer:core:12.1.0")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("io.getstream:stream-webrtc-android:1.3.10")   // 📞 llamadas y videollamadas
