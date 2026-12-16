@@ -94,7 +94,6 @@ object Acceso : Application.ActivityLifecycleCallbacks {
 
     override fun onActivityStarted(a: Activity) {
         visibles.add(a)
-        if (privado(chat(a))) a.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (pendiente(a) != null) cubrir(a)
     }
 
@@ -173,7 +172,6 @@ class AccesoActivity : FragmentActivity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(fondo)
         lector =
             BiometricPrompt(
