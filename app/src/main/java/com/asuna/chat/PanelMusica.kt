@@ -76,13 +76,14 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         pendiente = false
         val turno = ++generacion
         val consulta = buscar.text.toString().trim()
-        val fuente = if (lista == "YouTube") "YouTube" else Catalogos.fuente(lista, consulta) ?: return
+        val fuente = if (lista == "YouTube" || lista == "TikTok") lista else Catalogos.fuente(lista, consulta) ?: return
         estado = "Buscando en $fuente…"
         hayMas = false
         pintar()
         solicitud = ejecutor.submit {
             val r = runCatching {
-                if (fuente != "YouTube") Catalogos.consultar(fuente, consulta, n)
+                if (fuente == "TikTok") MotorCanciones.tikTok(consulta)
+                else if (fuente != "YouTube") Catalogos.consultar(fuente, consulta, n)
                 else BusquedaYouTube.videoId(consulta)?.let {
                     listOf(Pista("https://www.youtube.com/watch?v=$it", "Reproducir video", "YouTube", "Video"))
                 } ?: MotorCanciones.videos(consulta)
@@ -106,36 +107,91 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         }
     }
 
-    private var video: PanelYouTube? = null
-    private var webMusica: android.webkit.WebView? = null
-    private var marcoWeb: LinearLayout? = null
+    private var panelVideo: LinearLayout? = null
+    private var reproductor: androidx.media3.exoplayer.ExoPlayer? = null
+    private var tareaVideo: java.util.concurrent.Future<*>? = null
 
     fun cerrarVideo(): Boolean {
-        webMusica?.let { web -> webMusica = null; web.stopLoading(); marcoWeb?.let { removeView(it); it.removeAllViews() }; marcoWeb = null; web.destroy(); scroll.visibility = VISIBLE; return true }
-        val panel = video ?: return false
-        video = null
-        panel.liberar()
+        val panel = panelVideo ?: return false
+        panelVideo = null
+        tareaVideo?.cancel(true)
+        tareaVideo = null
+        reproductor?.release()
+        reproductor = null
         removeView(panel)
         scroll.visibility = VISIBLE
         return true
     }
 
-    private fun youtube(id: String) {
-        if (ServicioMusica.enLlamada) return Ui.aviso(a, "Termina la llamada para escuchar música")
+    private fun youtube(id: String) = verVideo(id, null)
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun verVideo(id: String?, clip: Pista?) {
+        if (ServicioMusica.enLlamada) return Ui.aviso(a, "Termina la llamada para ver videos")
         cerrarVideo()
         a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
             .hideSoftInputFromWindow(buscar.windowToken, 0)
         buscar.clearFocus()
-        val panel = runCatching {
-            PanelYouTube(a, id) { cerrarVideo() }
-        }.getOrElse {
-            Ui.aviso(a, "Actualiza Android System WebView para reproducir YouTube aquí")
-            return
-        }
         ServicioMusica.interrumpir()
-        video = panel
+        val marco = LinearLayout(a).apply { orientation = VERTICAL }
+        val aviso = Ui.texto(a, "Cargando video…", 13f, Ui.GRIS)
+        val vista = androidx.media3.ui.PlayerView(a)
+        val motor = androidx.media3.exoplayer.ExoPlayer.Builder(a).build()
+        motor.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true)
+        motor.setHandleAudioBecomingNoisy(true)
+        vista.player = motor
+        vista.setShowBuffering(androidx.media3.ui.PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+        reproductor = motor
+        panelVideo = marco
+        marco.addView(Ui.fila(a).apply {
+            addView(aviso, LayoutParams(0,-2,1f))
+            addView(accion("Cerrar") { cerrarVideo() })
+        })
+        marco.addView(vista, LayoutParams(-1,0,1f))
         scroll.visibility = GONE
-        addView(panel, LayoutParams(-1, 0, 1f))
+        addView(marco, LayoutParams(-1,0,1f))
+        val fuentes = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(a)
+        var opciones = emptyList<MotorCanciones.FuenteVideo>()
+        var indice = 0
+        fun siguiente() {
+            if (panelVideo !== marco) return
+            val f = opciones.getOrNull(indice++)
+            if (f == null || ServicioMusica.enLlamada) {
+                aviso.text = "Video no disponible · Reintentar"
+                aviso.setOnClickListener { verVideo(id, clip) }
+                return
+            }
+            val item = androidx.media3.common.MediaItem.Builder().setUri(f.video)
+            if (f.hls) item.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+            val imagen = fuentes.createMediaSource(item.build())
+            val audio = f.audio
+            if (audio == null) motor.setMediaSource(imagen)
+            else motor.setMediaSource(androidx.media3.exoplayer.source.MergingMediaSource(
+                imagen, fuentes.createMediaSource(androidx.media3.common.MediaItem.fromUri(audio))))
+            motor.prepare()
+            motor.play()
+        }
+        motor.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                marco.post { siguiente() }
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == androidx.media3.common.Player.STATE_READY)
+                    aviso.text = clip?.artista ?: "YouTube"
+            }
+        })
+        tareaVideo = ejecutor.submit {
+            val listaVideo = runCatching {
+                if (id != null) MotorCanciones.fuentes(id)
+                else listOf(MotorCanciones.FuenteVideo(requireNotNull(clip).url))
+            }.getOrDefault(emptyList())
+            a.runOnUiThread {
+                if (panelVideo === marco && !a.isDestroyed) {
+                    opciones = listaVideo
+                    siguiente()
+                }
+            }
+        }
     }
 
     private fun recordar(p: Pista) {
@@ -209,96 +265,20 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             if (id != null) youtube(id) else { actualizar(); removeCallbacks(consultar); cargar(0) }
             return
         }
-        if (ServicioMusica.enLlamada) return Ui.aviso(a, "Termina la llamada para ver videos")
-        cerrarVideo()
-        ServicioMusica.interrumpir()
-        val web = android.webkit.WebView(a)
-        webMusica = web
-        val progreso = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal)
-        val normal = web.settings.userAgentString
-        val escritorio = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" +
-            normal.substringAfter("Chrome/", "130.0.0.0").substringBefore(" ") + " Safari/537.36"
-        web.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            allowFileAccess = false
-            allowContentAccess = false
-            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            mediaPlaybackRequiresUserGesture = true
-            useWideViewPort = true
-            loadWithOverviewMode = true
-            builtInZoomControls = true
-            displayZoomControls = false
-            userAgentString = escritorio
+        fun consultarTikTok() {
+            if (lista != "TikTok") return
+            actualizar()
+            cargar(0)
         }
-        val hosts = setOf("www.tiktok.com","tiktok.com","m.tiktok.com","vm.tiktok.com","vt.tiktok.com")
-        fun valido(uri: android.net.Uri) = uri.scheme == "https" && uri.host in hosts && uri.userInfo == null && uri.port == -1
-        fun codigo(uri: android.net.Uri): String? {
-            if (!valido(uri)) return null
-            return Regex("/(?:video|photo|player/v1)/(\\d{10,22})(?:/|$)").find(uri.path.orEmpty())?.groupValues?.get(1)
-        }
-        val entrada = android.net.Uri.parse(q)
-        val inicio = if (q.isBlank() || valido(entrada)) "https://www.tiktok.com/explore"
-            else "https://www.tiktok.com/search?q=" + android.net.Uri.encode(q)
-        var actual: String? = null
-        fun mostrar(id: String) {
-            if (webMusica !== web || id == actual) return
-            actual = id
-            web.stopLoading()
-            web.settings.userAgentString = normal
-            web.settings.loadWithOverviewMode = false
-            web.loadUrl("https://www.tiktok.com/player/v1/$id?controls=1&description=1&music_info=1&playsinline=1")
-        }
-        fun explorar() {
-            actual = null
-            web.settings.userAgentString = escritorio
-            web.settings.loadWithOverviewMode = true
-            web.loadUrl(inicio)
-        }
-        web.webChromeClient = object : android.webkit.WebChromeClient() {
-            override fun onProgressChanged(view: android.webkit.WebView, valor: Int) {
-                progreso.progress = valor
-                progreso.visibility = if (valor >= 100) GONE else VISIBLE
-            }
-        }
-        web.webViewClient = object : android.webkit.WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: android.webkit.WebView, req: android.webkit.WebResourceRequest): Boolean {
-                val u = req.url
-                if (!req.isForMainFrame) return u.scheme != "https"
-                if (!valido(u)) return true
-                val id = codigo(u)
-                if (id != null && !u.path.orEmpty().startsWith("/player/")) { mostrar(id); return true }
-                return actual != null && id == null
-            }
-            override fun doUpdateVisitedHistory(view: android.webkit.WebView, url: String, reload: Boolean) {
-                val uri = android.net.Uri.parse(url)
-                if (actual == null && !uri.path.orEmpty().startsWith("/player/")) {
-                    codigo(uri)?.let { id -> view.post { if (actual == null && view.url == url) mostrar(id) } }
-                }
-            }
-            override fun onReceivedError(view: android.webkit.WebView, req: android.webkit.WebResourceRequest, error: android.webkit.WebResourceError) {
-                if (req.isForMainFrame && webMusica === web) Ui.aviso(a, "No se pudo cargar TikTok. Prueba otro video público.")
-            }
-        }
-        val marco = LinearLayout(a).apply {
-            orientation = VERTICAL
-            addView(Ui.fila(a).apply {
-                addView(Ui.texto(a, "TikTok", 16f, 0xFF25F4EE.toInt(), true), LayoutParams(0,-2,1f))
-                addView(accion("Explorar") { explorar() })
-                addView(accion("Cerrar") { cerrarVideo() })
-            })
-            addView(progreso, LayoutParams(-1, dp(2)))
-            addView(web, LayoutParams(-1, 0, 1f))
-        }
-        marcoWeb = marco
-        scroll.visibility = GONE
-        addView(marco, LayoutParams(-1, 0, 1f))
-        val id = codigo(entrada)
-        when {
-            id != null -> mostrar(id)
-            valido(entrada) -> web.loadUrl(entrada.toString())
-            else -> explorar()
-        }
+        if (prefs.getBoolean("tikwmPermitido", false)) consultarTikTok()
+        else android.app.AlertDialog.Builder(a)
+            .setTitle("Videos públicos de TikTok")
+            .setMessage("Para buscar y reproducir videos, Asuna enviará a TikWM las búsquedas y enlaces que confirmes en esta pestaña. No necesitas iniciar sesión. ¿Continuar?")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Continuar") { _, _ ->
+                prefs.edit().putBoolean("tikwmPermitido",true).apply()
+                consultarTikTok()
+            }.show()
     }
 
     private fun listas() = prefs.all.keys.filter { it.startsWith("lista:") }.sorted()
@@ -342,7 +322,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         }
         filtros.addView(accion("＋ Lista") { crear(null) })
         actualizar()
-        if (key == "TikTok") buscarVideo()
+        
     }
 
     private fun crear(p: Pista?) {
@@ -386,10 +366,10 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private fun pintar() {
         resultados.removeAllViews()
         if (lista == "TikTok" || lista == "YouTube") {
-            val videos = if (lista == "YouTube") red.toList() else emptyList()
+            val videos = red.toList()
             if (lista == "TikTok") {
-                resultados.addView(accion("Ver TikTok aquí", true) { buscarVideo() })
-                resultados.addView(Ui.texto(a, "Busca un tema o pega el enlace de un video público.", 14f, Ui.GRIS))
+                resultados.addView(accion(if (buscar.text.isNullOrBlank()) "Explorar Colombia" else "Buscar en TikTok", true) { buscarVideo() })
+                resultados.addView(Ui.texto(a, estado.ifBlank { "Busca un tema o pega un enlace público · TikWM" }, 14f, Ui.GRIS))
             } else {
                 resultados.addView(Ui.texto(a, estado, 13f, Ui.GRIS))
                 if (estado.startsWith("No se pudo")) resultados.addView(accion("Reintentar") { buscarVideo() })
@@ -400,7 +380,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 override fun getItemId(position: Int) = position.toLong()
                 override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
                     val pista = videos[position]
-                    val id = BusquedaYouTube.videoId(pista.url) ?: return View(a)
+                    val id = if (pista.album == "TikTok") null else BusquedaYouTube.videoId(pista.url) ?: return View(a)
                     return Ui.fila(a).apply {
                         gravity = Gravity.CENTER_VERTICAL
                         setPadding(dp(10),dp(12),dp(10),dp(12))
@@ -409,7 +389,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                             addView(Ui.texto(a,pista.titulo,15f,Ui.TEXTO,true).apply { maxLines = 2 })
                             addView(Ui.texto(a,pista.artista,13f,Ui.GRIS).apply { maxLines = 1 })
                         },LayoutParams(0,-2,1f))
-                        setOnClickListener { youtube(id) }
+                        setOnClickListener { if (id == null) verVideo(null, pista) else youtube(id) }
                     }
                 }
             }
