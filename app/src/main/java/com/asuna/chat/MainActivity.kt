@@ -157,6 +157,12 @@ class MainActivity : Activity() {
         }
         musica = PanelMusica(this, mini)
         musica.volverAMusica = { elegirPestana(4) }
+        musica.reservarBarra = { visible ->
+            (secciones.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                val alto=if(visible) Ui.dp(this,56) else 0
+                if(lp.topMargin!=alto){ lp.topMargin=alto; secciones.layoutParams=lp }
+            }
+        }
         val zona = FrameLayout(this)
         zona.addView(secciones,FrameLayout.LayoutParams(-1,-1))
         zona.addView(musica,FrameLayout.LayoutParams(-1,-1).apply { bottomMargin=espacioBarra })
@@ -1024,9 +1030,9 @@ class MainActivity : Activity() {
             (p.parent as? android.view.ViewGroup)?.removeView(p)
             historias.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; clipChildren = false; clipToPadding = false
-                addView(FrameLayout(context).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 32), 0, 0)
+                addView(FrameLayout(context).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 2), 0, 0)
                     addView(p, FrameLayout.LayoutParams(Ui.dp(context, 56), Ui.dp(context, 76), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)) },
-                    LinearLayout.LayoutParams(-1, Ui.dp(context, 108)))
+                    LinearLayout.LayoutParams(-1, Ui.dp(context, 78)))
                 addView(Ui.texto(context, "Instantáneas", 12f, 0xFFCCCCCC.toInt()).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 4), 0, 0) }, LinearLayout.LayoutParams(-1, -2))
                 layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 84), -2).apply { rightMargin = Ui.dp(context, 4) }
             })
@@ -1054,7 +1060,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setOnClickListener { accion() }
             layoutParams = LinearLayout.LayoutParams(ancho, -2).apply { rightMargin = Ui.dp(context, 4) }
         }
-        val marco = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 46), 0, 0) }
+        val marco = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 16), 0, 0) }
         marco.addView(Ui.avatar(this, 62, nombre, foto), FrameLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         // Burbuja de pensamiento: globo + dos puntitos que bajan hacia la foto
         val globo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START }
