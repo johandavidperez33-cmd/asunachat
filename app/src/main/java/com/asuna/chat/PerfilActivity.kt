@@ -17,7 +17,7 @@ class PerfilActivity : Activity() {
         Triple("PRIVACIDAD Y SEGURIDAD", R.drawable.ic_bloquear, "Bloqueo y privacidad de estados"),
         Triple("ALMACENAMIENTO", R.drawable.ic_borrar, "Descargas y caché"),
         Triple("MI CUENTA", R.drawable.ic_info, "Perfil y datos personales"),
-        Triple("HERRAMIENTAS", R.drawable.ic_grupo, "Contactos y navegador"),
+        Triple("HERRAMIENTAS", R.drawable.ic_grupo, "Contactos guardados"),
         Triple("SISTEMA", R.drawable.ic_refrescar, "Actualizaciones y notificaciones")
     )
     @Deprecated("Deprecated in Java")
@@ -136,10 +136,6 @@ class PerfilActivity : Activity() {
         seccion("HERRAMIENTAS")
         val contactos = tarjeta(R.drawable.ic_grupo, "Contactos", "Tus contactos guardados en AsunaChat") { verContactos() }
         col.addView(contactos, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(contactos, this, arriba = 28)
-        val navegador = tarjeta(R.drawable.ic_link, "Asuna Browser", "Buscar y abrir páginas web") {
-            startActivity(Intent(this, AsunaBrowserActivity::class.java))
-        }
-        col.addView(navegador, LinearLayout.LayoutParams(-1, -2)); Ui.margen(navegador, this, arriba = 10)
         }
         if (categoria == "SISTEMA") {
         seccion("SISTEMA")
