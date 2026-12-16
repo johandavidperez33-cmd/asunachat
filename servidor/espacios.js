@@ -16,6 +16,10 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
     CREATE TABLE IF NOT EXISTS aplausos(post INTEGER REFERENCES publicaciones ON DELETE CASCADE,
         uid INTEGER REFERENCES usuarios ON DELETE CASCADE, emoji TEXT, PRIMARY KEY(post,uid));`);
 
+    const columnas = q('PRAGMA table_info(espacios)').all().map(c=>c.name);
+    if(!columnas.includes('foto')) db.exec("ALTER TABLE espacios ADD COLUMN foto TEXT NOT NULL DEFAULT ''");
+    if(!columnas.includes('descripcion')) db.exec("ALTER TABLE espacios ADD COLUMN descripcion TEXT NOT NULL DEFAULT ''");
+
     ruta('GET','/api/espacios',({yo}) => ({
         lista:q(`SELECT e.*, s.admin, (SELECT count(*) FROM seguidores WHERE espacio=e.id) AS total
             FROM espacios e LEFT JOIN seguidores s ON s.espacio=e.id AND s.uid=?
@@ -53,7 +57,12 @@ module.exports = function espacios({db,q,ruta,falla,esAdmin,miembro,avisar,tomar
             if(b.emoji) q('INSERT OR REPLACE INTO aplausos VALUES (?,?,?)').run(post,uid,b.emoji);
             else q('DELETE FROM aplausos WHERE post=? AND uid=?').run(post,uid);
         } else if(!s.admin) falla(403,'Solo administradores');
-        else if(op==='admin' && e.propietario===uid && Number(b.uid)!==uid){
+        else if(op==='perfil' && e.tipo==='Red') {
+            const nombre=String(b.nombre??e.nombre).trim(), descripcion=String(b.descripcion??e.descripcion).trim();
+            if(!nombre || nombre.length>60 || descripcion.length>500) falla(400,'Revisa nombre y descripción');
+            const foto=b.subida?tomarSubida(b.subida,yo,'foto').url:(b.quitarFoto===true?'':e.foto);
+            q('UPDATE espacios SET nombre=?,descripcion=?,foto=? WHERE id=?').run(nombre,descripcion,foto,id);
+        } else if(op==='admin' && e.propietario===uid && Number(b.uid)!==uid){
             if(!q('UPDATE seguidores SET admin=? WHERE espacio=? AND uid=?').run(b.admin===true?1:0,id,Number(b.uid)).changes) falla(404,'Seguidor inexistente');
         } else if(op==='vincular' && e.tipo==='Red'){
             const chat=Number(b.chat);
