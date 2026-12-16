@@ -112,6 +112,29 @@ class EspaciosActivity : Activity() {
         fila.animate().alpha(1f).translationY(0f).setDuration(180).start()
     }
 
+    private fun crearCanal() {
+        val raiz = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.FONDO) }
+        raiz.addView(Ui.barra(this, "Crear canal").first)
+        val contenido = Ui.columna(this)
+        raiz.addView(contenido, LinearLayout.LayoutParams(-1, 0, 1f))
+        val avatar = Ui.avatar(this, 108, "Difusión", null)
+        contenido.addView(avatar, LinearLayout.LayoutParams(Ui.dp(this,108), Ui.dp(this,108)).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL; topMargin = Ui.dp(this@EspaciosActivity,28); bottomMargin = Ui.dp(this@EspaciosActivity,40) })
+        val nombre = Ui.campo(this, "Nombre del canal")
+        contenido.addView(nombre)
+        val descripcion = Ui.campo(this, "Añade una descripción de tu canal")
+        descripcion.minLines = 3
+        contenido.addView(descripcion)
+        Ui.margen(descripcion, this, arriba = 20)
+        val inferior = Ui.columna(this)
+        inferior.addView(Ui.boton(this, "Crear canal", true) {
+            val n = nombre.text.toString().trim()
+            if (n.isBlank() || n.length > 60 || descripcion.text.length > 500) Ui.aviso(this, "Revisa el nombre y la descripción")
+            else ejecutar("crear", "tipo" to tipo, "nombre" to n, "descripcion" to descripcion.text.toString())
+        })
+        raiz.addView(inferior)
+        setContentView(raiz)
+    }
+
     private fun titulo(t: String) {
         col.addView(
             Ui.texto(this, t, 19f, Ui.TEXTO, true).apply {
@@ -167,7 +190,7 @@ class EspaciosActivity : Activity() {
                     }
                 }
                 if (tipo == "Red") filaRed(R.drawable.ic_grupo, "Nueva comunidad", "Reúne tus grupos en un solo lugar", accion = crear)
-                else boton("+ Crear canal", true, crear)
+                else boton("+ Crear canal", true) { crearCanal() }
                 titulo(if (tipo == "Red") "Mis comunidades" else "Canales")
                 if (lista.isEmpty())
                     col.addView(
@@ -318,7 +341,15 @@ class EspaciosActivity : Activity() {
             }
             titulo(if (tipo == "Red") "Avisos oficiales" else "Publicaciones")
             if (tipo == "Red") col.getChildAt(col.childCount - 1).tag = "avisos-red"
-            if (admin) {
+            if (admin && tipo == "Difusión") {
+                (campo.parent as? android.view.ViewGroup)?.removeView(campo)
+                val fila = Ui.fila(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+                campo.hint = "Escribe algo"
+                fila.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
+                fila.addView(Ui.boton(this, "＋", false) { adjuntar.performClick() }, LinearLayout.LayoutParams(Ui.dp(this,48), -2))
+                fila.addView(Ui.boton(this, "➤", true) { publicar() }, LinearLayout.LayoutParams(Ui.dp(this,48), -2))
+                pie.addView(fila)
+            } else if (admin) {
                 col.addView(campo)
                 col.addView(adjuntar)
                 boton("Publicar", true) { publicar() }
