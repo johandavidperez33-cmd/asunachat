@@ -11,6 +11,19 @@ import android.widget.ScrollView
 /** Mi perfil: foto, nombre, info, servidor, actualizar y cerrar sesión. */
 class PerfilActivity : Activity() {
     private lateinit var col: LinearLayout
+    private var categoria: String? = null
+    private val grupos = listOf(
+        Triple("APARIENCIA", R.drawable.ic_img, "Colores y temas"),
+        Triple("PRIVACIDAD Y SEGURIDAD", R.drawable.ic_bloquear, "Bloqueo y privacidad de estados"),
+        Triple("ALMACENAMIENTO", R.drawable.ic_borrar, "Descargas y caché"),
+        Triple("MI CUENTA", R.drawable.ic_info, "Perfil y datos personales"),
+        Triple("HERRAMIENTAS", R.drawable.ic_grupo, "Contactos y navegador"),
+        Triple("SISTEMA", R.drawable.ic_refrescar, "Actualizaciones y notificaciones")
+    )
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (categoria != null) { categoria = null; pintar() } else super.onBackPressed()
+    }
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -25,11 +38,25 @@ class PerfilActivity : Activity() {
 
     private fun pintar() {
         col.removeAllViews()
+        if (categoria == null) {
+            grupos.forEach { (titulo, icono, sub) ->
+                col.addView(tarjeta(icono, titulo.lowercase().replaceFirstChar { it.uppercase() }, sub) {
+                    categoria = titulo; pintar()
+                }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@PerfilActivity, 10) })
+            }
+            return
+        }
+        col.addView(Ui.boton(this, "‹ Todas las categorías", false) { categoria = null; pintar() })
+        if (categoria == "APARIENCIA") {
         seccion("APARIENCIA")
         col.addView(tarjeta(R.drawable.ic_img, "Colores y temas", "Personaliza la apariencia de Asuna") { Paleta.editar(this) }, LinearLayout.LayoutParams(-1, -2))
+        }
+        if (categoria == "PRIVACIDAD Y SEGURIDAD") {
         seccion("PRIVACIDAD Y SEGURIDAD")
         col.addView(tarjeta(R.drawable.ic_bloquear, "Bloqueo de la aplicación", "Protege el acceso a Asuna") { Acceso.configurar(this,0) }, LinearLayout.LayoutParams(-1, -2))
         col.addView(tarjeta(R.drawable.ic_bloquear, "Privacidad de estados", "Quién puede ver tus estados") { privacidad() }, LinearLayout.LayoutParams(-1, -2))
+        }
+        if (categoria == "ALMACENAMIENTO") {
         seccion("ALMACENAMIENTO")
         col.addView(android.widget.CheckBox(this).apply {
             text="Descargar estados automáticamente"; setTextColor(Ui.TEXTO)
@@ -43,6 +70,8 @@ class PerfilActivity : Activity() {
         }
         cache(false)
         col.addView(Ui.boton(this,"Vaciar caché multimedia",false) { cache(true) })
+        }
+        if (categoria == "MI CUENTA") {
         seccion("MI CUENTA")
         val yo = Api.yo
         val av = Ui.avatar(this, 120, yo.optString("nombre"), yo.optString("foto").ifEmpty { null })
@@ -102,6 +131,8 @@ class PerfilActivity : Activity() {
             }
             col.addView(borrar); Ui.margen(borrar, this, arriba = 28)
         }
+        }
+        if (categoria == "HERRAMIENTAS") {
         seccion("HERRAMIENTAS")
         val contactos = tarjeta(R.drawable.ic_grupo, "Contactos", "Tus contactos guardados en AsunaChat") { verContactos() }
         col.addView(contactos, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(contactos, this, arriba = 28)
@@ -109,6 +140,8 @@ class PerfilActivity : Activity() {
             startActivity(Intent(this, AsunaBrowserActivity::class.java))
         }
         col.addView(navegador, LinearLayout.LayoutParams(-1, -2)); Ui.margen(navegador, this, arriba = 10)
+        }
+        if (categoria == "SISTEMA") {
         seccion("SISTEMA")
         // 🔄 Tarjeta moderna de actualización
         val act = Ui.fila(this).apply {
@@ -139,6 +172,8 @@ class PerfilActivity : Activity() {
                 else -> { Ui.aviso(this, "✅ Todo listo: te llegan los mensajes con la app cerrada"); ServicioConexion.iniciar(this) }
             }
         }, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PerfilActivity, 10) })
+        }
+        if (categoria == "MI CUENTA") {
         val salir = Ui.boton(this, "Cerrar sesión", false) {
             AlertDialog.Builder(this).setMessage("¿Cerrar sesión en este celular?").setPositiveButton("Cerrar") { _, _ ->
                 Thread { try { Api.post("/api/salir") } catch (_: Exception) {} }.start()
@@ -148,6 +183,7 @@ class PerfilActivity : Activity() {
         }
         salir.setTextColor(Ui.ROJO)
         col.addView(salir); Ui.margen(salir, this, arriba = 10)
+        }
     }
 
     private fun seccion(titulo: String) {
