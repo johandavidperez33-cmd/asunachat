@@ -810,9 +810,9 @@ async function preguntarIA(historial) {
     // ⚡ Todos los que tienen clave a la vez: gana el primero que conteste (antes iban de uno en uno)
     const conClave = PROVEEDORES_IA.filter(p => p.clave && process.env[p.clave]);
     if (conClave.length) try { return await Promise.any(conClave.map(p => uno(p, process.env[p.clave], 25000))); } catch { /* todos fallaron */ }
-    // Respaldo gratis sin clave (lento): un intento y un reintento corto
+    // Respaldo gratis sin clave: dos preguntas a la vez (gana la primera) y un reintento, sin esperas largas
     const gratis = PROVEEDORES_IA.find(p => !p.clave);
-    for (let i = 0; i < 2; i++) { try { return await uno(gratis, null, 30000); } catch { if (i === 0) await new Promise(r => setTimeout(r, 5000)); } }
+    for (let i = 0; i < 2; i++) { try { return await Promise.any([uno(gratis, null, 20000), uno({ ...gratis, modelo: 'openai-fast' }, null, 20000)]); } catch { /* reintento */ } }
     return null;
 }
 
@@ -882,7 +882,7 @@ async function responderIA(chatId) {
         const ult = q('SELECT MAX(id) m FROM mensajes WHERE chat_id = ?').get(chatId).m || 0;
         q('UPDATE miembros SET leido = ? WHERE chat_id = ? AND usuario_id = ?').run(ult, chatId, IA_ID);
         avisarChat(chatId, { tipo: 'leido', chat: chatId, usuario: IA_ID, hasta: ult });
-        const filas = q('SELECT * FROM mensajes WHERE chat_id = ? AND borrado = 0 ORDER BY id DESC LIMIT 16').all(chatId).reverse();
+        const filas = q('SELECT * FROM mensajes WHERE chat_id = ? AND borrado = 0 ORDER BY id DESC LIMIT 12').all(chatId).reverse();
         const historial = [];
         for (const f of filas) {
             let c = f.texto || '';

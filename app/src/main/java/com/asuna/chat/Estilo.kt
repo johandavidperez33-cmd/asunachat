@@ -194,7 +194,20 @@ object Estilo {
         val ctx = v.context
         val f = fondos.getOrElse(fondo(ctx)) { fondos[0] }
         v.background = when {
-            f.colores == null && p(ctx).contains("color.FONDO") -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Ui.FONDO, Ui.PANEL))
+            // Con colores propios: el mismo fondo de dibujitos, pero pintado con los colores elegidos
+            f.colores == null && p(ctx).contains("color.FONDO") -> {
+                val t = Ui.TEXTO
+                val dibujos = android.graphics.drawable.BitmapDrawable(ctx.resources, android.graphics.BitmapFactory.decodeResource(ctx.resources, R.drawable.fondo_chat)).apply {
+                    setTileModeXY(android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT)
+                    // Lo claro del dibujo se vuelve trazo del color del texto, lo oscuro queda transparente
+                    colorFilter = android.graphics.ColorMatrixColorFilter(floatArrayOf(
+                        0f, 0f, 0f, 0f, android.graphics.Color.red(t).toFloat(),
+                        0f, 0f, 0f, 0f, android.graphics.Color.green(t).toFloat(),
+                        0f, 0f, 0f, 0f, android.graphics.Color.blue(t).toFloat(),
+                        1.6f, 0f, 0f, 0f, -16f))
+                }
+                android.graphics.drawable.LayerDrawable(arrayOf(GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Ui.FONDO, Ui.PANEL)), dibujos))
+            }
             f.colores == null -> android.graphics.drawable.BitmapDrawable(ctx.resources, android.graphics.BitmapFactory.decodeResource(ctx.resources, R.drawable.fondo_chat)).apply {
                 setTileModeXY(android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT) }
             f.colores.isEmpty() -> archivoFoto(ctx).takeIf { it.exists() }?.let { android.graphics.drawable.BitmapDrawable(ctx.resources, it.path).apply { gravity = android.view.Gravity.FILL } }
