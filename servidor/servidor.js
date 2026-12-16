@@ -138,6 +138,20 @@ function avisarChat(chatId, evento) {
 }
 setInterval(() => { for (const s of conexiones.values()) for (const res of s) res.write(': latido\n\n'); }, 10000).unref();
 
+// 🚀 Actualizaciones al instante: el servidor mira cada minuto si GitHub publicó una versión nueva de la app
+//    y se lo avisa en ese momento a todos los celulares conectados (ellos la bajan e instalan solos).
+let versionApp = 0;
+async function revisarVersionApp() {
+    try {
+        const r = await fetch('https://github.com/johandavidperez33-cmd/asunachat/releases/download/apk/version.json?t=' + Date.now(), { signal: AbortSignal.timeout(15000) });
+        if (!r.ok) return;
+        const v = parseInt((await r.json()).version, 10) || 0;
+        if (versionApp && v > versionApp) for (const [uid] of conexiones) avisar(uid, { tipo: 'actualizacion', version: v });
+        if (v > versionApp) versionApp = v;
+    } catch { }
+}
+if (!process.env.SIN_ACTUALIZACIONES) { setTimeout(revisarVersionApp, 5000).unref(); setInterval(revisarVersionApp, 60_000).unref(); }
+
 // ---------- 🧩 Ayudantes ----------
 const presenciaActiva = new Map();
 const enLinea = (uid) => (presenciaActiva.get(uid) || 0) > Date.now() || uid === IA_ID;
