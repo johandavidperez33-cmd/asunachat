@@ -106,7 +106,7 @@ object Actualizador {
                         } finally { tmp.delete(); descargando.set(false) }
                     }
                     if (versionApk(c, f) >= version && intentarAutomatica(c, f, version)) return@Thread
-                    if (versionApk(c, f) >= version && act == null) avisarLista(c)
+                    if (versionApk(c, f) >= version && act == null) Api.actividadVisible()?.let { v -> v.runOnUiThread { if (!v.isFinishing) preguntar(v, remota.optString("nombre", version.toString()), version) } } ?: avisarLista(c)
                     if (versionApk(c, f) >= version) act?.runOnUiThread {
                         if (act != null && !act.isFinishing && !act.isDestroyed) preguntar(act, remota.optString("nombre", version.toString()), version)
                     }
@@ -147,10 +147,10 @@ object Actualizador {
         }
     }
 
-    internal fun avisarLista(c: android.content.Context) {
+    internal fun avisarLista(c: android.content.Context, confirmar: Intent? = null) {
         val nm = c.getSystemService(android.app.NotificationManager::class.java)
         nm.createNotificationChannel(android.app.NotificationChannel("actualizaciones", "Actualizaciones de AsunaChat", android.app.NotificationManager.IMPORTANCE_DEFAULT))
-        val abrir = android.app.PendingIntent.getActivity(c, 8201, Intent(c, MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        val abrir = android.app.PendingIntent.getActivity(c, 8201, (confirmar ?: Intent(c, MainActivity::class.java)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
         if (Build.VERSION.SDK_INT < 33 || c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
             nm.notify(8201, android.app.Notification.Builder(c, "actualizaciones").setSmallIcon(R.drawable.ic_app)
                 .setContentTitle("Actualización lista").setContentText("Toca para instalar la última versión de AsunaChat")
@@ -253,7 +253,11 @@ class InstaladorReceiver : android.content.BroadcastReceiver() {
             android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirmar = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
-                if (i.getBooleanExtra("automatica", false)) Actualizador.avisarLista(c) else c.startActivity(confirmar.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                // Android pide confirmar (la app se instaló a mano, no desde AsunaChat): si la app está abierta, sale de una
+                // la ventana de "Actualizar"; si no, la notificación abre directo esa ventana (un solo toque)
+                val vista = Api.actividadVisible()
+                if (!i.getBooleanExtra("automatica", false) || vista != null) (vista ?: c).startActivity(confirmar.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                else Actualizador.avisarLista(c, confirmar)
             }
             android.content.pm.PackageInstaller.STATUS_SUCCESS -> {}
             else -> if (i.getBooleanExtra("automatica", false)) Actualizador.avisarLista(c) else Toast.makeText(c, "No se pudo instalar: " + (i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""), Toast.LENGTH_LONG).show()

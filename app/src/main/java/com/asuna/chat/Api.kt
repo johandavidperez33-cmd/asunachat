@@ -21,6 +21,8 @@ object Api {
     private val presenciaHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val presenciaExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val visibles = mutableSetOf<Activity>()
+    /** La pantalla de AsunaChat que se está viendo ahora (o null si la app está en segundo plano). */
+    fun actividadVisible(): Activity? = visibles.lastOrNull { !it.isFinishing && !it.isDestroyed }
     private var activa = false
     private fun anunciarPresencia(valor: Boolean) {
         if (!hayCuenta() || esLocal) return
