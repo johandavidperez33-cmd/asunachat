@@ -263,7 +263,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, !escudoPrefs.getBoolean("escudo", true))
                 web.webViewClient = object : android.webkit.WebViewClient() {
                     override fun shouldInterceptRequest(view: android.webkit.WebView, req: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
-                        if (escudoPrefs.getBoolean("escudo", true) && !req.isForMainFrame && AsunaBrowser.bloqueada(req.url.host.orEmpty()))
+                        if (escudoPrefs.getBoolean("escudo", true) && !req.isForMainFrame && AsunaBrowser.bloqueadaUrl(req.url.toString()))
                             return android.webkit.WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
                         return null
                     }
