@@ -269,7 +269,7 @@ class AccesoActivity : FragmentActivity() {
     private fun verificar(uso: Uso) {
         if (!vigente() || solicitud != null || supportFragmentManager.isStateSaved) return
         if (uso == Uso.ACTIVAR && Acceso.protegido(chat) && !antiguoVerificado) return
-        val fuerte = BiometricManager.Authenticators.BIOMETRIC_STRONG
+        val fuerte = BiometricManager.Authenticators.BIOMETRIC_WEAK
         val estado = BiometricManager.from(this).canAuthenticate(fuerte)
         if (
             estado != BiometricManager.BIOMETRIC_SUCCESS &&
@@ -280,7 +280,7 @@ class AccesoActivity : FragmentActivity() {
                     BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ->
                         "Registra tu huella o rostro compatible en los ajustes de Android."
                     BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE ->
-                        "Este dispositivo no ofrece biometría fuerte compatible."
+                        "Este dispositivo no ofrece biometría compatible con Android."
                     else -> "Biometría no disponible. Revisa los ajustes de Android."
                 }
             if (uso == Uso.ACTIVAR) Ui.aviso(this, motivo)
@@ -290,7 +290,7 @@ class AccesoActivity : FragmentActivity() {
         solicitud = uso
         lector.authenticate(
             BiometricPrompt.PromptInfo.Builder()
-                .setTitle(if (chat == 0) "AsunaChat" else "Chat privado")
+                .setTitle(if (chat == 0) "Asuna" else "Chat privado")
                 .setSubtitle(
                     if (uso == Uso.ACTIVAR) "Confirma el bloqueo biométrico"
                     else "Huella o reconocimiento facial"
