@@ -196,7 +196,7 @@ class EspaciosActivity : Activity() {
                 lista
                     .find { it.optInt("id") == id }
                     ?.let { e ->
-                        if (tipo == "Red" && !soloAvisos) titulo(e.getString("nombre"))
+                        if (tipo == "Red" && !soloAvisos) { /* La cabecera se construye con los grupos reales. */ }
                         else if (tipo != "Red") titulo(e.getString("nombre") + "  ·  " + e.getInt("total"))
                         if (e.isNull("admin"))
                             boton(if (tipo == "Red") "Unirme" else "Seguir", true) {
@@ -213,9 +213,14 @@ class EspaciosActivity : Activity() {
             getSystemService(android.app.NotificationManager::class.java).cancel("espacio", id)
             val admin = e.optInt("admin") == 1
             if (tipo == "Red" && !soloAvisos) {
-                col.addView(Ui.texto(this, "Comunidad · " + r.filas("grupos").size + " grupos", 15f, Ui.GRIS))
+                val cabecera = Ui.fila(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+                val avatar = Ui.texto(this, e.getString("nombre").take(1).uppercase(), 28f, Ui.ROSA, true).apply { gravity = android.view.Gravity.CENTER; background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 12f)) }
+                cabecera.addView(avatar, LinearLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 64)))
+                val datos = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 16), 0, 0, 0); addView(Ui.texto(context, e.getString("nombre"), 21f, Ui.TEXTO, true)); addView(Ui.texto(context, "Comunidad · " + (r.filas("grupos").size + 1) + " grupos", 14f, Ui.GRIS)) }
+                cabecera.addView(datos, LinearLayout.LayoutParams(0, -2, 1f))
+                col.addView(cabecera)
                 val opciones = Ui.texto(this, "⋮", 26f, Ui.TEXTO, true)
-                col.addView(opciones)
+                cabecera.addView(opciones, LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 48)))
                 opciones.gravity = android.view.Gravity.END
                 opciones.setOnClickListener {
                     PopupMenu(this, opciones).apply {
@@ -260,7 +265,8 @@ class EspaciosActivity : Activity() {
             }
             if (tipo == "Red" && !soloAvisos) {
                 titulo("Tus grupos")
-                filaRed(R.drawable.ic_chatburbuja, "Avisos oficiales", r.filas("posts").firstOrNull()?.optString("texto")?.take(80)?.ifBlank { "Publicación multimedia" } ?: "Todavía no hay avisos") {
+                col.addView(Ui.texto(this, "Grupos vinculados a esta comunidad", 14f, Ui.GRIS))
+                filaRed(android.R.drawable.ic_lock_silent_mode_off, "Avisos", r.filas("posts").firstOrNull()?.optString("texto")?.take(80)?.ifBlank { "Publicación multimedia" } ?: "Todavía no hay avisos") {
                     startActivity(Intent(this, javaClass).putExtra("tipo", tipo).putExtra("id", id).putExtra("avisos", true))
                 }
 
