@@ -683,6 +683,26 @@ const IA_ID = (() => {
     return Number(q('INSERT INTO usuarios (usuario, nombre, clave, creado, info) VALUES (?,?,?,?,?)')
         .run('asunaia', 'Asuna IA ✨', cifrarClave(aleatorio(24)), ahora(), 'Tu asistente con inteligencia artificial').lastInsertRowid);
 })();
+// 🤖 Foto de Asuna IA: el robotín con antenita (servidor/ia.png) si todavía no tiene una; el owner la cambia en su panel
+try {
+    const ia = q('SELECT foto FROM usuarios WHERE id = ?').get(IA_ID);
+    const base = path.join(__dirname, 'ia.png');
+    if (!ia.foto && fs.existsSync(base)) {
+        const nombre = 'asunaia-' + aleatorio(8) + '.png';
+        fs.copyFileSync(base, path.join(FOTOS, nombre));
+        q('UPDATE usuarios SET foto = ? WHERE id = ?').run(nombre, IA_ID);
+    }
+} catch (e) { console.log('Foto de Asuna IA:', e.message); }
+ruta('POST', '/api/owner/ia/foto', ({ yo, cuerpo }) => {
+    soloOwner(yo);
+    const antes = q('SELECT foto FROM usuarios WHERE id = ?').get(IA_ID).foto;
+    let foto;
+    if (cuerpo.foto) foto = guardarFoto(cuerpo.foto);
+    else { foto = 'asunaia-' + aleatorio(8) + '.png'; fs.copyFileSync(path.join(__dirname, 'ia.png'), path.join(FOTOS, foto)); }
+    q('UPDATE usuarios SET foto = ? WHERE id = ?').run(foto, IA_ID);
+    borrarFoto(antes);
+    return { ok: true, foto };
+});
 // ---------- 🤖 Bot Camaleón: el bot de WhatsApp también vive aquí como un contacto más ----------
 // El owner pide un código en su panel 👑 y en WhatsApp le escribe al bot: #asunachat vincular <dirección> <código>.
 // La cuenta del bot se guarda por su número (ajuste "bot_id"), NO por el nombre de usuario: si una persona ya
