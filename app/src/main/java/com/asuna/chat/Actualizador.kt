@@ -46,6 +46,12 @@ object Actualizador {
         throw IllegalStateException("demasiadas redirecciones")
     }
 
+    /** El APK que le sirve a este celular (más liviano). */
+    private fun archivoApk(): String {
+        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull { it in listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86") }
+        return if (abi != null) "asunachat-$abi.apk" else "asunachat.apk"
+    }
+
     private val revisando = java.util.concurrent.atomic.AtomicBoolean(false)
     private val descargando = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -65,10 +71,10 @@ object Actualizador {
 
     fun programar(c: android.content.Context) {
         val scheduler = c.getSystemService(android.app.job.JobScheduler::class.java)
-        if (scheduler.getPendingJob(8201) != null) return
+        if ((scheduler.getPendingJob(8201)?.intervalMillis ?: 0L) == 15 * 60 * 1000L) return   // ya está (si era de 30 min, se cambia)
         scheduler.schedule(android.app.job.JobInfo.Builder(8201, android.content.ComponentName(c, ActualizacionJob::class.java))
             .setRequiredNetworkType(android.app.job.JobInfo.NETWORK_TYPE_ANY)
-            .setPeriodic(30 * 60 * 1000L).setPersisted(true).build())
+            .setPeriodic(15 * 60 * 1000L).setPersisted(true).build())
     }
 
     fun revisarEnFondo(c: android.content.Context, act: Activity? = null, avisarSiNoHay: Boolean = false, terminado: () -> Unit = {}) {
@@ -83,8 +89,9 @@ object Actualizador {
                     if (versionApk(c, f) < version && descargando.compareAndSet(false, true)) {
                         val tmp = File(c.filesDir, "actualizacion-pendiente-temporal.apk")
                         try {
-                            val apk = descargar(BASE + "asunachat.apk?v=$version", 120000)
-                            try { apk.inputStream.use { entrada -> tmp.outputStream().use { entrada.copyTo(it) } } } finally { apk.disconnect() }
+                            // ⚡ Se baja solo el APK de este tipo de celular (~40 MB en vez de 125 MB); si no está, el universal
+                            val apk = try { descargar(BASE + archivoApk() + "?v=$version", 120000) } catch (e: Exception) { descargar(BASE + "asunachat.apk?v=$version", 120000) }
+                            try { apk.inputStream.use { entrada -> tmp.outputStream().buffered(256 * 1024).use { entrada.copyTo(it, 256 * 1024) } } } finally { apk.disconnect() }
                             check(versionApk(c, tmp) >= version) { "La publicación aún no está sincronizada" }
                             check(tmp.renameTo(f)) { "No se pudo guardar la actualización" }
                         } finally { tmp.delete(); descargando.set(false) }
