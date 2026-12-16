@@ -102,6 +102,9 @@ object Paleta {
                 }
             }
         val temas = listOf(
+            "Cacao" to listOf("30221F","3D2D28","513B33","E9B5A1","D99391","30221F","FFF5E9","EBD8C3","A8C8F0","9AD6AA","FF9B9B"),
+            "Canela" to listOf("281D19","392923","50372D","F1BC91","D9A17D","281D19","FFF5E9","E5C9B4","A8C8F0","9AD6AA","FF9B9B"),
+            "Rosa cálido" to listOf("302124","422D32","583B42","F2B9BA","D99391","302124","FFF5E9","EBD8C3","A8C8F0","9AD6AA","FF9B9B"),
             "Amatista" to listOf("171222","241B34","352847","C4A7FF","B69AF0","211631","F5EEFF","B7A8CC","9CB8FF","7CE0B0","FF879A"),
             "Océano" to listOf("0C1822","132737","20394C","80D8F5","8ECDE4","102331","EFFAFF","A4BDCC","79BAFF","75D9AC","FF879A"),
             "Marfil" to listOf("F6F1E8","FFFDF8","E9E1D4","805A36","805A36","FFFFFF","30271E","685C50","245FA4","237447","A52D40")
@@ -147,7 +150,7 @@ object Paleta {
             }
             e.apply()
             a.startActivity(
-                Intent(a, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                Intent(a, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             )
         }
         col.addView(Ui.boton(a, "Restaurar diseño original", false) { guardar(true) })
