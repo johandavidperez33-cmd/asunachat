@@ -457,6 +457,186 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     }
 
     private fun dp(n: Int) = Ui.dp(a, n)
+    private data class Anime(val nombre: String, val imagen: String, val ficha: String)
+
+    private fun abrirAnime() {
+        cerrarVideo()
+        val paquete = "io.kitsux.app"
+        val apk = "https://github.com/richtunic/Kitsu-X/releases/download/v1.1.1/Kitsu-X-v1.1.1-universal.apk"
+        val dialogo = android.app.Dialog(a, android.R.style.Theme_Material_NoActionBar)
+        val fondo = Ui.columna(a, 0).apply {
+            setBackgroundColor(0xFF101016.toInt())
+            setPadding(dp(14),dp(8),dp(14),dp(8))
+        }
+        fun kitsu(titulo: String = "") {
+            val inicio = a.packageManager.getLaunchIntentForPackage(paquete)
+            if (inicio == null) {
+                android.app.AlertDialog.Builder(a).setTitle("Instalar Kitsu-X")
+                    .setMessage("Se descargará el APK universal desde GitHub. Android pedirá confirmar la instalación. Configura una fuente en Kitsu-X y regresa para buscar el título.")
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Descargar") { _, _ ->
+                        runCatching { a.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(apk))) }
+                            .onFailure { Ui.aviso(a,"No se pudo abrir la descarga de GitHub") }
+                    }.show()
+                return
+            }
+            val destino = if (titulo.isBlank()) inicio else Intent(Intent.ACTION_SEARCH)
+                .setClassName(paquete, "eu.kanade.tachiyomi.ui.deeplink.anime.DeepLinkAnimeActivity")
+                .putExtra(android.app.SearchManager.QUERY, titulo)
+            runCatching { a.startActivity(destino) }.onFailure { Ui.aviso(a,"No se pudo abrir Kitsu-X. Comprueba tu versión.") }
+        }
+        val campo = Ui.campo(a,"Busca una serie o película").apply {
+            setSingleLine()
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+        }
+        val estadoAnime = Ui.texto(a,"",13f,Ui.GRIS).apply { setPadding(0,dp(6),0,dp(10)) }
+        val grid = GridView(a).apply {
+            numColumns = if (resources.configuration.screenWidthDp >= 600) 4 else 2
+            horizontalSpacing = dp(12)
+            verticalSpacing = dp(14)
+            isVerticalScrollBarEnabled = false
+        }
+        val series = mutableListOf<Anime>()
+        val adaptador = object : BaseAdapter() {
+            override fun getCount() = series.size
+            override fun getItem(position: Int) = series[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                val item = series[position]
+                return Ui.columna(a,0).apply {
+                    addView(ImageView(a).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        background = Ui.fondo(0xFF262632.toInt(),dp(14).toFloat())
+                        clipToOutline = true
+                        load(item.imagen) { crossfade(120) }
+                    },LayoutParams(-1,dp(205)))
+                    addView(Ui.texto(a,item.nombre,15f,android.graphics.Color.WHITE,true).apply {
+                        setPadding(0,dp(7),0,dp(2))
+                        maxLines = 2
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    })
+                    addView(Ui.texto(a,item.ficha,12f,0xFFB8B7CE.toInt()))
+                }
+            }
+        }
+        grid.adapter = adaptador
+        grid.setOnItemClickListener { _,_,pos,_ -> kitsu(series[pos].nombre) }
+        var turno = 0
+        var tarea: java.util.concurrent.Future<*>? = null
+        var paginaAnime = 0
+        var consultaAnime = ""
+        val mas = accion("Más") {}.apply { visibility = GONE }
+        fun consultar(pag: Int = 1) {
+            val q = if (pag == 1) campo.text.toString().trim() else consultaAnime
+            val id = ++turno
+            tarea?.cancel(true)
+            mas.visibility = GONE
+            if (pag == 1) {
+                consultaAnime = q
+                series.clear()
+                adaptador.notifyDataSetChanged()
+                grid.setSelection(0)
+            }
+            estadoAnime.text = "Cargando catálogo…"
+            a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                .hideSoftInputFromWindow(campo.windowToken,0)
+            campo.clearFocus()
+            tarea = ejecutor.submit {
+                val r = runCatching {
+                    val respuestaAni = runCatching {
+                        val conexion = java.net.URL("https://graphql.anilist.co").openConnection() as java.net.HttpURLConnection
+                        try {
+                            conexion.connectTimeout = 5500
+                            conexion.readTimeout = 8500
+                            conexion.requestMethod = "POST"
+                            conexion.setRequestProperty("Content-Type","application/json")
+                            conexion.doOutput = true
+                            val filtro = if (q.isBlank()) "" else "search:" + org.json.JSONObject.quote(q) + ","
+                            val gql = "{Page(page:$pag,perPage:20){pageInfo{hasNextPage} media(${filtro}type:ANIME,isAdult:false,sort:POPULARITY_DESC){title{romaji} coverImage{large} episodes seasonYear format}}}"
+                            conexion.outputStream.bufferedWriter().use { it.write(org.json.JSONObject().put("query",gql).toString()) }
+                            val pagina = org.json.JSONObject(conexion.inputStream.bufferedReader().use { it.readText() }).getJSONObject("data").getJSONObject("Page")
+                            val filas = pagina.getJSONArray("media")
+                            val items = (0 until filas.length()).mapNotNull { i ->
+                                val f = filas.optJSONObject(i) ?: return@mapNotNull null
+                                val nombre = f.getJSONObject("title").getString("romaji")
+                                val imagen = f.optJSONObject("coverImage")?.optString("large").orEmpty()
+                                val ep = f.optInt("episodes")
+                                val anio = f.optInt("seasonYear")
+                                val tipo = if (f.optString("format") == "MOVIE") "Película" else if (ep > 0) "$ep ep." else "Anime"
+                                Anime(nombre,imagen,if (anio > 0) "$tipo · $anio" else tipo)
+                            }
+                            items to pagina.getJSONObject("pageInfo").optBoolean("hasNextPage")
+                        } finally { conexion.disconnect() }
+                    }.getOrNull()
+                    if (respuestaAni != null) return@runCatching respuestaAni
+                    val ruta = if (q.isBlank()) "top/anime?filter=bypopularity" else "anime?q=" + android.net.Uri.encode(q)
+                    val c = java.net.URL("https://api.jikan.moe/v4/$ruta&sfw=true&limit=20&page=$pag").openConnection() as java.net.HttpURLConnection
+                    try {
+                        c.connectTimeout = 8000
+                        c.readTimeout = 14000
+                        val obj = org.json.JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+                        val datos = obj.getJSONArray("data")
+                        val items = (0 until datos.length()).mapNotNull { i ->
+                            val fila = datos.getJSONObject(i)
+                            val nombre = fila.optString("title").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                            val imagen = fila.optJSONObject("images")?.optJSONObject("jpg")?.optString("image_url").orEmpty()
+                            val episodios = fila.optInt("episodes")
+                            val anio = fila.optInt("year")
+                            val ficha = listOfNotNull(
+                                if (fila.optString("type") == "Movie") "Película" else if (episodios > 0) "$episodios ep." else "Anime",
+                                if (anio > 0) anio.toString() else null
+                            ).joinToString(" · ")
+                            Anime(nombre,imagen,ficha)
+                        }
+                        items to (obj.optJSONObject("pagination")?.optBoolean("has_next_page") == true)
+                    } finally { c.disconnect() }
+                }
+                a.runOnUiThread {
+                    if (turno != id || !dialogo.isShowing || a.isDestroyed) return@runOnUiThread
+                    val respuesta = r.getOrNull()
+                    if (respuesta == null) {
+                        estadoAnime.text = "Catálogo no disponible. Puedes buscar directamente en Kitsu-X."
+                        mas.visibility = if (pag > 1) VISIBLE else GONE
+                    } else {
+                        paginaAnime = pag
+                        series.addAll(respuesta.first)
+                        adaptador.notifyDataSetChanged()
+                        mas.visibility = if (respuesta.second) VISIBLE else GONE
+                        estadoAnime.text = when {
+                            series.isEmpty() -> "Sin coincidencias. Prueba otro nombre."
+                            q.isBlank() -> "Populares · Toca una portada para buscar en Kitsu-X"
+                            else -> "Resultados · Toca una portada para buscar en Kitsu-X"
+                        }
+                    }
+                }
+            }
+        }
+        mas.setOnClickListener { consultar(paginaAnime+1) }
+        campo.setOnEditorActionListener { _, action, _ ->
+            if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) { consultar(); true } else false
+        }
+        fondo.addView(Ui.fila(a).apply {
+            addView(Ui.texto(a,"Asuna Anime",22f,android.graphics.Color.WHITE,true), LayoutParams(0,-2,1f))
+            addView(accion("Cerrar") { dialogo.dismiss() })
+        })
+        fondo.addView(Ui.fila(a).apply {
+            addView(campo, LayoutParams(0,-2,1f))
+            addView(accion("Buscar",true) { consultar() })
+        })
+        fondo.addView(estadoAnime)
+        fondo.addView(grid,LayoutParams(-1,0,1f))
+        fondo.addView(Ui.fila(a).apply {
+            addView(accion("Kitsu-X") { kitsu(campo.text.toString().trim()) })
+            addView(mas)
+        })
+        fondo.addView(Ui.texto(a,"AniList y Jikan · Los episodios dependen de las fuentes configuradas en Kitsu-X.",12f,0xFFBCBACA.toInt()))
+        dialogo.setContentView(fondo)
+        dialogo.setOnDismissListener { turno++; tarea?.cancel(true) }
+        dialogo.show()
+        dialogo.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        consultar()
+    }
+
     private fun accion(t: String, activa: Boolean = false, click: () -> Unit) =
         Ui.texto(a, t, 14f, if (activa) Ui.NEGRO else Ui.TEXTO, true).apply {
             gravity = Gravity.CENTER
@@ -562,7 +742,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         }
         plataformas.removeAllViews()
         val web = key in listOf("TikTok", "YouTube")
-        for ((k, titulo) in listOf(Catalogos.MUSICA to "♫ Música", "TikTok" to "♫ TikTok", "YouTube" to "▶ YouTube")) {
+        for ((k, titulo) in listOf(Catalogos.MUSICA to "♫ Música", "TikTok" to "♫ TikTok", "YouTube" to "▶ YouTube", "Anime" to "Anime")) {
             val elegido = if (k == Catalogos.MUSICA) !web else key == k
             val acento = when(k) { "TikTok" -> 0xFF25F4EE.toInt(); "YouTube" -> 0xFFFF4141.toInt(); else -> Ui.ROSA }
             plataformas.addView(Ui.texto(a, titulo, 13f, if (elegido && k != Catalogos.MUSICA) acento else Ui.TEXTO, true).apply {
@@ -573,7 +753,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     cornerRadius = dp(14).toFloat()
                     if (elegido) setStroke(dp(1), acento)
                 }
-                setOnClickListener { seleccionar(k) }
+                setOnClickListener { if (k == "Anime") abrirAnime() else seleccionar(k) }
             }, LayoutParams(0, dp(48), 1f).apply { setMargins(dp(2), dp(6), dp(2), dp(6)) })
         }
         setPadding(dp(if (web) 4 else 14), 0, dp(if (web) 4 else 10), dp(if (web) 2 else 8))
