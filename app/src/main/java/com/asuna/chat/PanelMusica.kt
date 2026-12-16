@@ -116,17 +116,51 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private fun continuarVideo() {
         val web=vistaWeb ?: return
         web.post {
-            if (vistaWeb===web && !compacta && !pausada && web.isShown && !ServicioMusica.enLlamada)
+            if (vistaWeb===web && !plegado && !pausada && web.isShown && !ServicioMusica.enLlamada)
                 web.evaluateJavascript("if(window.repro && window.repro.playVideo) window.repro.playVideo()",null)
         }
     }
     var volverAMusica: (() -> Unit)?=null
     private val anteriores=mutableMapOf<View,Int>()
 
+    private var plegado=false
+    private var asa:View?=null
+    private var posX=0f
+    private var posY=0f
+    private fun ubicar(){
+        val zona=parent as? View ?: return
+        if(!compacta || panelVideo==null) {translationX=0f; translationY=0f; return}
+        translationX=posX.coerceIn((width+dp(12)-zona.width).coerceAtMost(0).toFloat(),0f)
+        translationY=posY.coerceIn(0f,(zona.height-height-dp(92)).coerceAtLeast(0).toFloat())
+    }
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun agarrar(v:View) {
+        var dx=0f
+        var dy=0f
+        var x0=0f
+        var y0=0f
+        v.setOnTouchListener { _,e ->
+            when(e.actionMasked){
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    x0=e.rawX; y0=e.rawY; dx=translationX; dy=translationY
+                    v.parent.requestDisallowInterceptTouchEvent(true)
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    posX=dx+e.rawX-x0; posY=dy+e.rawY-y0
+                    ubicar()
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    if(kotlin.math.abs(e.rawX-x0)+kotlin.math.abs(e.rawY-y0)<dp(6)) v.performClick()
+                }
+            }
+            true
+        }
+    }
     fun mostrarPestana(enMusica:Boolean) {
         val marco=panelVideo
         compacta=!enMusica
-        val lp=layoutParams as? LinearLayout.LayoutParams ?: return
+        if(enMusica) plegado=false
+        val lp=layoutParams as? FrameLayout.LayoutParams ?: return
         if(compacta && marco!=null) {
             for (i in 0 until childCount) {
                 val v=getChildAt(i)
@@ -135,25 +169,39 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     v.visibility=GONE
                 }
             }
-            lp.height=dp(62)
-            lp.weight=0f
-            lp.bottomMargin=0
+            setPadding(0,0,0,0)
+            lp.gravity=Gravity.TOP or Gravity.END
+            lp.width=if(plegado) dp(300) else dp(208)
+            lp.height=if(plegado) dp(52) else dp(244)
+            lp.setMargins(dp(6),dp(4),dp(6),0)
+            elevation=dp(5).toFloat()
         } else {
             anteriores.forEach { (v,vis) -> v.visibility=vis }
             anteriores.clear()
-            lp.height=0
-            lp.weight=1f
-            lp.bottomMargin=dp(84)
+            val yt=lista=="YouTube"
+            setPadding(dp(if(yt) 4 else 14),0,dp(if(yt) 4 else 10),dp(if(yt) 2 else 8))
+            lp.gravity=Gravity.TOP
+            lp.width=-1
+            lp.height=-1
+            lp.setMargins(0,0,0,dp(84))
+            elevation=0f
+            translationX=0f; translationY=0f
         }
         layoutParams=lp
-        if(compacta) vistaWeb?.evaluateJavascript("if(window.repro && window.repro.pauseVideo) window.repro.pauseVideo()",null)
+        if(plegado) vistaWeb?.evaluateJavascript("if(window.repro && window.repro.pauseVideo) window.repro.pauseVideo()",null)
         marco?.let {
             for(j in 0 until it.childCount) {
                 val v=it.getChildAt(j)
-                v.visibility=if((v===barraMini)==compacta) VISIBLE else GONE
+                val ver=when {
+                    !compacta -> v!==barraMini && v!==asa
+                    plegado -> v===barraMini
+                    else -> v===vistaWeb || v===asa
+                }
+                v.visibility=if(ver) VISIBLE else GONE
             }
         }
         visibility=if(enMusica || marco!=null) VISIBLE else GONE
+        post { ubicar() }
     }
 
     fun pausarWeb(){
@@ -184,6 +232,8 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         }
         vistaWeb=null
         barraMini=null
+        asa=null
+        plegado=false
         removeView(panel)
         mostrarPestana(!compacta)
         scroll.visibility = VISIBLE
@@ -207,6 +257,32 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(buscar.windowToken,0)
         val marco=LinearLayout(a).apply { orientation=VERTICAL }
         panelVideo=marco
+        val cabecera=Ui.fila(a).apply {
+            gravity=Gravity.CENTER_VERTICAL
+            background=Ui.fondo(Ui.PANEL2,dp(12).toFloat())
+            val mango=Ui.texto(a,"⠿  "+pista.titulo,12f,Ui.TEXTO,true).apply {
+                setSingleLine()
+                ellipsize=android.text.TextUtils.TruncateAt.END
+                gravity=Gravity.CENTER_VERTICAL
+                setPadding(dp(7),0,0,0)
+                contentDescription="Mover o ampliar reproductor"
+                setOnClickListener { volverAMusica?.invoke() }
+            }
+            agarrar(mango)
+            addView(mango,LayoutParams(0,-1,1f))
+            addView(Ui.texto(a,"−",22f,Ui.TEXTO).apply {
+                gravity=Gravity.CENTER
+                contentDescription="Pausar y reducir a barra"
+                setOnClickListener { plegado=true; mostrarPestana(false) }
+            },LayoutParams(dp(42),-1))
+            addView(Ui.texto(a,"×",21f,Ui.TEXTO).apply {
+                gravity=Gravity.CENTER
+                contentDescription="Cerrar"
+                setOnClickListener { cerrarVideo() }
+            },LayoutParams(dp(42),-1))
+        }
+        asa=cabecera
+        marco.addView(cabecera,LayoutParams(-1,dp(42)))
         val aviso=Ui.texto(a,"Buscando en YouTube…",13f,Ui.GRIS).apply { maxLines=2 }
         marco.addView(Ui.fila(a).apply {
             addView(aviso,LayoutParams(0,-2,1f))
@@ -253,11 +329,12 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 },LayoutParams(dp(40),dp(48)))
             }
             if(i>0) boton("❮","Anterior"){ volverAMusica?.invoke(); reproducir(cola,i-1) }
-            boton("▶","Ampliar y continuar"){ volverAMusica?.invoke(); continuarVideo() }
+            boton("▶","Continuar en ventana"){ plegado=false; mostrarPestana(false); continuarVideo() }
             if(i+1<cola.size) boton("❯","Siguiente"){ volverAMusica?.invoke(); reproducir(cola,i+1) }
             boton("×","Cerrar reproductor"){ cerrarVideo() }
             setOnClickListener { volverAMusica?.invoke() }
         }
+        agarrar(barra)
         barraMini=barra
         marco.addView(barra,LayoutParams(-1,dp(52)))
         scroll.visibility=GONE
@@ -301,7 +378,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                         when {
                             t=="YTlisto" -> { listo=true; aviso.text=pista.titulo; continuarVideo() }
                             t=="YTtocar" -> { listo=true; aviso.text="Toca ▶ en el video" }
-                            t=="YTfin" && i+1<cola.size -> v.post { if(panelVideo===marco && isShown && !pausada && !compacta) reproducir(cola,i+1) }
+                            t=="YTfin" && i+1<cola.size -> v.post { if(panelVideo===marco && isShown && !pausada && !plegado) reproducir(cola,i+1) }
                             t?.startsWith("YTerror")==true -> { listo=true; aviso.text="YouTube · Error "+t.removePrefix("YTerror").take(6)+" · Prueba Abrir YouTube" }
                         }
                     }
