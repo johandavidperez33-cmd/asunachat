@@ -180,6 +180,12 @@ class EspaciosActivity : Activity() {
         col.addView(c, LinearLayout.LayoutParams(-1, -2))
     }
 
+    /** Negro sobre colores claros, blanco sobre oscuros (para que el ícono siempre se vea). */
+    private fun contraste(c: Int): Int {
+        val l = 0.299 * android.graphics.Color.red(c) + 0.587 * android.graphics.Color.green(c) + 0.114 * android.graphics.Color.blue(c)
+        return if (l > 150) 0xFF111111.toInt() else android.graphics.Color.WHITE
+    }
+
     private fun titulo(t: String) {
         col.addView(
             Ui.texto(this, t, 19f, Ui.TEXTO, true).apply {
@@ -376,16 +382,33 @@ class EspaciosActivity : Activity() {
             if (tipo == "Red") col.getChildAt(col.childCount - 1).tag = "avisos-red"
             if (admin && tipo == "Difusión") {
                 (campo.parent as? android.view.ViewGroup)?.removeView(campo)
-                val fila = Ui.fila(this).apply {
+                // ✍️ Barra de escribir como la del chat: cápsula con + y cámara, y botón redondo de enviar con el color de la app
+                val fila = Ui.fila(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 8), Ui.dp(context, 6), Ui.dp(context, 8), Ui.dp(context, 10)) }
+                val capsula = Ui.fila(this).apply {
                     gravity = android.view.Gravity.CENTER_VERTICAL
-                    setPadding(Ui.dp(context, 8), Ui.dp(context, 6), Ui.dp(context, 8), Ui.dp(context, 8))
                     background = Ui.fondo(Ui.PANEL, Ui.dp(context, 26f))
+                    setPadding(Ui.dp(context, 4), 0, Ui.dp(context, 4), 0)
                 }
-                campo.hint = "Escribe algo"
-                fila.addView(Ui.boton(this, "＋", false) { abrirAdjuntos() }, LinearLayout.LayoutParams(Ui.dp(this,44), -2))
-                fila.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
-                fila.addView(Ui.boton(this, "📷", false) { elegirGaleria() }, LinearLayout.LayoutParams(Ui.dp(this,44), -2))
-                fila.addView(Ui.boton(this, "➤", true) { publicar() }, LinearLayout.LayoutParams(Ui.dp(this,48), Ui.dp(this,48)).apply { leftMargin = Ui.dp(this@EspaciosActivity, 4) })
+                fun icono(res: Int, desc: String, hacer: () -> Unit) = FrameLayout(this).apply {
+                    contentDescription = desc; isClickable = true
+                    background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), null, Ui.fondo(Ui.TEXTO, Ui.dp(context, 22f)))
+                    addView(Ui.icono(context, res, Ui.GRIS, 24), FrameLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24), android.view.Gravity.CENTER))
+                    setOnClickListener { hacer() }
+                }
+                campo.hint = "Mensaje"
+                campo.background = null
+                campo.setPadding(Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12))
+                campo.maxLines = 5
+                capsula.addView(icono(R.drawable.ic_mas, "Adjuntar") { abrirAdjuntos() }, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)))
+                capsula.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
+                capsula.addView(icono(R.drawable.ic_cam, "Foto o video") { elegirGaleria() }, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)))
+                fila.addView(capsula, LinearLayout.LayoutParams(0, -2, 1f))
+                fila.addView(FrameLayout(this).apply {
+                    contentDescription = "Publicar"; isClickable = true; elevation = Ui.dp(context, 3).toFloat()
+                    background = Ui.fondo(Ui.ROSA, Ui.dp(context, 25f))
+                    addView(Ui.icono(context, R.drawable.ic_enviar, contraste(Ui.ROSA), 22), FrameLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22), android.view.Gravity.CENTER))
+                    setOnClickListener { publicar() }
+                }, LinearLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 50)).apply { leftMargin = Ui.dp(this@EspaciosActivity, 6) })
                 pie.addView(fila)
             } else if (admin) {
                 col.addView(campo)
@@ -547,18 +570,21 @@ class EspaciosActivity : Activity() {
     private fun abrirAdjuntos() {
         val existente = pie.findViewWithTag<LinearLayout>("adjuntos-canal")
         if (existente != null) { pie.removeView(existente); return }
-        val panel = Ui.columna(this).apply { tag = "adjuntos-canal"; background = Ui.fondo(Ui.PANEL, Ui.dp(context, 24f)) }
+        val panel = Ui.columna(this).apply { tag = "adjuntos-canal"; background = Ui.fondo(Ui.PANEL, Ui.dp(context, 24f)); setPadding(Ui.dp(context, 8), Ui.dp(context, 10), Ui.dp(context, 8), Ui.dp(context, 6)) }
         val nombres = listOf("Cámara", "Galería", "Encuesta", "Cuestionario", "Pregunta")
-        val simbolos = listOf("📷", "▧", "☷", "🏆", "?")
-        val colores = listOf(0xffff367c.toInt(), 0xff168fff.toInt(), 0xffffbf47.toInt(), 0xff9875ff.toInt(), 0xff18b9b2.toInt())
-        for (inicio in listOf(0, 4)) {
+        val iconos = listOf(R.drawable.ic_cam, R.drawable.ic_img, R.drawable.ic_cuadricula, R.drawable.ic_estrella, R.drawable.ic_info)
+        run {
             val fila = Ui.fila(this)
-            for (i in inicio until inicio + 4) {
+            for (i in nombres.indices) {
                 val celda = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER; setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 10)) }
                 fila.addView(celda, LinearLayout.LayoutParams(0, -2, 1f))
                 if (i >= nombres.size) continue
-                celda.addView(Ui.texto(this, simbolos[i], 27f, colores[i], true).apply { gravity = android.view.Gravity.CENTER; background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 16f)) }, LinearLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 52)))
-                celda.addView(Ui.texto(this, nombres[i], 11f, Ui.GRIS).apply { gravity = android.view.Gravity.CENTER })
+                // Círculos con el color de la app (tema elegido)
+                celda.addView(FrameLayout(this).apply {
+                    background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(Ui.ROSA, Ui.ROSA_OSCURO)).apply { shape = android.graphics.drawable.GradientDrawable.OVAL }
+                    addView(Ui.icono(context, iconos[i], contraste(Ui.ROSA), 24), FrameLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24), android.view.Gravity.CENTER))
+                }, LinearLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 52)))
+                celda.addView(Ui.texto(this, nombres[i], 11f, Ui.TEXTO).apply { gravity = android.view.Gravity.CENTER; setPadding(0, Ui.dp(context, 6), 0, 0) })
                 celda.setOnClickListener {
                     pie.removeView(panel)
                     when (i) {
@@ -572,7 +598,9 @@ class EspaciosActivity : Activity() {
             }
             panel.addView(fila)
         }
-        pie.addView(panel, 0)
+        pie.addView(panel, 0, LinearLayout.LayoutParams(-1, -2).apply { setMargins(Ui.dp(this@EspaciosActivity, 10), 0, Ui.dp(this@EspaciosActivity, 10), Ui.dp(this@EspaciosActivity, 4)) })
+        panel.alpha = 0f; panel.translationY = Ui.dp(this, 20).toFloat()
+        panel.animate().alpha(1f).translationY(0f).setDuration(180).start()
     }
 
     private fun seleccionar(uri: Uri?) {
