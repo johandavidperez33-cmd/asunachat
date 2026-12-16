@@ -338,7 +338,7 @@ class MainActivity : Activity() {
     override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente) }
 
     private fun cargar() {
-        if (!Api.esLocal && !Api.hayRed()) { servidorCaido(); return }
+        if (!Api.esLocal && !Api.hayRed()) { reintento.removeCallbacks(reintentar); reintento.postDelayed(reintentar, 3000); return }
         cargarHistorias(); cargarChats(); cargarInstantaneas()
     }
     // 📦 Caché: si el servidor se apaga (al actualizarlo), se siguen viendo los chats y se reintenta solo
