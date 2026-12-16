@@ -97,16 +97,16 @@ class EstadoActivity : Activity() {
         Api.iniciar(this)
         if (grupo == null) { finish(); return }
         fondo = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        foto = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-        foto.background = Ui.fondo(Color.BLACK, Ui.dp(this, 48).toFloat())
+        foto = ImageView(this).apply { scaleType = if (mio) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP }
+        foto.background = Ui.fondo(Color.BLACK, Ui.dp(this, if (mio) 48 else 18).toFloat())
         foto.clipToOutline = true
-        fondo.addView(foto, FrameLayout.LayoutParams(-1, -1).apply { if (!mio) { topMargin = Ui.dp(this@EstadoActivity, 64); bottomMargin = Ui.dp(this@EstadoActivity, 280); leftMargin = Ui.dp(this@EstadoActivity, 12); rightMargin = Ui.dp(this@EstadoActivity, 12) } })
+        fondo.addView(foto, FrameLayout.LayoutParams(-1, -1).apply { if (!mio) { topMargin = Ui.dp(this@EstadoActivity, 48); bottomMargin = Ui.dp(this@EstadoActivity, 154); leftMargin = Ui.dp(this@EstadoActivity, 0); rightMargin = Ui.dp(this@EstadoActivity, 0) } })
         texto = Ui.texto(this, "", 28f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 28), 0, Ui.dp(context, 28), 0) }
         texto.breakStrategy=android.text.Layout.BREAK_STRATEGY_BALANCED
         texto.setLineSpacing(0f,1.1f)
         fondo.addView(texto, FrameLayout.LayoutParams(-1, -1).apply {
             topMargin=Ui.dp(this@EstadoActivity,72)
-            bottomMargin=Ui.dp(this@EstadoActivity,if(mio) 100 else 280)
+            bottomMargin=Ui.dp(this@EstadoActivity,if(mio) 100 else 154)
         })
         cargando = ProgressBar(this).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE); visibility = View.GONE }
         fondo.addView(cargando, FrameLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48), Gravity.CENTER))
@@ -129,7 +129,7 @@ class EstadoActivity : Activity() {
         quien.addView(nombres, LinearLayout.LayoutParams(0, -2, 1f))
         if (mio) quien.addView(Ui.texto(this, "🗑️", 20f).apply { setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), 0); setOnClickListener { borrar() } })
         quien.addView(Ui.texto(this, "✕", 22f, Color.WHITE).apply { setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 8), 0); setOnClickListener { finish() } })
-        if (mio) arriba.addView(quien) else { fondo.addView(quien, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@EstadoActivity, 218); leftMargin = Ui.dp(this@EstadoActivity, 16); rightMargin = Ui.dp(this@EstadoActivity, 16) }); arriba.addView(Ui.texto(this, "✕", 24f, Color.WHITE).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 8), 0, 0); setOnClickListener { finish() } }) }
+        if (mio) arriba.addView(quien) else { fondo.addView(quien, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@EstadoActivity, 106); leftMargin = Ui.dp(this@EstadoActivity, 16); rightMargin = Ui.dp(this@EstadoActivity, 16) }); arriba.addView(Ui.texto(this, "✕", 24f, Color.WHITE).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 8), 0, 0); setOnClickListener { finish() } }) }
         if (!mio) quien.addView(Ui.texto(this, "⋯", 24f, Color.WHITE).apply { setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0); setOnClickListener { val menu = android.widget.PopupMenu(this@EstadoActivity, this); for (i in 0 until abajo.childCount) { val item = abajo.getChildAt(i) as LinearLayout; menu.menu.add((item.getChildAt(1) as android.widget.TextView).text).setOnMenuItemClickListener { item.performClick(); true } }; menu.show() } })
         fondo.addView(arriba, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
@@ -225,7 +225,7 @@ class EstadoActivity : Activity() {
             }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { leftMargin = Ui.dp(this@EstadoActivity, 4) })
             col.addView(fila)
             extra = col
-            fondo.addView(extra, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@EstadoActivity, 16) })
+            fondo.addView(extra, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@EstadoActivity, 6) })
         }
 
         // Tocar a la izquierda = anterior, a la derecha = siguiente, mantener = pausa
