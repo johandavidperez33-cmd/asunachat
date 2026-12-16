@@ -90,20 +90,20 @@ class MainActivity : Activity() {
         val barra = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 10), Ui.dp(context, 8)) }
         barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { typeface = if (Build.VERSION.SDK_INT >= 28) android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, 600, false) else android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD); letterSpacing = -0.056f; maxLines = 1; setAutoSizeTextTypeUniformWithConfiguration(14,26,1,android.util.TypedValue.COMPLEX_UNIT_SP); setOnClickListener { toqueBoveda() } }, LinearLayout.LayoutParams(0, -2, 1f))
         barra.addView(FrameLayout(this).apply {
-            background = vidrio(Ui.dp(context, 20).toFloat())
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 20f))
             addView(Ui.icono(context, R.drawable.ic_asuna_browser, Ui.TEXTO, 24), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             contentDescription = "Asuna Browser"
             setOnClickListener { startActivity(Intent(this@MainActivity, AsunaBrowserActivity::class.java)) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
         // 👑 Panel del owner: solo se ve en la cuenta del creador
         botonOwner = FrameLayout(this).apply {
-            background = vidrio(Ui.dp(context, 20).toFloat()); visibility = if (Api.yo.optBoolean("creador")) View.VISIBLE else View.GONE
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 20f)); visibility = if (Api.yo.optBoolean("creador")) View.VISIBLE else View.GONE
             addView(Ui.texto(context, "👑", 18f).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             setOnClickListener { startActivity(Intent(this@MainActivity, PanelOwnerActivity::class.java)) }
         }
         barra.addView(botonOwner, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
         barra.addView(FrameLayout(this).apply {
-            background = vidrio(Ui.dp(context, 20).toFloat())
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 20f))
             addView(Ui.icono(context, R.drawable.ic_buscar, Color.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             setOnClickListener { BuscarActivity.chats = ultimosChats; startActivity(Intent(this@MainActivity, BuscarActivity::class.java)) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
