@@ -761,7 +761,7 @@ class MainActivity : Activity() {
             Triple(R.drawable.ic_chatburbuja, "Nota") { editarNota() }, Triple(R.drawable.ic_link, "Unirme") { unirse() })
         ops.forEachIndexed { i, (ic, nombre, hacer) ->
             val ang = Math.toRadians(-160.0 + i * (140.0 / (ops.size - 1)))   // arco encima del +
-            val x = cx + radio * Math.cos(ang).toFloat(); val y = minOf(cy + radio * Math.sin(ang).toFloat(), raiz.height - Ui.dp(this, 84) - tam / 2f)
+            val x = cx + radio * Math.cos(ang).toFloat(); val y = minOf(cy + radio * Math.sin(ang).toFloat() - Ui.dp(this, 24), raiz.height - Ui.dp(this, 96) - tam / 2f)
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = Ui.fondo(0xFFF2F2F2.toInt(), tam / 2f); elevation = 10f
                 addView(Ui.icono(context, ic, Ui.NEGRO, 20).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 20), Ui.dp(context, 20)) })
