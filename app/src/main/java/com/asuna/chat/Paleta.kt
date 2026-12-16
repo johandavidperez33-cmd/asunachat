@@ -112,34 +112,80 @@ object Paleta {
             "Océano" to listOf("0C1822","132737","20394C","80D8F5","8ECDE4","102331","EFFAFF","A4BDCC","79BAFF","75D9AC","FF879A"),
             "Marfil" to listOf("F6F1E8","FFFDF8","E9E1D4","805A36","805A36","FFFFFF","30271E","685C50","245FA4","237447","A52D40")
         )
-        val tarjetas = Ui.columna(a, 0)
-        val opciones = mutableListOf<LinearLayout>()
-        temas.forEach { (nombre, colores) ->
-            val tarjeta = Ui.columna(a, 10)
-            tarjeta.background = Ui.fondo(Ui.PANEL2, Ui.dp(a, 16f))
-            tarjeta.addView(Ui.texto(a, nombre, 15f, Ui.TEXTO, true))
-            val muestras = Ui.fila(a)
-            listOf(0, 1, 2, 3, 4, 6).forEach { k ->
-                muestras.addView(android.view.View(a).apply {
-                    background = Ui.fondo(Color.parseColor("#" + colores[k]), Ui.dp(a, 8f))
-                }, LinearLayout.LayoutParams(0, Ui.dp(a, 32), 1f).apply { marginEnd = Ui.dp(a, 4) })
+        val familias = listOf("Cálidos" to 24f, "Tierra" to 42f, "Románticos" to 345f, "Pastel" to 285f, "Bosque" to 135f, "Océano" to 205f, "Elegantes" to 260f)
+        fun hex(h: Float, s: Float, v: Float): String =
+            String.format("%06X", Color.HSVToColor(floatArrayOf((h + 360f) % 360f, s, v)) and 0xFFFFFF)
+        val catalogo = temas.map { Triple("Originales", it.first, it.second) } + familias.flatMap { (familia, base) ->
+            (0 until 80).map { n ->
+                val h = base + (n % 10 - 5) * 3f
+                val claro = n >= 40
+                val s = 0.18f + (n / 10 % 4) * 0.12f
+                val fondo = hex(h, s * 0.55f, if (claro) 0.97f else 0.14f)
+                val panel = hex(h, s * 0.48f, if (claro) 1f else 0.21f)
+                val panel2 = hex(h, s * 0.60f, if (claro) 0.89f else 0.30f)
+                val acento = hex(h, if (claro) 0.70f else s, if (claro) 0.43f else 0.96f)
+                Triple(familia, "$familia %02d".format(n + 1), listOf(fondo, panel, panel2, acento, acento,
+                    if (claro) "FFFFFF" else "20191A", if (claro) "30251F" else "FFF5ED",
+                    if (claro) "60554F" else "D9C9BF", if (claro) "245FA4" else "A8C8F0",
+                    if (claro) "237447" else "9AD6AA", if (claro) "A52D40" else "FF9B9B"))
             }
-            tarjeta.addView(muestras)
-            tarjeta.isClickable = true
-            tarjeta.contentDescription = "Elegir tema " + nombre
-            tarjeta.setOnClickListener {
-                colores.forEachIndexed { i, hex -> valores[i] = Color.parseColor("#" + hex) }
-                opciones.forEach { it.background = Ui.fondo(Ui.PANEL2, Ui.dp(a, 16f)) }
-                tarjeta.background = Ui.fondo(Ui.PANEL2, Ui.dp(a, 16f)).apply { setStroke(Ui.dp(a, 2), Ui.ROSA) }
-                val i = selector.selectedItemPosition.coerceAtLeast(0)
-                barras.forEachIndexed { k, b -> b.progress = (valores[i] shr (16 - 8 * k)) and 255 }
-                pintar(i)
-            }
-            opciones.add(tarjeta)
-            tarjetas.addView(tarjeta, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(a, 8) })
         }
-        col.addView(Ui.texto(a, "Elige tu tema", 17f, Ui.TEXTO, true), 0)
-        col.addView(tarjetas, 1)
+        val categoria = Spinner(a)
+        categoria.adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, listOf("Todos", "Originales") + familias.map { it.first })
+        val buscar = EditText(a).apply { hint = "Buscar tema"; setSingleLine(); setTextColor(Ui.TEXTO); setHintTextColor(Ui.GRIS) }
+        val tarjetas = Ui.columna(a, 0)
+        val pagina = Ui.fila(a)
+        val contador = Ui.texto(a, "", 13f, Ui.GRIS)
+        var actual = 0
+        var elegido = ""
+        fun listar() {
+            val filtro = buscar.text.toString().trim()
+            val cat = categoria.selectedItem?.toString() ?: "Todos"
+            val lista = catalogo.filter { (f, n, _) -> (cat == "Todos" || cat == f) && n.contains(filtro, true) }
+            actual = actual.coerceIn(0, maxOf(0, (lista.size - 1) / 12))
+            contador.text = "${lista.size} temas · Página ${actual + 1} de ${maxOf(1, (lista.size + 11) / 12)}"
+            tarjetas.removeAllViews()
+            lista.drop(actual * 12).take(12).forEach { (_, nombre, colores) ->
+                val tarjeta = Ui.columna(a, 10)
+                tarjeta.background = Ui.fondo(Ui.PANEL2, Ui.dp(a, 16f)).apply { if (elegido == nombre) setStroke(Ui.dp(a, 2), Ui.ROSA) }
+                tarjeta.addView(Ui.texto(a, nombre, 15f, Ui.TEXTO, true))
+                val muestras = Ui.fila(a)
+                listOf(0, 1, 2, 3, 4, 6).forEach { k ->
+                    muestras.addView(android.view.View(a).apply {
+                        background = Ui.fondo(Color.parseColor("#" + colores[k]), Ui.dp(a, 8f))
+                    }, LinearLayout.LayoutParams(0, Ui.dp(a, 28), 1f).apply { marginEnd = Ui.dp(a, 4) })
+                }
+                tarjeta.addView(muestras)
+                tarjeta.contentDescription = "Elegir tema " + nombre
+                tarjeta.setOnClickListener {
+                    elegido = nombre
+                    colores.forEachIndexed { i, h -> valores[i] = Color.parseColor("#" + h) }
+                    val i = selector.selectedItemPosition.coerceAtLeast(0)
+                    barras.forEachIndexed { k, b -> b.progress = (valores[i] shr (16 - 8 * k)) and 255 }
+                    pintar(i)
+                    listar()
+                }
+                tarjetas.addView(tarjeta, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(a, 8) })
+            }
+        }
+        pagina.addView(Ui.boton(a, "Anterior", false) { actual--; listar() }, LinearLayout.LayoutParams(0, -2, 1f))
+        pagina.addView(Ui.boton(a, "Siguiente", false) { actual++; listar() }, LinearLayout.LayoutParams(0, -2, 1f))
+        categoria.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+            override fun onItemSelected(p: AdapterView<*>?, v: android.view.View?, i: Int, id: Long) { actual = 0; listar() }
+        }
+        buscar.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { actual = 0; listar() }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+        col.addView(Ui.texto(a, "569 temas de Asuna", 17f, Ui.TEXTO, true), 0)
+        col.addView(categoria, 1)
+        col.addView(buscar, 2)
+        col.addView(contador, 3)
+        col.addView(tarjetas, 4)
+        col.addView(pagina, 5)
+        listar()
         barras.forEach { b ->
             b.setOnSeekBarChangeListener(
                 object : SeekBar.OnSeekBarChangeListener {
