@@ -92,7 +92,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 val nuevas = r.getOrNull().orEmpty().filter { p -> red.none { it.url == p.url } }
                 red.addAll(nuevas)
                 pagina = n
-                hayMas = fuente != "YouTube" && nuevas.isNotEmpty() && (fuente == Catalogos.RADIO || (consulta.isBlank() && n < 4))
+                hayMas = fuente != "YouTube" && nuevas.isNotEmpty() && ((consulta.isBlank() && n < 4))
                 estado = when {
                     r.isFailure -> "No se pudo consultar $fuente"
                     nuevas.isEmpty() && n == 0 -> "Sin coincidencias en $fuente. Prueba otro título o artista."
@@ -272,7 +272,6 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         lista = key
         buscar.hint = when (key) {
             "YouTube" -> "Buscar videos o pegar enlace"
-            Catalogos.RADIO -> "Buscar emisora"
             else -> "Canción, artista o álbum"
         }
         plataformas.removeAllViews()
@@ -294,7 +293,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         setPadding(dp(if (web) 4 else 14), 0, dp(if (web) 4 else 10), dp(if (web) 2 else 8))
         filaFiltros.visibility = if (web) GONE else VISIBLE
         filtros.removeAllViews()
-        for (k in listOf(Catalogos.MUSICA, "fav", "local", Catalogos.RADIO) + listas()) {
+        for (k in listOf(Catalogos.MUSICA, "fav", "local") + listas()) {
             val nombre = when (k) {
                 Catalogos.MUSICA -> "Explorar"
                 "" -> "Explorar"
@@ -475,7 +474,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 }
             }
 
-    private fun creditos() = Ui.texto(a, "NewPipeExtractor · Radio Browser\nIncompetech · Kevin MacLeod · CC BY 4.0", 12f, Ui.GRIS).apply {
+    private fun creditos() = Ui.texto(a, "NewPipeExtractor", 12f, Ui.GRIS).apply {
             setPadding(0, dp(15), 0, dp(20))
             setOnClickListener { Ui.aviso(a, "https://creativecommons.org/licenses/by/4.0/") }
         }
