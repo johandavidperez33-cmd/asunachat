@@ -361,8 +361,9 @@ class EspaciosActivity : Activity() {
                 (campo.parent as? android.view.ViewGroup)?.removeView(campo)
                 val fila = Ui.fila(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
                 campo.hint = "Escribe algo"
+                fila.addView(Ui.boton(this, "＋", false) { abrirAdjuntos() }, LinearLayout.LayoutParams(Ui.dp(this,44), -2))
                 fila.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
-                fila.addView(Ui.boton(this, "＋", false) { adjuntar.performClick() }, LinearLayout.LayoutParams(Ui.dp(this,48), -2))
+                fila.addView(Ui.boton(this, "📷", false) { elegirGaleria() }, LinearLayout.LayoutParams(Ui.dp(this,44), -2))
                 fila.addView(Ui.boton(this, "➤", true) { publicar() }, LinearLayout.LayoutParams(Ui.dp(this,48), -2))
                 pie.addView(fila)
             } else if (admin) {
@@ -452,6 +453,38 @@ class EspaciosActivity : Activity() {
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
         if (req == 17 && res == RESULT_OK) seleccionar(data?.data)
+    }
+
+    private fun elegirGaleria() {
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")), 17)
+    }
+
+    private fun abrirAdjuntos() {
+        val existente = pie.findViewWithTag<LinearLayout>("adjuntos-canal")
+        if (existente != null) { pie.removeView(existente); return }
+        val panel = Ui.columna(this).apply { tag = "adjuntos-canal"; background = Ui.fondo(Ui.PANEL, Ui.dp(context, 24f)) }
+        val nombres = listOf("Cámara", "Galería", "Encuesta", "Cuestionario", "Pregunta")
+        val simbolos = listOf("📷", "▧", "☷", "🏆", "?")
+        val colores = listOf(0xffff367c.toInt(), 0xff168fff.toInt(), 0xffffbf47.toInt(), 0xff9875ff.toInt(), 0xff18b9b2.toInt())
+        for (inicio in listOf(0, 4)) {
+            val fila = Ui.fila(this)
+            for (i in inicio until inicio + 4) {
+                val celda = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER; setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 10)) }
+                fila.addView(celda, LinearLayout.LayoutParams(0, -2, 1f))
+                if (i >= nombres.size) continue
+                celda.addView(Ui.texto(this, simbolos[i], 27f, colores[i], true).apply { gravity = android.view.Gravity.CENTER; background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 16f)) }, LinearLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 52)))
+                celda.addView(Ui.texto(this, nombres[i], 11f, Ui.GRIS).apply { gravity = android.view.Gravity.CENTER })
+                celda.setOnClickListener {
+                    pie.removeView(panel)
+                    when (i) {
+                        0, 1 -> elegirGaleria()
+                        else -> Ui.pedirTexto(this, nombres[i], "Escribe la pregunta") { campo.setText(nombres[i] + ": " + it) }
+                    }
+                }
+            }
+            panel.addView(fila)
+        }
+        pie.addView(panel, 0)
     }
 
     private fun seleccionar(uri: Uri?) {
