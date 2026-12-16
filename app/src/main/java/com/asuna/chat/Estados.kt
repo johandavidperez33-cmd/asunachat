@@ -168,38 +168,61 @@ class EstadoActivity : Activity() {
             fondo.addView(extra, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = Ui.dp(this@EstadoActivity, 86) })
         } else {
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), 0) }
-            val emojis = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
-            for (grupoEm in listOf(listOf("😂", "❤️", "+"), listOf("😍", "🦌"))) {
-                val filaEm = LinearLayout(this).apply { gravity = Gravity.CENTER }
-                for (em in grupoEm) filaEm.addView(Ui.texto(this, em, 25f, Color.WHITE).apply {
+            val emojis = LinearLayout(this).apply {
+                gravity = Gravity.CENTER
+                background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 28).toFloat()).apply { setStroke(Ui.dp(context, 1), Ui.GRIS) }
+                setPadding(Ui.dp(context, 4), Ui.dp(context, 3), Ui.dp(context, 4), Ui.dp(context, 3))
+            }
+            for (em in listOf("❤️", "😍", "😂", "😮", "😢", "🔥", "＋")) {
+                emojis.addView(Ui.texto(this, em, 22f, Color.WHITE).apply {
                     gravity = Gravity.CENTER
-                    background = Ui.fondo(0xFF29292F.toInt(), Ui.dp(context, 28).toFloat())
+                    contentDescription = if (em == "＋") "Más reacciones" else em
                     setOnClickListener { v ->
-                        if (em == "+") {
+                        if (em == "＋") {
                             pausa = true
-                            val opciones = arrayOf("❤️","😂","😍","😮","😢","🙏","👏","🔥","🥰","👍","💯","✨")
-                            android.app.AlertDialog.Builder(this@EstadoActivity).setItems(opciones) { _, i -> reaccionar(opciones[i]) }.setOnDismissListener { pausa = false }.show()
-                        } else { reaccionar(em); v.animate().scaleX(1.18f).scaleY(1.18f).setDuration(120).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(120).start() }.start() }
+                            val opciones = arrayOf("🥰","👏","💜","🫶","🥺","😎","💯","✨","🤣","🙌","😘","🤍")
+                            val cuadrilla = android.widget.GridLayout(this@EstadoActivity).apply { columnCount = 4 }
+                            val dialogo = AlertDialog.Builder(this@EstadoActivity).setTitle("Reaccionar").setView(cuadrilla).create()
+                            for (op in opciones) cuadrilla.addView(Ui.texto(this@EstadoActivity, op, 28f).apply {
+                                gravity = Gravity.CENTER
+                                setPadding(Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12))
+                                setOnClickListener { reaccionar(op); dialogo.dismiss() }
+                            }, android.widget.GridLayout.LayoutParams().apply { width = 0; columnSpec = android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f) })
+                            dialogo.setOnDismissListener { pausa = false }
+                            dialogo.show()
+                        } else {
+                            reaccionar(em)
+                            v.animate().scaleX(1.2f).scaleY(1.2f).setDuration(120).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(120).start() }.start()
+                        }
                     }
-                }, LinearLayout.LayoutParams(Ui.dp(this, 54), Ui.dp(this, 54)).apply { setMargins(Ui.dp(this@EstadoActivity, 6), Ui.dp(this@EstadoActivity, 4), Ui.dp(this@EstadoActivity, 6), Ui.dp(this@EstadoActivity, 4)) })
-                emojis.addView(filaEm)
+                }, LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f))
             }
             col.addView(emojis)
             val fila = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 6), 0, 0) }
             val campo = android.widget.EditText(this).apply {
-                hint = "Responde a ${u.optString("nombre")}…"; setHintTextColor(0xAAFFFFFF.toInt()); setTextColor(Color.WHITE); textSize = 15f; maxLines = 3
-                background = Ui.fondo(0x44000000, Ui.dp(context, 24).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x88FFFFFF.toInt()) }
+                hint = "Responder…"; setHintTextColor(0xAAFFFFFF.toInt()); setTextColor(Color.WHITE); textSize = 15f; maxLines = 3
+                background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 24).toFloat())
                 setPadding(Ui.dp(context, 18), Ui.dp(context, 10), Ui.dp(context, 18), Ui.dp(context, 10))
                 setOnFocusChangeListener { _, f -> pausa = f }
             }
+            fun botonEstado(icono: Int, nombre: String, accion: () -> Unit) {
+                fila.addView(FrameLayout(this).apply {
+                    contentDescription = nombre
+                    background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 22).toFloat())
+                    addView(Ui.icono(context, icono, Ui.ROSA, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                    setOnClickListener { accion() }
+                }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@EstadoActivity, 4) })
+            }
+            botonEstado(R.drawable.ic_descargar, "Descargar estado") { abajo.getChildAt(0).performClick() }
+            botonEstado(R.drawable.ic_reenviar, "Reenviar estado") { reenviar() }
             campoResp = campo
             fila.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
             fila.addView(FrameLayout(this).apply {
-                background = Ui.fondo(Color.WHITE, Ui.dp(context, 22).toFloat())
-                addView(Ui.icono(context, R.drawable.ic_enviar, Ui.NEGRO, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 22).toFloat())
+                addView(Ui.icono(context, R.drawable.ic_enviar, Ui.ROSA, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
                 setOnClickListener { val t = campo.text.toString().trim(); if (t.isNotEmpty()) { campo.setText(""); responder(t); campo.clearFocus()
                     (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(campo.windowToken, 0) } }
-            }, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply { leftMargin = Ui.dp(this@EstadoActivity, 8) })
+            }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { leftMargin = Ui.dp(this@EstadoActivity, 4) })
             col.addView(fila)
             extra = col
             fondo.addView(extra, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@EstadoActivity, 16) })
