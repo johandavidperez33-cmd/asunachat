@@ -102,6 +102,9 @@ object Paleta {
                 }
             }
         val temas = listOf(
+            "Durazno" to listOf("33231F","432F29","593E34","FFD0B5","E8AA91","33231F","FFF5EB","EAC9B7","A8C8F0","9AD6AA","FF9B9B"),
+            "Caramelo" to listOf("30241B","423125","594332","F0C58E","D6AC78","30241B","FFF5E9","EBD8C3","A8C8F0","9AD6AA","FF9B9B"),
+            "Vino rosado" to listOf("302025","412A33","573744","F1B6C5","D99BAE","302025","FFF0F3","E9C5D0","A8C8F0","9AD6AA","FF9B9B"),
             "Cacao" to listOf("30221F","3D2D28","513B33","E9B5A1","D99391","30221F","FFF5E9","EBD8C3","A8C8F0","9AD6AA","FF9B9B"),
             "Canela" to listOf("281D19","392923","50372D","F1BC91","D9A17D","281D19","FFF5E9","E5C9B4","A8C8F0","9AD6AA","FF9B9B"),
             "Rosa cálido" to listOf("302124","422D32","583B42","F2B9BA","D99391","302124","FFF5E9","EBD8C3","A8C8F0","9AD6AA","FF9B9B"),
@@ -109,17 +112,34 @@ object Paleta {
             "Océano" to listOf("0C1822","132737","20394C","80D8F5","8ECDE4","102331","EFFAFF","A4BDCC","79BAFF","75D9AC","FF879A"),
             "Marfil" to listOf("F6F1E8","FFFDF8","E9E1D4","805A36","805A36","FFFFFF","30271E","685C50","245FA4","237447","A52D40")
         )
-        val filaTemas = Ui.fila(a)
+        val tarjetas = Ui.columna(a, 0)
+        val opciones = mutableListOf<LinearLayout>()
         temas.forEach { (nombre, colores) ->
-            filaTemas.addView(Ui.boton(a, nombre, false) {
+            val tarjeta = Ui.columna(a, 10)
+            tarjeta.background = Ui.fondo(Ui.PANEL2, Ui.dp(a, 16f))
+            tarjeta.addView(Ui.texto(a, nombre, 15f, Ui.TEXTO, true))
+            val muestras = Ui.fila(a)
+            listOf(0, 1, 2, 3, 4, 6).forEach { k ->
+                muestras.addView(android.view.View(a).apply {
+                    background = Ui.fondo(Color.parseColor("#" + colores[k]), Ui.dp(a, 8f))
+                }, LinearLayout.LayoutParams(0, Ui.dp(a, 32), 1f).apply { marginEnd = Ui.dp(a, 4) })
+            }
+            tarjeta.addView(muestras)
+            tarjeta.isClickable = true
+            tarjeta.contentDescription = "Elegir tema " + nombre
+            tarjeta.setOnClickListener {
                 colores.forEachIndexed { i, hex -> valores[i] = Color.parseColor("#" + hex) }
+                opciones.forEach { it.background = Ui.fondo(Ui.PANEL2, Ui.dp(a, 16f)) }
+                tarjeta.background = Ui.fondo(Ui.PANEL2, Ui.dp(a, 16f)).apply { setStroke(Ui.dp(a, 2), Ui.ROSA) }
                 val i = selector.selectedItemPosition.coerceAtLeast(0)
                 barras.forEachIndexed { k, b -> b.progress = (valores[i] shr (16 - 8 * k)) and 255 }
                 pintar(i)
-            })
+            }
+            opciones.add(tarjeta)
+            tarjetas.addView(tarjeta, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(a, 8) })
         }
-        col.addView(Ui.texto(a, "Temas premium", 16f, Ui.TEXTO, true), 0)
-        col.addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(filaTemas) }, 1)
+        col.addView(Ui.texto(a, "Elige tu tema", 17f, Ui.TEXTO, true), 0)
+        col.addView(tarjetas, 1)
         barras.forEach { b ->
             b.setOnSeekBarChangeListener(
                 object : SeekBar.OnSeekBarChangeListener {
