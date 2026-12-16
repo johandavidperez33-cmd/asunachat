@@ -112,7 +112,14 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private var tareaVideo: java.util.concurrent.Future<*>? = null
     private var compacta=false
     private var pausada=false
-    private var ampliar: View?=null
+    private var barraMini: View?=null
+    private fun continuarVideo() {
+        val web=vistaWeb ?: return
+        web.post {
+            if (vistaWeb===web && !compacta && !pausada && web.isShown && !ServicioMusica.enLlamada)
+                web.evaluateJavascript("if(window.repro && window.repro.playVideo) window.repro.playVideo()",null)
+        }
+    }
     var volverAMusica: (() -> Unit)?=null
     private val anteriores=mutableMapOf<View,Int>()
 
@@ -128,7 +135,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     v.visibility=GONE
                 }
             }
-            lp.height=dp(270)
+            lp.height=dp(62)
             lp.weight=0f
             lp.bottomMargin=0
         } else {
@@ -139,8 +146,13 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             lp.bottomMargin=dp(84)
         }
         layoutParams=lp
-        ampliar?.visibility=if(compacta) VISIBLE else GONE
-        marco?.let { it.getChildAt(it.childCount-1)?.visibility=if(compacta) GONE else VISIBLE }
+        if(compacta) vistaWeb?.evaluateJavascript("if(window.repro && window.repro.pauseVideo) window.repro.pauseVideo()",null)
+        marco?.let {
+            for(j in 0 until it.childCount) {
+                val v=it.getChildAt(j)
+                v.visibility=if((v===barraMini)==compacta) VISIBLE else GONE
+            }
+        }
         visibility=if(enMusica || marco!=null) VISIBLE else GONE
     }
 
@@ -171,7 +183,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             it.destroy()
         }
         vistaWeb=null
-        ampliar=null
+        barraMini=null
         removeView(panel)
         mostrarPestana(!compacta)
         scroll.visibility = VISIBLE
@@ -198,9 +210,6 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         val aviso=Ui.texto(a,"Buscando en YouTube…",13f,Ui.GRIS).apply { maxLines=2 }
         marco.addView(Ui.fila(a).apply {
             addView(aviso,LayoutParams(0,-2,1f))
-            val expandir=accion("Ampliar"){ volverAMusica?.invoke() }
-            ampliar=expandir
-            addView(expandir)
             addView(accion("Cerrar"){ cerrarVideo() })
         })
         val web=runCatching { android.webkit.WebView(a) }.getOrNull()
@@ -218,6 +227,39 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             },LayoutParams(0,-2,1f))
             if(i<cola.lastIndex) addView(accion("▶"){ reproducir(cola,i+1) })
         })
+        val portada=ImageView(a).apply {
+            scaleType=ImageView.ScaleType.CENTER_CROP
+            background=Ui.fondo(Ui.PANEL,dp(10).toFloat())
+            clipToOutline=true
+            setImageResource(android.R.drawable.ic_media_play)
+        }
+        val barra=Ui.fila(a).apply {
+            gravity=Gravity.CENTER_VERTICAL
+            background=Ui.fondo(Ui.PANEL2,dp(16).toFloat())
+            addView(portada,LayoutParams(dp(38),dp(38)).apply { setMargins(dp(7),0,dp(8),0) })
+            addView(Ui.columna(a,0).apply {
+                addView(Ui.texto(a,pista.titulo,13f,Ui.TEXTO,true).apply {
+                    setSingleLine(); ellipsize=android.text.TextUtils.TruncateAt.END
+                })
+                addView(Ui.texto(a,pista.artista.ifBlank { "YouTube" },11f,Ui.GRIS).apply {
+                    setSingleLine(); ellipsize=android.text.TextUtils.TruncateAt.END
+                })
+            }, LayoutParams(0,-2,1f))
+            fun boton(icono:String,desc:String,click:()->Unit) {
+                addView(Ui.texto(a,icono,18f,Ui.TEXTO).apply {
+                    gravity=Gravity.CENTER
+                    contentDescription=desc
+                    setOnClickListener { click() }
+                },LayoutParams(dp(40),dp(48)))
+            }
+            if(i>0) boton("❮","Anterior"){ volverAMusica?.invoke(); reproducir(cola,i-1) }
+            boton("▶","Ampliar y continuar"){ volverAMusica?.invoke(); continuarVideo() }
+            if(i+1<cola.size) boton("❯","Siguiente"){ volverAMusica?.invoke(); reproducir(cola,i+1) }
+            boton("×","Cerrar reproductor"){ cerrarVideo() }
+            setOnClickListener { volverAMusica?.invoke() }
+        }
+        barraMini=barra
+        marco.addView(barra,LayoutParams(-1,dp(52)))
         scroll.visibility=GONE
         addView(marco,LayoutParams(-1,0,1f))
         mostrarPestana(!compacta)
@@ -232,6 +274,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     aviso.text=if(r.isFailure) "Falló la búsqueda en YouTube" else "Sin coincidencias en YouTube"
                     return@runOnUiThread
                 }
+                portada.load("https://i.ytimg.com/vi/$id/mqdefault.jpg") { error(android.R.drawable.ic_media_play) }
                 enlace="https://www.youtube.com/watch?v=$id"
                 val origen="https://"+a.packageName
                 aviso.text="Cargando reproductor de YouTube…"
@@ -256,9 +299,9 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     override fun onReceivedTitle(v:android.webkit.WebView,t:String?) {
                         if(panelVideo!==marco) return
                         when {
-                            t=="YTlisto" -> { listo=true; aviso.text=pista.titulo }
+                            t=="YTlisto" -> { listo=true; aviso.text=pista.titulo; continuarVideo() }
                             t=="YTtocar" -> { listo=true; aviso.text="Toca ▶ en el video" }
-                            t=="YTfin" && i+1<cola.size -> v.post { if(panelVideo===marco && isShown && !pausada) reproducir(cola,i+1) }
+                            t=="YTfin" && i+1<cola.size -> v.post { if(panelVideo===marco && isShown && !pausada && !compacta) reproducir(cola,i+1) }
                             t?.startsWith("YTerror")==true -> { listo=true; aviso.text="YouTube · Error "+t.removePrefix("YTerror").take(6)+" · Prueba Abrir YouTube" }
                         }
                     }
@@ -269,7 +312,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     <body><div id="player"></div><script>
                     function onYouTubeIframeAPIReady(){
                        window.repro=new YT.Player('player',{videoId:'$id',playerVars:{origin:'$origen',playsinline:1,controls:1},
-                         events:{onReady:function(e){document.title='YTlisto';if(!window.enPausa)e.target.playVideo()},
+                         events:{onReady:function(e){document.title='YTlisto'},
                          onAutoplayBlocked:function(){document.title='YTtocar'},
                          onError:function(e){document.title='YTerror'+e.data},
                          onStateChange:function(e){if(e.data===0)document.title='YTfin'}}})}
@@ -464,7 +507,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                             addView(Ui.texto(a,pista.titulo,15f,Ui.TEXTO,true).apply { maxLines = 2 })
                             addView(Ui.texto(a,pista.artista,13f,Ui.GRIS).apply { maxLines = 1 })
                         },LayoutParams(0,-2,1f))
-                        setOnClickListener { youtube(id) }
+                        setOnClickListener { reproducir(listOf(Pista("asuna-music://video/$id",pista.titulo,pista.artista,"Video")),0) }
                     }
                 }
             }
