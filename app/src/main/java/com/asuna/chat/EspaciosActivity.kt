@@ -404,6 +404,25 @@ class EspaciosActivity : Activity() {
             Ui.margen(tarjeta, this, arriba = 16)
             tarjeta.addView(Ui.texto(this, Ui.haceCuanto(p.getLong("creado")), 12f, Ui.GRIS))
             tarjeta.addView(Ui.texto(this, p.getString("texto"), 17f))
+            p.optJSONObject("encuesta")?.let { encuesta ->
+                val opciones = encuesta.getJSONArray("opciones")
+                val votos = encuesta.filas("votos")
+                val total = votos.sumOf { it.optInt("n") }
+                val mia = encuesta.optInt("mia", -1)
+                val quiz = encuesta.optBoolean("cuestionario")
+                tarjeta.addView(Ui.texto(this, if (quiz) "Cuestionario" else "Encuesta", 13f, Ui.ROSA, true))
+                for (i in 0 until opciones.length()) {
+                    val cantidad = votos.find { it.optInt("opcion") == i }?.optInt("n") ?: 0
+                    val porcentaje = if (total == 0) 0 else cantidad * 100 / total
+                    val marca = if (mia == i) "● " else "○ "
+                    val acierto = if (quiz && encuesta.optInt("correcta", -1) == i) " ✓" else ""
+                    tarjeta.addView(Ui.boton(this, marca + opciones.getString(i) + acierto + " · " + porcentaje + "%", false) {
+                        if (!quiz || mia < 0) ejecutar("votarCanal", "post" to p.getInt("id"), "opcion" to i)
+                    })
+                    tarjeta.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; progress = porcentaje })
+                }
+                tarjeta.addView(Ui.texto(this, "$total votos", 12f, Ui.GRIS))
+            }
             if (p.optBoolean("pregunta")) {
                 tarjeta.addView(Ui.texto(this, "Pregunta del canal", 13f, Ui.ROSA, true))
                 tarjeta.addView(Ui.boton(this, if (p.optString("miRespuesta").isBlank()) "Responder" else "Editar mi respuesta", false) {
@@ -492,6 +511,25 @@ class EspaciosActivity : Activity() {
         if (req == 17 && res == RESULT_OK) seleccionar(data?.data)
     }
 
+    private fun crearEncuesta(quiz: Boolean) {
+        val panel = Ui.columna(this)
+        val pregunta = Ui.campo(this, "Pregunta")
+        panel.addView(pregunta)
+        val opciones = (1..4).map { i -> Ui.campo(this, "Opción " + i).also { panel.addView(it) } }
+        val correcta = Ui.campo(this, "Número de respuesta correcta")
+        if (quiz) { correcta.inputType = android.text.InputType.TYPE_CLASS_NUMBER; panel.addView(correcta) }
+        val d = android.app.AlertDialog.Builder(this).setTitle(if (quiz) "Nuevo cuestionario" else "Nueva encuesta").setView(panel).setNegativeButton("Cancelar", null).setPositiveButton("Publicar", null).create()
+        d.setOnShowListener {
+            d.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val textos = opciones.map { it.text.toString().trim() }.filter { it.isNotEmpty() }
+                val indice = if (quiz) (correcta.text.toString().toIntOrNull() ?: 0) - 1 else -1
+                if (pregunta.text.isBlank() || textos.size < 2 || textos.distinct().size != textos.size || (quiz && indice !in textos.indices)) Ui.aviso(this, "Revisa la pregunta y las opciones")
+                else { d.dismiss(); ejecutar("publicar", "texto" to pregunta.text.toString(), "opciones" to org.json.JSONArray(textos), "correcta" to indice) }
+            }
+        }
+        d.show()
+    }
+
     private fun elegirGaleria() {
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")), 17)
     }
@@ -518,7 +556,7 @@ class EspaciosActivity : Activity() {
                         4 -> Ui.pedirTexto(this, "Nueva pregunta", "Escribe la pregunta") { texto ->
                             if (texto.isNotBlank()) ejecutar("publicar", "texto" to texto, "pregunta" to true)
                         }
-                        else -> Ui.pedirTexto(this, nombres[i], "Escribe la pregunta") { campo.setText(nombres[i] + ": " + it) }
+                        else -> crearEncuesta(i == 3)
                     }
                 }
             }
