@@ -110,9 +110,10 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
 
     private var video: PanelYouTube? = null
     private var webMusica: android.webkit.WebView? = null
+    private var marcoWeb: LinearLayout? = null
 
     fun cerrarVideo(): Boolean {
-        webMusica?.let { web -> webMusica = null; web.stopLoading(); removeView(web); web.destroy(); scroll.visibility = VISIBLE; return true }
+        webMusica?.let { web -> webMusica = null; web.stopLoading(); marcoWeb?.let { removeView(it); it.removeAllViews() }; marcoWeb = null; web.destroy(); scroll.visibility = VISIBLE; return true }
         val panel = video ?: return false
         video = null
         panel.liberar()
@@ -267,7 +268,31 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 web.webChromeClient = android.webkit.WebChromeClient()
         webMusica = web
         scroll.visibility = GONE
-        addView(web, LayoutParams(-1, 0, 1f))
+        val acento = if (tiktok) 0xFF25F4EE.toInt() else 0xFFFF0033.toInt()
+        val marco = LinearLayout(a).apply {
+            orientation = VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFF101014.toInt())
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), acento)
+            }
+            clipToOutline = true
+            setPadding(dp(8), dp(4), dp(8), dp(8))
+            addView(Ui.fila(a).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(Ui.texto(a, if (tiktok) "♫  TikTok" else "▶  YouTube", 18f, acento, true), LayoutParams(0, -2, 1f))
+                addView(accion("Cerrar") { cerrarVideo() })
+            })
+            addView(web, LayoutParams(-1, 0, 1f))
+            addView(View(a).apply {
+                background = android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                    if (tiktok) intArrayOf(acento, 0xFF29252F.toInt(), 0xFFFE2C55.toInt()) else intArrayOf(acento, 0xFF29252F.toInt(), acento)
+                )
+            }, LayoutParams(-1, dp(2)).apply { topMargin = dp(6) })
+        }
+        marcoWeb = marco
+        addView(marco, LayoutParams(-1, 0, 1f).apply { topMargin = dp(6); bottomMargin = dp(4) })
         web.loadUrl(if (tiktok) {
             if (consulta.isBlank()) "https://www.tiktok.com/" else "https://www.tiktok.com/search?q=" + android.net.Uri.encode(consulta)
         } else if (consulta.isBlank()) "https://m.youtube.com/" else "https://m.youtube.com/results?search_query=" + android.net.Uri.encode(consulta))
