@@ -13,7 +13,7 @@ import java.io.File
 
 class PanelMusica(private val a: Activity, private val mini: MiniMusica) : LinearLayout(a) {
     private val prefs = a.getSharedPreferences("musica-${Api.miId}", 0)
-    private val biblioteca = Pista.catalogo.toMutableList()
+    private val biblioteca = mutableListOf<Pista>()
     private val buscar = Ui.campo(a, "Canción, artista o álbum")
     private val filtros = Ui.fila(a)
     private val plataformas = Ui.fila(a)
@@ -36,15 +36,6 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     fun abrir() {
         if (activa) { pintar(); return }
         activa = true
-        ejecutor.execute {
-            val pistas = a.assets.open("incompetech.tsv").bufferedReader().useLines { Catalogos.libres(it) }
-            a.runOnUiThread {
-                if (!a.isDestroyed) {
-                    libres.addAll(pistas)
-                    pintar()
-                }
-            }
-        }
         actualizar()
     }
 
@@ -96,13 +87,13 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 val nuevas = r.getOrNull().orEmpty().filter { p -> red.none { it.url == p.url } }
                 red.addAll(nuevas)
                 pagina = n
-                hayMas = nuevas.isNotEmpty()
+                hayMas = nuevas.isNotEmpty() && (fuente == Catalogos.RADIO || (consulta.isBlank() && n < 4))
                 estado = when {
                     r.isFailure -> "No se pudo consultar $fuente"
                     nuevas.isEmpty() && n == 0 -> "Sin coincidencias en $fuente. Prueba otro título o artista."
                     nuevas.isEmpty() -> "Sin más resultados en $fuente"
 
-                    consulta.isEmpty() && fuente == Catalogos.AUDIUS -> "Tendencias de Audius"
+                    consulta.isEmpty() && fuente == Catalogos.MUSICA -> "Colombia · Top 50"
                     else -> "$fuente · ${red.size} resultados"
                 }
                 pintar()
@@ -200,7 +191,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         scroll.addHeaderView(resultados, null, false)
         scroll.divider = null
         addView(scroll, LayoutParams(-1, 0, 1f))
-        seleccionar(Catalogos.AUDIUS)
+        seleccionar(Catalogos.MUSICA)
     }
 
     private fun buscarYouTube() {
@@ -336,10 +327,10 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         buscar.hint = if (key == Catalogos.RADIO) "Buscar emisora" else "Canción, artista o álbum"
         plataformas.removeAllViews()
         val web = key in listOf("TikTok", "YouTube")
-        for ((k, titulo) in listOf(Catalogos.AUDIUS to "♫ Música", "TikTok" to "♫ TikTok", "YouTube" to "▶ YouTube")) {
-            val elegido = if (k == Catalogos.AUDIUS) !web else key == k
+        for ((k, titulo) in listOf(Catalogos.MUSICA to "♫ Música", "TikTok" to "♫ TikTok", "YouTube" to "▶ YouTube")) {
+            val elegido = if (k == Catalogos.MUSICA) !web else key == k
             val acento = when(k) { "TikTok" -> 0xFF25F4EE.toInt(); "YouTube" -> 0xFFFF4141.toInt(); else -> Ui.ROSA }
-            plataformas.addView(Ui.texto(a, titulo, 13f, if (elegido && k != Catalogos.AUDIUS) acento else Ui.TEXTO, true).apply {
+            plataformas.addView(Ui.texto(a, titulo, 13f, if (elegido && k != Catalogos.MUSICA) acento else Ui.TEXTO, true).apply {
                 gravity = Gravity.CENTER
                 setSingleLine()
                 background = android.graphics.drawable.GradientDrawable().apply {
@@ -353,9 +344,9 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         setPadding(dp(if (web) 4 else 14), 0, dp(if (web) 4 else 10), dp(if (web) 2 else 8))
         filaFiltros.visibility = if (web) GONE else VISIBLE
         filtros.removeAllViews()
-        for (k in listOf("", "fav", "local", Catalogos.RADIO, Catalogos.LIBRE) + listas()) {
+        for (k in listOf(Catalogos.MUSICA, "fav", "local", Catalogos.RADIO) + listas()) {
             val nombre = when (k) {
-                Catalogos.AUDIUS -> "Música"
+                Catalogos.MUSICA -> "Explorar"
                 "" -> "Explorar"
                 "local" -> "Mi música"
                 "fav" -> "♥ Favoritos"
@@ -409,7 +400,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
     private fun pintar() {
         resultados.removeAllViews()
         if (lista in listOf("YouTube", "TikTok")) { resultados.addView(accion(if (lista == "TikTok") "▶ Abrir TikTok" else "▶ Buscar canciones", true) { buscarYouTube() }); if (lista == "YouTube") {
-            resultados.addView(accion("Escuchar en Audius") { seleccionar(Catalogos.AUDIUS) })
+            resultados.addView(accion("Volver a Asuna Music") { seleccionar(Catalogos.MUSICA) })
         }; scroll.adapter = object : BaseAdapter() { override fun getCount() = 0; override fun getItem(position: Int): Any? = null; override fun getItemId(position: Int) = position.toLong(); override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = View(a) }; return }
         val guardadas = a.getSharedPreferences("biblioteca_guardada", 0)
         val carpetaBot = java.io.File(a.filesDir, "musica_guardada")
@@ -422,7 +413,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         val fav = leer("fav") + favBot
         val ids = if (lista == "fav") fav else leer(lista)
         val q = buscar.text.toString().trim()
-        val idVideo = if (lista.isEmpty()) BusquedaYouTube.videoId(q) else null
+        val idVideo = if (lista.isEmpty() || lista == Catalogos.MUSICA) BusquedaYouTube.videoId(q) else null
         val cola = when (lista) {
             "" -> Catalogos.explorar(q, red, biblioteca, libres)
             "local" -> biblioteca.filter { (it.url.startsWith("content:") || it.url.startsWith("file:")) && it.coincide(q) }
@@ -433,11 +424,11 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
         if (idVideo != null) {
             resultados.addView(accion("▶ Reproducir vídeo aquí", true) { youtube(idVideo) })
         }
-        if (lista == Catalogos.AUDIUS && q.isBlank()) {
-            resultados.addView(Ui.texto(a, "Descubre música", 24f, Ui.TEXTO, true).apply {
+        if (lista == Catalogos.MUSICA && q.isBlank()) {
+            resultados.addView(Ui.texto(a, "Tendencias", 24f, Ui.TEXTO, true).apply {
                 setPadding(0, dp(14), 0, dp(4))
             })
-            resultados.addView(Ui.texto(a, "Tendencias · Escucha sin anuncios añadidos por Asuna", 13f, Ui.GRIS))
+            resultados.addView(Ui.texto(a, "Colombia y Latinoamérica · Listas de Apple Music", 13f, Ui.GRIS))
             if (cola.isNotEmpty()) resultados.addView(Ui.fila(a).apply {
                 addView(accion("▶ Reproducir", true) { mini.reproducir(cola.take(50), 0) })
                 addView(accion("⤨ Aleatorio") { mini.reproducir(cola.shuffled().take(50), 0) })
@@ -454,7 +445,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             val key = lista
             Ui.dialogo(a, "¿Eliminar la lista?", Ui.texto(a, key.removePrefix("lista:")), "Eliminar", alPrimario = {
                 prefs.edit().remove(key).apply()
-                seleccionar("")
+                seleccionar(Catalogos.MUSICA)
             })
         })
         if (cola.isEmpty() && estado.isEmpty() && resultados.childCount == 0) resultados.addView(Ui.texto(a, "No hay canciones aquí", 16f, Ui.GRIS))
@@ -501,7 +492,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 }
             }
 
-    private fun creditos() = Ui.texto(a, "Audius · Radio Browser\nIncompetech · Kevin MacLeod · CC BY 4.0", 12f, Ui.GRIS).apply {
+    private fun creditos() = Ui.texto(a, "NewPipeExtractor · Radio Browser\nIncompetech · Kevin MacLeod · CC BY 4.0", 12f, Ui.GRIS).apply {
             setPadding(0, dp(15), 0, dp(20))
             setOnClickListener { Ui.aviso(a, "https://creativecommons.org/licenses/by/4.0/") }
         }
