@@ -359,12 +359,16 @@ class EspaciosActivity : Activity() {
             if (tipo == "Red") col.getChildAt(col.childCount - 1).tag = "avisos-red"
             if (admin && tipo == "Difusión") {
                 (campo.parent as? android.view.ViewGroup)?.removeView(campo)
-                val fila = Ui.fila(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+                val fila = Ui.fila(this).apply {
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(Ui.dp(context, 8), Ui.dp(context, 6), Ui.dp(context, 8), Ui.dp(context, 8))
+                    background = Ui.fondo(Ui.PANEL, Ui.dp(context, 26f))
+                }
                 campo.hint = "Escribe algo"
                 fila.addView(Ui.boton(this, "＋", false) { abrirAdjuntos() }, LinearLayout.LayoutParams(Ui.dp(this,44), -2))
                 fila.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
                 fila.addView(Ui.boton(this, "📷", false) { elegirGaleria() }, LinearLayout.LayoutParams(Ui.dp(this,44), -2))
-                fila.addView(Ui.boton(this, "➤", true) { publicar() }, LinearLayout.LayoutParams(Ui.dp(this,48), -2))
+                fila.addView(Ui.boton(this, "➤", true) { publicar() }, LinearLayout.LayoutParams(Ui.dp(this,48), Ui.dp(this,48)).apply { leftMargin = Ui.dp(this@EspaciosActivity, 4) })
                 pie.addView(fila)
             } else if (admin) {
                 col.addView(campo)
