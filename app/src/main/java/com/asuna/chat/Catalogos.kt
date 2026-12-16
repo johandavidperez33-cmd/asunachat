@@ -137,6 +137,63 @@ object MotorCanciones {
         } finally { con.disconnect() }
     }
 
+    data class FuenteVideo(val video: String, val audio: String? = null, val hls: Boolean = false)
+
+    fun fuentes(id: String): List<FuenteVideo> {
+        require(id.matches(Regex("[a-zA-Z0-9_-]{11}")))
+        val info = org.schabi.newpipe.extractor.stream.StreamInfo.getInfo(yt, "https://www.youtube.com/watch?v=$id")
+        val audio = info.audioStreams.filter { it.isUrl && it.content.startsWith("https://") }
+            .maxByOrNull { it.averageBitrate }?.content
+        val opciones = mutableListOf<FuenteVideo>()
+        if (audio != null) {
+            info.videoOnlyStreams.filter { it.isUrl && it.content.startsWith("https://") && it.height in 1..1080 }
+                .sortedByDescending { it.height }.distinctBy { it.height }.take(2)
+                .forEach { opciones.add(FuenteVideo(it.content, audio)) }
+        }
+        info.videoStreams.filter { it.isUrl && it.content.startsWith("https://") }
+            .sortedByDescending { it.height }.take(2).forEach { opciones.add(FuenteVideo(it.content)) }
+        info.hlsUrl?.takeIf { it.startsWith("https://") }?.let { opciones.add(FuenteVideo(it, hls = true)) }
+        return opciones
+    }
+
+    fun tikTok(texto: String): List<Pista> {
+        val q = texto.trim().ifBlank { "Colombia" }
+        val base = "https://www.tikwm.com"
+        val uri = android.net.Uri.parse(q)
+        val enlace = uri.scheme == "https"
+        val endpoint = if (enlace) {
+            require(uri.host in setOf("www.tiktok.com","tiktok.com","m.tiktok.com","vm.tiktok.com","vt.tiktok.com") &&
+                uri.userInfo == null && uri.port == -1)
+            val limpia = uri.buildUpon().clearQuery().fragment(null).build().toString()
+            "/api/?url=" + android.net.Uri.encode(limpia)
+        } else {
+            require(!q.contains("://"))
+            "/api/feed/search?keywords=" + android.net.Uri.encode(q) + "&count=15&region=CO"
+        }
+        val con = java.net.URL(base + endpoint).openConnection() as HttpURLConnection
+        try {
+            con.connectTimeout = 8000
+            con.readTimeout = 15000
+            con.setRequestProperty("Accept","application/json")
+            val datos = JSONObject(con.inputStream.bufferedReader().use { it.readText() }).getJSONObject("data")
+            val filas = if (enlace) JSONArray().put(datos) else datos.getJSONArray("videos")
+            return (0 until filas.length()).mapNotNull { i ->
+                val fila = filas.getJSONObject(i)
+                val url = listOf("wmplay","play","hdplay").map { fila.optString(it) }
+                    .filter { it.isNotBlank() && it != "null" }.map { if (it.startsWith("/")) base + it else it }
+                    .firstOrNull { link ->
+                        val u = android.net.Uri.parse(link)
+                        u.scheme == "https" && u.userInfo == null && u.port == -1 &&
+                            listOf("tikwm.com","tiktok.com","tiktokcdn.com","tiktokcdn-us.com","tiktokcdn-eu.com","tiktokv.com","byteoversea.com").any { h ->
+                                u.host == h || u.host?.endsWith("." + h) == true
+                            }
+                    } ?: return@mapNotNull null
+                Pista(url, fila.optString("title").ifBlank { "Video de TikTok" },
+                    fila.optJSONObject("author")?.optString("nickname").orEmpty(), "TikTok")
+            }
+        } finally { con.disconnect() }
+    }
+
     fun videos(texto: String): List<Pista> {
         val consulta = texto.ifBlank { "videos musicales Colombia éxitos latinos" }
         val buscador = yt.getSearchExtractor(consulta, listOf("videos"), "")
