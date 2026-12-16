@@ -221,10 +221,10 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     mediaPlaybackRequiresUserGesture = true
                     if (tiktok) {
-                        userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                        userAgentString = userAgentString.replace("; wv", "").replace("Version/4.0 ", "")
                         useWideViewPort = true
-                        loadWithOverviewMode = true
-                        builtInZoomControls = true
+                        loadWithOverviewMode = false
+                        builtInZoomControls = false
                         displayZoomControls = false
                     }
                 }
@@ -281,7 +281,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 setStroke(dp(1), acento)
             }
             clipToOutline = true
-            setPadding(dp(8), dp(4), dp(8), dp(8))
+            setPadding(dp(3), dp(2), dp(3), dp(3))
             addView(Ui.fila(a).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(Ui.texto(a, if (tiktok) "♫  TikTok" else "▶  YouTube", 18f, acento, true), LayoutParams(0, -2, 1f))
@@ -296,7 +296,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
             }, LayoutParams(-1, dp(2)).apply { topMargin = dp(6) })
         }
         marcoWeb = marco
-        addView(marco, LayoutParams(-1, 0, 1f).apply { topMargin = dp(6); bottomMargin = dp(4) })
+        addView(marco, LayoutParams(-1, 0, 1f).apply { topMargin = dp(2); bottomMargin = dp(2) })
         web.loadUrl(if (tiktok) {
             if (consulta.isBlank()) "https://www.tiktok.com/" else "https://www.tiktok.com/search?q=" + android.net.Uri.encode(consulta)
         } else if (consulta.isBlank()) "https://m.youtube.com/" else "https://m.youtube.com/results?search_query=" + android.net.Uri.encode(consulta))
@@ -321,8 +321,9 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                     if (elegido) setStroke(dp(1), acento)
                 }
                 setOnClickListener { seleccionar(k) }
-            }, LayoutParams(0, dp(44), 1f).apply { setMargins(dp(2), dp(6), dp(2), dp(6)) })
+            }, LayoutParams(0, dp(48), 1f).apply { setMargins(dp(2), dp(6), dp(2), dp(6)) })
         }
+        setPadding(dp(if (web) 4 else 14), 0, dp(if (web) 4 else 10), dp(if (web) 2 else 8))
         filaFiltros.visibility = if (web) GONE else VISIBLE
         filtros.removeAllViews()
         for (k in listOf("", "fav", "local", Catalogos.RADIO, Catalogos.LIBRE) + listas()) {
