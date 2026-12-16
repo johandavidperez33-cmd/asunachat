@@ -355,6 +355,9 @@ servidor.listen(0, async () => {
             const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 '), Buffer.alloc(20)]).toString('base64');
             revisar((await api('POST', `/api/chats/${pvb.id}/mensajes`, { foto: webp, sticker: true }, vb.token)).mensaje?.sticker, 'el bot manda stickers WEBP');
             revisar(pvb.otro?.bot === true, 'el bot sale marcado como bot');
+            await api('POST', '/api/fallos', { texto: 'java.lang.NullPointerException en prueba' }, b.token);
+            revisar((await api('GET', '/api/owner/fallos', null, a.token)).fallos?.[0]?.texto?.includes('NullPointer'), 'el owner ve los fallos de la app');
+            revisar((await api('GET', '/api/owner/fallos', null, b.token)).codigo === 403, 'solo el owner ve los fallos');
             revisar((await api('POST', '/api/owner/bot/nombre', { nombre: 'Mi Bot' }, b.token)).codigo === 403, 'solo el owner cambia el nombre del bot');
             await api('POST', '/api/owner/bot/nombre', { nombre: 'Mi Bot' }, a.token);
             revisar((await api('GET', '/api/owner/bot', null, a.token)).nombre === 'Mi Bot', 'el owner cambia el nombre del bot');

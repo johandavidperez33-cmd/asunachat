@@ -783,10 +783,25 @@ function pruebas(r) {
     return q(`SELECT m.* FROM mensajes m WHERE m.usuario_id = ? AND m.chat_id IN (SELECT chat_id FROM miembros WHERE usuario_id = ?)
         ORDER BY m.id DESC LIMIT 15`).all(r.objetivo, r.de).reverse().map(conDe);
 }
+// 🐞 Fallos (cierres de golpe) que manda la app; el owner los ve para arreglarlos
+db.exec('CREATE TABLE IF NOT EXISTS fallos (id INTEGER PRIMARY KEY, usuario_id INTEGER, texto TEXT NOT NULL, creado INTEGER NOT NULL)');
+ruta('POST', '/api/fallos', ({ yo, cuerpo }) => {
+    const t = String(cuerpo.texto ?? '').slice(0, 8000);
+    if (!t) falla(400, 'Vacío');
+    const hoy = q('SELECT COUNT(*) n FROM fallos WHERE usuario_id = ? AND creado > ?').get(yo.id, ahora() - DIA).n;
+    if (hoy < 20) q('INSERT INTO fallos (usuario_id, texto, creado) VALUES (?,?,?)').run(yo.id, t, ahora());
+    q('DELETE FROM fallos WHERE creado < ?').run(ahora() - 30 * DIA);
+    return { ok: true };
+});
+ruta('GET', '/api/owner/fallos', ({ yo }) => {
+    soloOwner(yo);
+    return { fallos: q('SELECT f.texto, f.creado, u.usuario FROM fallos f LEFT JOIN usuarios u ON u.id = f.usuario_id ORDER BY f.id DESC LIMIT 40').all() };
+});
 ruta('GET', '/api/owner/resumen', ({ yo }) => {
     soloOwner(yo);
     const dia = ahora() - DIA;
     return {
+        fallos: q('SELECT COUNT(*) n FROM fallos WHERE creado > ?').get(ahora() - 7 * DIA).n,
         usuarios: q('SELECT COUNT(*) n FROM usuarios').get().n,
         enLinea: q('SELECT id FROM usuarios').all().filter(u => enLinea(u.id)).length,
         nuevosHoy: q('SELECT COUNT(*) n FROM usuarios WHERE creado > ?').get(dia).n,

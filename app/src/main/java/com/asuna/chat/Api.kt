@@ -172,8 +172,11 @@ object Api {
 }
 
 /** Corre [trabajo] en otro hilo y entrega el resultado en la pantalla. Los errores salen como aviso. */
+/** Hilos de trabajo que se reusan (crear un hilo nuevo en cada pedido gasta más memoria y batería). */
+val hilosFondo: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newCachedThreadPool()
+
 fun <T> Activity.enFondo(trabajo: () -> T, alCaer: (() -> Unit)? = null, listo: (T) -> Unit = {}) {
-    Thread {
+    hilosFondo.execute {
         try {
             val r = trabajo()
             runOnUiThread { if (!isFinishing) listo(r) }
@@ -184,5 +187,5 @@ fun <T> Activity.enFondo(trabajo: () -> T, alCaer: (() -> Unit)? = null, listo: 
                 else Ui.aviso(this, e.message ?: "Error")
             }
         } catch (e: Exception) { runOnUiThread { Ui.aviso(this, e.message ?: "Error") } }
-    }.start()
+    }
 }

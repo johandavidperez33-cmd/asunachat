@@ -15,6 +15,7 @@ import android.view.WindowInsets
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        guardarFallos()
         if (Build.VERSION.SDK_INT < 35) return   // en Android 14 o menos el sistema ya lo hace solo
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityPostCreated(a: Activity, b: Bundle?) { margenes(a) }
@@ -26,6 +27,39 @@ class App : Application() {
             override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
             override fun onActivityDestroyed(a: Activity) {}
         })
+    }
+
+    // 🧠 Cuando Android pide memoria (o la app se va al fondo) se sueltan las fotos guardadas en RAM
+    override fun onTrimMemory(nivel: Int) {
+        super.onTrimMemory(nivel)
+        @Suppress("DEPRECATION")
+        when {
+            nivel >= TRIM_MEMORY_BACKGROUND || nivel == TRIM_MEMORY_RUNNING_CRITICAL -> Imagenes.liberar(true)
+            nivel >= TRIM_MEMORY_RUNNING_LOW || nivel == TRIM_MEMORY_UI_HIDDEN -> Imagenes.liberar(false)
+        }
+    }
+    override fun onLowMemory() { super.onLowMemory(); Imagenes.liberar(true) }
+
+    /** 🐞 Si la app se cierra de golpe, se guarda qué pasó; al abrirla otra vez se le manda al owner (panel 👑). */
+    private fun guardarFallos() {
+        val anterior = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { hilo, e ->
+            try {
+                val pila = android.util.Log.getStackTraceString(e).take(6000)
+                java.io.File(filesDir, "ultimo_fallo.txt").writeText(
+                    "v${BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL} · hilo ${hilo.name}\n$pila")
+            } catch (_: Throwable) { }
+            anterior?.uncaughtException(hilo, e)
+        }
+    }
+
+    companion object {
+        /** Manda el último fallo guardado (si hay) y lo borra. Se llama al abrir la pantalla principal. */
+        fun enviarFallo(c: android.content.Context) {
+            val f = java.io.File(c.filesDir, "ultimo_fallo.txt")
+            if (!f.exists() || Api.esLocal) return
+            Thread { try { Api.post("/api/fallos", "texto" to f.readText()); f.delete() } catch (_: Exception) { } }.start()
+        }
     }
 
     private fun margenes(a: Activity) {

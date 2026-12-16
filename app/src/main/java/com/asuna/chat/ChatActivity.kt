@@ -217,7 +217,13 @@ open class ChatActivity : Activity() {
         AccionesChat.menu(this, ancla, ops)
     }
     override fun onPause() { super.onPause(); if (Eventos.chatAbierto == chatId) Eventos.chatAbierto = 0 }
-    override fun onDestroy() { super.onDestroy(); Eventos.dejar(oyente); reproductor?.release() }
+    override fun onDestroy() {
+        super.onDestroy(); Eventos.dejar(oyente)
+        // Se paran los relojes y se sueltan el audio y la grabadora (si no, la app se cierra sola al salir mientras suena una nota)
+        reloj.removeCallbacksAndMessages(null); pintarVoz.removeCallbacksAndMessages(null)
+        reproductor?.let { r -> reproductor = null; try { r.release() } catch (_: Exception) { } }
+        grabadora?.let { g -> grabadora = null; try { g.release() } catch (_: Exception) { } }
+    }
 
     private var barraEscribir: View? = null
     private var avisoSoloAdmins: View? = null

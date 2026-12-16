@@ -219,6 +219,7 @@ class MainActivity : Activity() {
         Eventos.iniciar(this)
         Eventos.escuchar(oyente)
         Actualizador.revisar(this)
+        App.enviarFallo(this)
     }
 
     override fun onPause() { super.onPause(); reintento.removeCallbacks(reintentar) }
