@@ -14,14 +14,16 @@ jobs:
           node <<'JS'
           const {chromium}=require('playwright-core');
           (async()=>{
-            const b=await chromium.launch({channel:'chrome'});
-            for (const url of ['https://www.tiktok.com/search?q=Colombia','https://www.tiktok.com/tag/colombia','https://www.tiktok.com/tag/reggaeton']){
-              const p=await b.newPage({viewport:{width:380,height:680},isMobile:true,userAgent:"Mozilla/5.0 (Linux; Android 16; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"});
-              await p.goto(url,{waitUntil:'domcontentloaded',timeout:16000}).catch(()=>{});
-              await p.waitForTimeout(7000);
-              console.log("PRUEBA",url,await p.evaluate(()=>[document.querySelectorAll('a[href*="/video/"]').length,document.title.slice(0,35),document.querySelector('a[href*="/video/"]')?.href].join('|')));
-              await p.close();
-            }
+            const b=await chromium.launch({channel:"chrome"});
+            const cfg={viewport:{width:380,height:680},isMobile:true,userAgent:"Mozilla/5.0 (Linux; Android 16; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"};
+            const urls=['@karolg','@shakira','@maluma','@karolg/video/7402364365887868190','@shakira/video/7238426865944382762','@maluma/video/7304333746692558086'];
+            for(let i=0;i<urls.length;i+=3) await Promise.all(urls.slice(i,i+3).map(async path=>{
+            const p=await b.newPage(cfg);
+            await p.goto('https://www.tiktok.com/'+path,{waitUntil:'domcontentloaded',timeout:18000}).catch(()=>{});
+            await p.waitForTimeout(7500);
+            console.log('RESULT',path,await p.evaluate(()=>{let a=[...document.querySelectorAll('a[href*="/video/"]')];let v=document.querySelector('video');return JSON.stringify([a.length,a[0]?.href,a[0]?.querySelector('img')?.alt?.slice(0,40),a[0]?.querySelector('img')?.src?.split('/')[2],v?.readyState,v?.currentSrc?.split('/')[2]])}));
+            await p.close()
+            }));
             await b.close()
           })()
           JS
