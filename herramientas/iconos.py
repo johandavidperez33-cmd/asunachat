@@ -31,7 +31,9 @@ for i, ic in enumerate(lista, 1):
     clave = f'icono_{i:03d}'
     img = Image.open(os.path.join(ORIGEN, ic['archivo'])).convert('RGBA')
     lado = min(img.size); img = img.crop(((img.width - lado) // 2, (img.height - lado) // 2, (img.width + lado) // 2, (img.height + lado) // 2))
-    img.resize((432, 432), Image.LANCZOS).save(os.path.join(RES, 'drawable-nodpi', clave + '.webp'), 'WEBP', quality=92, method=6)
+    # Alta calidad: 768 px (1024 px el predeterminado, que también sale en grande al abrir la app)
+    lado_px = 1024 if ic.get('grande') else 768
+    img.resize((lado_px, lado_px), Image.LANCZOS).save(os.path.join(RES, 'drawable-nodpi', clave + '.webp'), 'WEBP', quality=90, method=4)
     # Ícono adaptable (el celular le pone su forma: círculo, gota, cuadrado…)
     if ic.get('lleno', True):
         capas = f'    <background android:drawable="@drawable/{clave}" />\n    <foreground android:drawable="@android:color/transparent" />\n'
