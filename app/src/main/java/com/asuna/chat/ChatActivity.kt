@@ -485,7 +485,7 @@ open class ChatActivity : Activity() {
         if (Api.esCaida(e) && f.exists()) { runOnUiThread { avisoSinInternet() }; leer(f.readText()) } else throw e
     }
     private var avisado = false
-    private fun avisoSinInternet() { if (!avisado) { avisado = true; Ui.aviso(this, "📴 Sin internet: ves lo último guardado. Los mensajes no se envían hasta que vuelva la conexión") } }
+    private fun avisoSinInternet() { /* Navegación offline sin avisos intrusivos. */ }
 
     private fun cargarInfo(): Unit = enFondo({ conGuardado("info", { Api.get("/api/chats/$chatId") }) { JSONObject(it) } }) { r ->
         chat = r.getJSONObject("chat")
