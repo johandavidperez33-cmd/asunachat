@@ -80,6 +80,34 @@ class EspaciosActivity : Activity() {
         Ui.margen(v, this, arriba = 8)
     }
 
+    private fun filaRed(icono: Int, nombre: String, subtitulo: String, accion: () -> Unit) {
+        val fila = Ui.fila(this).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            background = Ui.fondo(Ui.PANEL, Ui.dp(context, 18f))
+            setPadding(Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12), Ui.dp(context, 12))
+            isClickable = true
+            setOnClickListener { accion() }
+        }
+        val icon = FrameLayout(this).apply {
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 14f))
+            addView(Ui.icono(context, icono, Ui.ROSA, 24), FrameLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24), android.view.Gravity.CENTER))
+        }
+        fila.addView(icon, LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)))
+        val textos = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 8), 0)
+            addView(Ui.texto(context, nombre, 16f, Ui.TEXTO, true))
+            addView(Ui.texto(context, subtitulo, 13f, Ui.GRIS))
+        }
+        fila.addView(textos, LinearLayout.LayoutParams(0, -2, 1f))
+        fila.addView(Ui.texto(this, "›", 24f, Ui.GRIS))
+        col.addView(fila)
+        Ui.margen(fila, this, arriba = 8)
+        fila.alpha = 0f
+        fila.translationY = Ui.dp(this, 6).toFloat()
+        fila.animate().alpha(1f).translationY(0f).setDuration(180).start()
+    }
+
     private fun titulo(t: String) {
         col.addView(
             Ui.texto(this, t, 19f, Ui.TEXTO, true).apply {
@@ -128,11 +156,13 @@ class EspaciosActivity : Activity() {
             if (n != revision || lista == null || isDestroyed) return@enFondo
             col.removeAllViews()
             if (id == 0) {
-                boton(if (tipo == "Red") "+ Crear comunidad" else "+ Crear canal", true) {
+                val crear = {
                     Ui.pedirTexto(this, "Nuevo espacio público", "Nombre") {
                         ejecutar("crear", "tipo" to tipo, "nombre" to it)
                     }
                 }
+                if (tipo == "Red") filaRed(R.drawable.ic_grupo, "Nueva comunidad", "Reúne tus grupos en un solo lugar", crear)
+                else boton("+ Crear canal", true, crear)
                 titulo(if (tipo == "Red") "Comunidades" else "Canales")
                 if (lista.isEmpty())
                     col.addView(
@@ -145,18 +175,15 @@ class EspaciosActivity : Activity() {
                         )
                     )
                 lista.forEach { e ->
-                    boton(
-                        e.getString("nombre") +
-                            "   ·   " +
-                            e.getInt("total") +
-                            if (e.isNull("admin")) "   +" else "   ✓"
-                    ) {
+                    val abrir = {
                         startActivity(
                             Intent(this, javaClass)
                                 .putExtra("tipo", tipo)
                                 .putExtra("id", e.getInt("id"))
                         )
                     }
+                    if (tipo == "Red") filaRed(R.drawable.ic_grupo, e.getString("nombre"), e.getInt("total").toString() + " miembros · " + if (e.isNull("admin")) "Explorar" else "Mi comunidad", abrir)
+                    else boton(e.getString("nombre") + " · " + e.getInt("total"), false, abrir)
                 }
             } else
                 lista
@@ -204,9 +231,7 @@ class EspaciosActivity : Activity() {
                 titulo("Grupos vinculados")
                 r.filas("grupos").forEach { g ->
                     val chat = g.getInt("id")
-                    boton(
-                        g.getString("nombre") + if (g.optBoolean("dentro")) "  ›" else "  ·  Unirme"
-                    ) {
+                    filaRed(R.drawable.ic_grupo, g.getString("nombre"), if (g.optBoolean("dentro")) "Abrir conversación" else "Unirme al grupo") {
                         if (g.optBoolean("dentro"))
                             startActivity(
                                 Intent(this, ChatActivity::class.java).putExtra("chat", chat)
@@ -228,7 +253,7 @@ class EspaciosActivity : Activity() {
                         }
                 }
                 if (admin)
-                    boton("+ Vincular grupo") {
+                    filaRed(R.drawable.ic_link, "Añadir grupo", "Vincular un grupo que administras") {
                         enFondo({
                             Api.get("/api/chats").filas("chats").filter {
                                 it.optString("tipo") == "grupo" && it.optString("rol") == "admin"
