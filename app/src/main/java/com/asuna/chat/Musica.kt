@@ -100,6 +100,7 @@ object Musica {
 
     // ---------- ▶️ Reproductor (uno solo para toda la app) ----------
     private var jugador: MediaPlayer? = null
+    private var generacion = 0L
     var sonando: String? = null; private set
     var carpeta: java.io.File? = null
 
@@ -124,15 +125,16 @@ object Musica {
         parar()
         if (carpeta == null) carpeta = java.io.File(c.cacheDir, "musica").apply { mkdirs() }
         sonando = audio
+        val solicitud = generacion
         Thread {
             val ok = descargar(audio)
             principal.post {
-                if (sonando != audio) return@post
+                if (sonando != audio || solicitud != generacion) return@post
                 if (!ok) { sonando = null; alFallar(); return@post }
                 jugador = MediaPlayer().apply {
                     setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                     isLooping = true
-                    setOnPreparedListener { if (sonando == audio) { it.start(); alEmpezar() } }
+                    setOnPreparedListener { if (sonando == audio && solicitud == generacion) { it.start(); alEmpezar() } }
                     setOnErrorListener { _, _, _ -> sonando = null; alFallar(); true }
                     try { setDataSource(archivo(audio)!!.path); prepareAsync() } catch (_: Exception) { sonando = null; alFallar() }
                 }
@@ -143,7 +145,7 @@ object Musica {
     fun precargar(c: Context, audio: String) { if (carpeta == null) carpeta = java.io.File(c.cacheDir, "musica").apply { mkdirs() }; Thread { descargar(audio) }.start() }
     fun posicion(): Int = try { jugador?.takeIf { it.isPlaying }?.currentPosition ?: -1 } catch (_: Exception) { -1 }
     fun pausar(si: Boolean) { try { if (si) jugador?.pause() else jugador?.start() } catch (_: Exception) { } }
-    fun parar() { sonando = null; try { jugador?.release() } catch (_: Exception) { }; jugador = null }
+    fun parar() { generacion++; sonando = null; try { jugador?.release() } catch (_: Exception) { }; jugador = null }
 
     // ---------- 🎛️ Elegir canción ----------
     /** Ventana para buscar, escuchar y elegir una canción (y la frase de la letra que se mostrará). */
