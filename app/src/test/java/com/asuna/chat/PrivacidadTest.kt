@@ -118,19 +118,23 @@ class PrivacidadTest {
             "dock=" + dock.top + " contenido=" + raiz.getChildAt(0).bottom,
             dock.top >= raiz.getChildAt(0).bottom,
         )
-        for (tipo in listOf("Red","Difusión")) {
-            val boton=vistas(dock).single { it.contentDescription==tipo }
+        for (tipo in listOf("Red", "Difusión")) {
+            val boton = vistas(dock).single { it.contentDescription == tipo }
             assertTrue(boton.performClick())
-            assertEquals(tipo,Shadows.shadowOf(a).nextStartedActivity.getStringExtra("tipo"))
+            assertEquals(tipo, Shadows.shadowOf(a).nextStartedActivity.getStringExtra("tipo"))
         }
-        val solicitudes=vistas(raiz).filterIsInstance<BotonRGB>().single { it.contentDescription=="Solicitudes" }
-        val ia=vistas(raiz).filterIsInstance<BotonRGB>().single { it.contentDescription=="Asuna IA" }
+        val solicitudes =
+            vistas(raiz).filterIsInstance<BotonRGB>().single {
+                it.contentDescription == "Solicitudes"
+            }
+        val ia =
+            vistas(raiz).filterIsInstance<BotonRGB>().single { it.contentDescription == "Asuna IA" }
         assertEquals(ia.top, solicitudes.top)
         assertEquals(ia.width, solicitudes.width)
-        assertTrue(solicitudes.right<=raiz.width/2-Ui.dp(a,31))
-        assertTrue(ia.left>=raiz.width/2+Ui.dp(a,31))
-        assertTrue(solicitudes.bottom<=dock.top)
-        assertTrue(textos.none { it.text=="Solicitudes recibidas" })
+        assertTrue(solicitudes.right <= raiz.width / 2 - Ui.dp(a, 31))
+        assertTrue(ia.left >= raiz.width / 2 + Ui.dp(a, 31))
+        assertTrue(solicitudes.bottom <= dock.top)
+        assertTrue(textos.none { it.text == "Solicitudes recibidas" })
         c.destroy()
     }
 
@@ -219,7 +223,7 @@ class PrivacidadTest {
     }
 
     @Test
-    fun configurarYComprobarPinDesdeLaPantalla() {
+    fun migrarPinAnteriorSinPermitirCrearOtro() {
         fun pantalla(editar: Boolean) =
             Robolectric.buildActivity(
                     AccesoActivity::class.java,
@@ -247,13 +251,13 @@ class PrivacidadTest {
             fail("La pantalla no terminó la verificación")
         }
         val configuracion = pantalla(true)
-        pulsar(configuracion.get(), "PIN propio")
-        escribir(configuracion.get(), "424291")
+        val opciones =
+            vistas(configuracion.get().window.decorView).filterIsInstance<Button>().map {
+                it.text.toString()
+            }
+        assertEquals(listOf("Activar bloqueo biométrico"), opciones)
         assertFalse(Acceso.protegido(73))
-        escribir(configuracion.get(), "424291")
-        esperar { configuracion.get().isFinishing }
-        assertTrue(Acceso.protegido(73))
-        assertFalse(Acceso.metodo(73).contains("424291"))
+        Acceso.guardar(73, "pin:" + Verificador.crear("424291"))
         configuracion.pause().stop().destroy()
         Acceso.cerrar()
         val acceso = pantalla(false)
@@ -261,7 +265,13 @@ class PrivacidadTest {
         esperar { app.getSharedPreferences("intentos", 0).getInt(Acceso.clave(73), 0) == 1 }
         assertFalse(acceso.get().isFinishing)
         escribir(acceso.get(), "424291")
-        esperar { acceso.get().isFinishing }
+        esperar {
+            vistas(acceso.get().window.decorView).any {
+                it is Button && it.text == "Activar bloqueo biométrico"
+            }
+        }
+        assertTrue(Acceso.metodo(73).startsWith("pin:"))
+        assertFalse(acceso.get().isFinishing)
         acceso.pause().stop().destroy()
     }
 }

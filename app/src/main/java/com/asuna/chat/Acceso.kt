@@ -148,28 +148,188 @@ class AccesoActivity : FragmentActivity() {
     private val intentos by lazy { getSharedPreferences("intentos", 0) }
     private val llave by lazy { Acceso.clave(chat) }
     private var ocupado = false
+    private var ciclo = 0
+
+    private val panel by lazy { PanelAcceso(this, llave, chat == 0) }
+    private val fondo by lazy {
+        ScrollView(this).apply {
+            isFillViewport = true
+            addView(col)
+        }
+    }
+    private var solicitud: Uso? = null
+
+    private enum class Uso {
+        ABRIR,
+        EDITAR,
+        ACTIVAR,
+    }
+
+    private lateinit var lector: BiometricPrompt
+    private var antiguoVerificado = false
+    private var pendienteInicio = false
+    private var mensaje: TextView? = null
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        setContentView(
-            ScrollView(this).apply {
-                isFillViewport = true
-                setBackgroundColor(0xff101117.toInt())
-                addView(col)
-            }
-        )
+        setContentView(fondo)
+        lector =
+            BiometricPrompt(
+                this,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(
+                        result: BiometricPrompt.AuthenticationResult
+                    ) {
+                        val uso = solicitud ?: return
+                        solicitud = null
+                        if (!vigente()) return
+                        when (uso) {
+                            Uso.ACTIVAR -> {
+                                panel.guardar()
+                                Acceso.guardar(chat, "bio")
+                                finish()
+                            }
+                            Uso.EDITAR -> ajustes()
+                            Uso.ABRIR -> {
+                                Acceso.conceder(chat)
+                                finish()
+                            }
+                        }
+                    }
+
+                    override fun onAuthenticationError(c: Int, s: CharSequence) {
+                        val uso = solicitud ?: return
+                        solicitud = null
+                        if (!vigente()) return
+                        if (uso == Uso.ACTIVAR) {
+                            ajustes()
+                            Ui.aviso(this@AccesoActivity, s.toString())
+                        } else {
+                            mensaje?.text = "$s\nToca el panel para reintentar"
+                        }
+                    }
+
+                    override fun onAuthenticationFailed() {
+                        mensaje?.text = "No se reconoció la biometría. Inténtalo de nuevo."
+                    }
+                },
+            )
+        // El fragmento de AndroidX conserva el lector durante una rotación. No duplicar el diálogo.
+        // Tras una muerte de proceso no hay un lector activo y hay que solicitarlo de nuevo.
+        val estado =
+            b?.takeIf { lastNonConfigurationInstance != null && it.getString("cuenta") == llave }
+        val anterior = estado?.getString("solicitud")?.let { Uso.valueOf(it) }
+        estado?.getBundle("panel")?.let { panel.restaurar(it) }
         val metodo = Acceso.metodo(chat)
-        if (metodo.isEmpty() && editar) elegir()
-        else if (metodo.isEmpty()) finish() else solicitar(metodo.substringBefore(':'), false)
+        when {
+            anterior != null -> {
+                if (anterior == Uso.ACTIVAR && metodo.isNotEmpty()) {
+                    lector.cancelAuthentication()
+                    credencialAnterior(metodo.substringBefore(':'))
+                } else {
+                    solicitud = anterior
+                    if (anterior == Uso.ACTIVAR) ajustes() else mostrarBloqueo()
+                }
+            }
+            metodo.isEmpty() -> if (editar) ajustes() else finish()
+            metodo == "bio" -> {
+                mostrarBloqueo()
+                pendienteInicio = true
+            }
+            else -> credencialAnterior(metodo.substringBefore(':'))
+        }
     }
 
-    private fun encabezado(t: String) {
+    private fun vigente() =
+        !isFinishing && !isDestroyed && llave == Acceso.clave(chat) && Api.hayCuenta()
+
+    override fun onPostResume() {
+        super.onPostResume()
+        if (pendienteInicio) {
+            pendienteInicio = false
+            verificar(if (editar) Uso.EDITAR else Uso.ABRIR)
+        }
+    }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        out.putString("cuenta", llave)
+        if (editar || antiguoVerificado) out.putBundle("panel", panel.borrador())
+        out.putString("solicitud", solicitud?.name)
+        super.onSaveInstanceState(out)
+    }
+
+    private fun mostrarBloqueo() {
         col.removeAllViews()
-        col.addView(
-            Ui.texto(this, if (chat == 0) "AsunaChat" else "Chat privado", 26f, Color.WHITE, true)
+        fondo.background = panel.fondo()
+        mensaje = panel.vista(col)
+        col.setOnClickListener { verificar(if (editar) Uso.EDITAR else Uso.ABRIR) }
+    }
+
+    private fun verificar(uso: Uso) {
+        if (!vigente() || solicitud != null || supportFragmentManager.isStateSaved) return
+        if (uso == Uso.ACTIVAR && Acceso.protegido(chat) && !antiguoVerificado) return
+        val fuerte = BiometricManager.Authenticators.BIOMETRIC_STRONG
+        val estado = BiometricManager.from(this).canAuthenticate(fuerte)
+        if (
+            estado != BiometricManager.BIOMETRIC_SUCCESS &&
+                estado != BiometricManager.BIOMETRIC_STATUS_UNKNOWN
+        ) {
+            val motivo =
+                when (estado) {
+                    BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ->
+                        "Registra tu huella o rostro compatible en los ajustes de Android."
+                    BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE ->
+                        "Este dispositivo no ofrece biometría fuerte compatible."
+                    else -> "Biometría no disponible. Revisa los ajustes de Android."
+                }
+            if (uso == Uso.ACTIVAR) Ui.aviso(this, motivo)
+            else mensaje?.text = "$motivo\nToca el panel para reintentar"
+            return
+        }
+        solicitud = uso
+        lector.authenticate(
+            BiometricPrompt.PromptInfo.Builder()
+                .setTitle(if (chat == 0) "AsunaChat" else "Chat privado")
+                .setSubtitle(
+                    if (uso == Uso.ACTIVAR) "Confirma el bloqueo biométrico"
+                    else "Huella o reconocimiento facial"
+                )
+                .setAllowedAuthenticators(fuerte)
+                .setNegativeButtonText("Cancelar")
+                .build()
         )
-        col.addView(Ui.texto(this, t, 16f, Color.LTGRAY).apply { setPadding(0, 36, 0, 40) })
+    }
+
+    private fun ajustes() {
+        col.removeAllViews()
+        fondo.background = panel.fondo()
+        col.setOnClickListener(null)
+        panel.editor(col, fondo)
+        if (Acceso.metodo(chat) == "bio")
+            boton("Guardar diseño") {
+                if (vigente()) {
+                    panel.guardar()
+                    Acceso.conceder(chat)
+                    finish()
+                }
+            }
+        else boton("Activar bloqueo biométrico") { verificar(Uso.ACTIVAR) }
+        if (Acceso.protegido(chat))
+            boton("Quitar bloqueo") {
+                if (vigente() && solicitud == null)
+                    Ui.confirmar(
+                        this,
+                        "Quitar bloqueo",
+                        "El contenido se abrirá sin esta verificación.",
+                        "Quitar",
+                    ) {
+                        if (vigente()) {
+                            Acceso.guardar(chat, "")
+                            finish()
+                        }
+                    }
+            }
     }
 
     private fun boton(t: String, accion: () -> Unit) {
@@ -181,79 +341,24 @@ class AccesoActivity : FragmentActivity() {
                 background = Ui.fondo(0xff383854.toInt(), Ui.dp(context, 22f))
                 setOnClickListener { accion() }
             },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = 18 },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@AccesoActivity, 10) },
         )
     }
 
-    private fun elegir() {
-        encabezado("Elige cómo desbloquear")
-        boton("PIN propio") { solicitar("pin", true) }
-        boton("Patrón") { solicitar("patron", true) }
-        boton("Huella o biometría fuerte") { solicitar("bio", true) }
-        if (Acceso.protegido(chat))
-            boton("Quitar bloqueo") {
-                Acceso.guardar(chat, "")
-                finish()
-            }
-    }
-
-    private fun exito(nuevo: Boolean, dato: String) {
-        if (isDestroyed || isFinishing || llave != Acceso.clave(chat)) return
-        intentos.edit().remove(llave).remove(llave + "hasta").apply()
-        if (nuevo) {
-            Acceso.guardar(chat, dato)
-            finish()
-        } else if (editar) {
-            elegir()
-        } else {
-            Acceso.conceder(chat)
-            finish()
-        }
-    }
-
-    private fun solicitar(tipo: String, nuevo: Boolean, primero: String? = null) {
-        encabezado(
-            (if (!nuevo) "Desbloquear" else if (primero == null) "Configurar" else "Confirmar") +
-                when (tipo) {
-                    "pin" -> " · PIN de 6 a 12 cifras"
-                    "patron" -> " · Une al menos 4 puntos"
-                    else -> " · Biometría"
-                }
+    // Solo se comprueba la clave anterior para autorizar su sustitución o retirada.
+    private fun credencialAnterior(tipo: String) {
+        col.removeAllViews()
+        fondo.background = panel.fondo()
+        val nombre = if (tipo == "pin") "PIN" else "patrón"
+        col.addView(Ui.texto(this, "Actualizar bloqueo", 24f, Color.WHITE, true))
+        col.addView(
+            Ui.texto(
+                this,
+                "Confirma tu $nombre anterior para cambiar a biometría o quitar el bloqueo.",
+                16f,
+                Color.LTGRAY,
+            )
         )
-        if (tipo == "bio") {
-            val fuerte = BiometricManager.Authenticators.BIOMETRIC_STRONG
-            val prompt =
-                BiometricPrompt(
-                    this,
-                    object : BiometricPrompt.AuthenticationCallback() {
-                        override fun onAuthenticationSucceeded(
-                            r: BiometricPrompt.AuthenticationResult
-                        ) {
-                            exito(nuevo, "bio")
-                        }
-
-                        override fun onAuthenticationError(c: Int, s: CharSequence) {
-                            Ui.aviso(this@AccesoActivity, s.toString())
-                        }
-                    },
-                )
-            boton("Verificar identidad") {
-                if (
-                    BiometricManager.from(this).canAuthenticate(fuerte) !=
-                        BiometricManager.BIOMETRIC_SUCCESS
-                )
-                    Ui.aviso(this, "Configura una huella compatible en Android")
-                else
-                    prompt.authenticate(
-                        BiometricPrompt.PromptInfo.Builder()
-                            .setTitle("AsunaChat")
-                            .setAllowedAuthenticators(fuerte)
-                            .setNegativeButtonText("Cancelar")
-                            .build()
-                    )
-            }
-            return
-        }
         val pin =
             EditText(this).apply {
                 inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
@@ -273,22 +378,22 @@ class AccesoActivity : FragmentActivity() {
             patron.limpiar()
             if (texto.length < (if (tipo == "pin") 6 else 4))
                 return@boton Ui.aviso(this, "Entrada demasiado corta")
-            if (nuevo && primero == null) return@boton solicitar(tipo, true, texto)
-            if (nuevo && texto != primero) {
-                Ui.aviso(this, "No coincide")
-                return@boton solicitar(tipo, true)
-            }
             if (intentos.getLong(llave + "hasta", 0) > System.currentTimeMillis())
                 return@boton Ui.aviso(this, "Espera antes de reintentar")
             ocupado = true
+            val turno = ciclo
             val guardado = Acceso.metodo(chat)
             cola.execute {
-                val dato = if (nuevo) tipo + ":" + Verificador.crear(texto) else guardado
-                val ok = nuevo || Verificador.valido(texto, dato.substringAfter(':'))
+                val ok = Verificador.valido(texto, guardado.substringAfter(':'))
                 runOnUiThread {
                     ocupado = false
-                    if (ok) exito(nuevo, dato)
-                    else {
+                    if (turno != ciclo || !vigente() || guardado != Acceso.metodo(chat))
+                        return@runOnUiThread
+                    if (ok) {
+                        intentos.edit().remove(llave).remove(llave + "hasta").apply()
+                        antiguoVerificado = true
+                        ajustes()
+                    } else {
                         val n = intentos.getInt(llave, 0) + 1
                         val e = intentos.edit().putInt(llave, n)
                         if (n >= 5)
@@ -306,9 +411,18 @@ class AccesoActivity : FragmentActivity() {
     }
 
     override fun onStop() {
+        ciclo++
         super.onStop()
         // No dejar abierta la pantalla de cambio de clave sin supervisión.
-        if (editar && !isChangingConfigurations && !isFinishing) finish()
+        if (!isChangingConfigurations && !isFinishing) {
+            solicitud = null
+            lector.cancelAuthentication()
+            if (editar) finish()
+            else if (antiguoVerificado) {
+                antiguoVerificado = false
+                credencialAnterior(Acceso.metodo(chat).substringBefore(':'))
+            } else if (Acceso.metodo(chat) == "bio") pendienteInicio = true
+        }
     }
 
     override fun onBackPressed() {
