@@ -17,6 +17,7 @@ class AsunaApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Api.iniciar(this)
+        CacheEstados.programar(this)
         Acceso.iniciar()
         registerActivityLifecycleCallbacks(Acceso)
     }
