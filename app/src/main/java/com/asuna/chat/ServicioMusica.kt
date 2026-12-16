@@ -43,6 +43,13 @@ class ServicioMusica : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = sesion
 
+    override fun onTaskRemoved(rootIntent: android.content.Intent?) {
+        // Mantener la sesión mientras exista reproducción activa, incluso al cerrar la tarea.
+        if (!sesion.player.playWhenReady || sesion.player.mediaItemCount == 0 || sesion.player.playbackState == Player.STATE_ENDED) {
+            stopSelf()
+        }
+    }
+
     override fun onDestroy() {
         motor = null
         sesion.player.release()
