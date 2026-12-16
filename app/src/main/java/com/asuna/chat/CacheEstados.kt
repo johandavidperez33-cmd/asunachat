@@ -8,6 +8,7 @@ import org.json.JSONArray
 object CacheEstados {
     private const val MAX_BYTES = 192L * 1024 * 1024
     private val bloqueos = Array(32) { Any() }
+    private const val VIDA_MS = 86400000L
     private val cola = Executors.newSingleThreadExecutor()
 
     private fun carpeta(c: Context) = File(c.cacheDir, "estados").apply { mkdirs() }
@@ -15,7 +16,7 @@ object CacheEstados {
     @Synchronized
     private fun limpiar(c: Context, conservar: File? = null) {
         var bytes = conservar?.length() ?: 0L
-        val limite = System.currentTimeMillis() - 86400000L
+        val limite = System.currentTimeMillis() - VIDA_MS
         carpeta(c)
             .listFiles()
             ?.sortedByDescending { it.lastModified() }
@@ -31,10 +32,11 @@ object CacheEstados {
         require(Regex("/(archivos|fotos)/[A-Za-z0-9_.-]+").matches(ruta) && !ruta.contains(".."))
         val f = File(carpeta(c), ruta.substringAfterLast('/'))
         synchronized(bloqueos[f.name.hashCode() and 31]) {
+            if (f.exists() && System.currentTimeMillis() - f.lastModified() >= VIDA_MS) f.delete()
             if (f.length() == 0L) {
                 Api.descargar(ruta, f) {}
                 limpiar(c, f)
-            } else f.setLastModified(System.currentTimeMillis())
+            }
         }
         return f
     }
@@ -42,12 +44,13 @@ object CacheEstados {
     fun foto(nombre: String) =
         Api.contextoApp?.let {
             if (nombre.contains('/') || nombre.contains("..")) null
-            else File(carpeta(it), nombre).takeIf { f -> f.isFile }
+            else File(carpeta(it), nombre).takeIf { f -> f.isFile && System.currentTimeMillis() - f.lastModified() < VIDA_MS }
         }
 
     fun anticipar(c: Context, datos: JSONArray) {
         val cuenta = Api.miId
         cola.execute {
+            limpiar(c)
             for (i in 0 until datos.length()) {
                 if (cuenta != Api.miId || !Api.prefs.getBoolean("precargar", true)) break
                 val o = datos.optJSONObject(i) ?: continue
