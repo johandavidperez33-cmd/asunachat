@@ -16,9 +16,7 @@ object AsunaBrowser {
         val p = u.path.orEmpty()
         bloqueada(h) ||
             ((h == "youtube.com" || h.endsWith(".youtube.com")) &&
-                (p == "/api/stats/ads" || p.startsWith("/pagead/") || p.startsWith("/ptracking"))) ||
-            ((h == "tiktok.com" || h.endsWith(".tiktok.com")) &&
-                (p.startsWith("/api/ad/") || p.startsWith("/api/ads/")))
+                (p == "/api/stats/ads" || p.startsWith("/pagead/") || p.startsWith("/ptracking")))
     }.getOrDefault(false)
 
     fun segura(url: String): Boolean = runCatching {

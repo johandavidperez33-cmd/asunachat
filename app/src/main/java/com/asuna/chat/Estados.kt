@@ -100,13 +100,13 @@ class EstadoActivity : Activity() {
         foto = ImageView(this).apply { scaleType = if (mio) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP }
         foto.background = Ui.fondo(Color.BLACK, Ui.dp(this, if (mio) 48 else 18).toFloat())
         foto.clipToOutline = true
-        fondo.addView(foto, FrameLayout.LayoutParams(-1, -1).apply { if (!mio) { topMargin = Ui.dp(this@EstadoActivity, 48); bottomMargin = Ui.dp(this@EstadoActivity, 154); leftMargin = Ui.dp(this@EstadoActivity, 0); rightMargin = Ui.dp(this@EstadoActivity, 0) } })
+        fondo.addView(foto, FrameLayout.LayoutParams(-1, -1).apply { if (!mio) { topMargin = Ui.dp(this@EstadoActivity, 72); bottomMargin = Ui.dp(this@EstadoActivity, 108); leftMargin = Ui.dp(this@EstadoActivity, 0); rightMargin = Ui.dp(this@EstadoActivity, 0) } })
         texto = Ui.texto(this, "", 28f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(context, 28), 0, Ui.dp(context, 28), 0) }
         texto.breakStrategy=android.text.Layout.BREAK_STRATEGY_BALANCED
         texto.setLineSpacing(0f,1.1f)
         fondo.addView(texto, FrameLayout.LayoutParams(-1, -1).apply {
             topMargin=Ui.dp(this@EstadoActivity,72)
-            bottomMargin=Ui.dp(this@EstadoActivity,if(mio) 100 else 154)
+            bottomMargin=Ui.dp(this@EstadoActivity,if(mio) 100 else 108)
         })
         cargando = ProgressBar(this).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE); visibility = View.GONE }
         fondo.addView(cargando, FrameLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48), Gravity.CENTER))
@@ -125,12 +125,22 @@ class EstadoActivity : Activity() {
         quien.addView(Ui.avatar(this, 36, u.optString("nombre"), u.optString("foto").ifEmpty { null }))
         pie = Ui.texto(this, "", 13f, 0xDDFFFFFF.toInt())
         val nombres = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 10), 0, 0, 0) }
-        nombres.addView(Ui.texto(this, if (mio) "Mi estado" else u.optString("nombre"), 15f, Color.WHITE, true)); nombres.addView(pie)
+        nombres.addView(Ui.texto(this, if (mio) "Mi estado" else u.optString("nombre"), 15f, Color.WHITE, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }); nombres.addView(pie)
         quien.addView(nombres, LinearLayout.LayoutParams(0, -2, 1f))
         if (mio) quien.addView(Ui.texto(this, "🗑️", 20f).apply { setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), 0); setOnClickListener { borrar() } })
-        quien.addView(Ui.texto(this, "✕", 22f, Color.WHITE).apply { setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 8), 0); setOnClickListener { finish() } })
-        if (mio) arriba.addView(quien) else { fondo.addView(quien, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@EstadoActivity, 106); leftMargin = Ui.dp(this@EstadoActivity, 16); rightMargin = Ui.dp(this@EstadoActivity, 16) }); arriba.addView(Ui.texto(this, "✕", 24f, Color.WHITE).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 8), 0, 0); setOnClickListener { finish() } }) }
-        if (!mio) quien.addView(Ui.texto(this, "⋯", 24f, Color.WHITE).apply { setPadding(Ui.dp(context, 8), 0, Ui.dp(context, 8), 0); setOnClickListener { val menu = android.widget.PopupMenu(this@EstadoActivity, this); for (i in 0 until abajo.childCount) { val item = abajo.getChildAt(i) as LinearLayout; menu.menu.add((item.getChildAt(1) as android.widget.TextView).text).setOnMenuItemClickListener { item.performClick(); true } }; menu.show() } })
+        arriba.addView(quien)
+        if (!mio) {
+            quien.setOnLongClickListener { ancla ->
+                val menu = android.widget.PopupMenu(this@EstadoActivity, ancla)
+                for (i in 0 until abajo.childCount) {
+                    val item = abajo.getChildAt(i) as LinearLayout
+                    val etiqueta = (item.getChildAt(1) as android.widget.TextView).text
+                    menu.menu.add(etiqueta).setOnMenuItemClickListener { item.performClick(); true }
+                }
+                menu.show()
+                true
+            }
+        }
         fondo.addView(arriba, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
         // Barra de abajo: descargar, reenviar y silenciar (silenciar solo en historias de otros)

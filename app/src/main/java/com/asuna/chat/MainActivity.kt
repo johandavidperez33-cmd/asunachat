@@ -105,20 +105,20 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(Ui.dp(this, 54), Ui.dp(this, 54)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
         barra.addView(Ui.texto(this, "AsunaChat", 26f, Color.WHITE, true).apply { typeface = if (Build.VERSION.SDK_INT >= 28) android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, 600, false) else android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD); letterSpacing = -0.056f; maxLines = 1; setAutoSizeTextTypeUniformWithConfiguration(14,26,1,android.util.TypedValue.COMPLEX_UNIT_SP); setOnClickListener { toqueBoveda() } }, LinearLayout.LayoutParams(0, -2, 1f))
         barra.addView(FrameLayout(this).apply {
-            background = vidrio(Ui.dp(context, 20).toFloat())
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 20f))
             addView(Ui.icono(context, R.drawable.ic_asuna_browser, Ui.TEXTO, 24), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             contentDescription = "Asuna Browser"
             setOnClickListener { startActivity(Intent(this@MainActivity, AsunaBrowserActivity::class.java)) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
         // 👑 Panel del owner: solo se ve en la cuenta del creador
         botonOwner = FrameLayout(this).apply {
-            background = vidrio(Ui.dp(context, 20).toFloat()); visibility = if (Api.yo.optBoolean("creador")) View.VISIBLE else View.GONE
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 20f)); visibility = if (Api.yo.optBoolean("creador")) View.VISIBLE else View.GONE
             addView(Ui.texto(context, "👑", 18f).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             setOnClickListener { startActivity(Intent(this@MainActivity, PanelOwnerActivity::class.java)) }
         }
         barra.addView(botonOwner, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
         barra.addView(FrameLayout(this).apply {
-            background = vidrio(Ui.dp(context, 20).toFloat())
+            background = Ui.fondo(Ui.PANEL2, Ui.dp(context, 20f))
             addView(Ui.icono(context, R.drawable.ic_buscar, Color.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             setOnClickListener { BuscarActivity.chats = ultimosChats; startActivity(Intent(this@MainActivity, BuscarActivity::class.java)) }
         }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)).apply { rightMargin = Ui.dp(this@MainActivity, 10) })
@@ -148,11 +148,26 @@ class MainActivity : Activity() {
         contenido.addView(filaHistorias)
         lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 4), Ui.dp(context, 12), Ui.dp(context, 72)) }
         contenido.addView(lista)
-        secciones = ScrollView(this).apply { addView(contenido); isVerticalScrollBarEnabled = false }
+        val espacioBarra = Ui.dp(this, 84)
+        secciones = ScrollView(this).apply {
+            addView(contenido)
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            setPadding(0, 0, 0, espacioBarra)
+        }
         musica = PanelMusica(this, mini)
-        col.addView(musica, LinearLayout.LayoutParams(-1, 0, 1f))
-        col.addView(secciones, LinearLayout.LayoutParams(-1, 0, 1f))
-        raiz.addView(col,FrameLayout.LayoutParams(-1,-1).apply { bottomMargin=Ui.dp(this@MainActivity,84) })
+        musica.volverAMusica = { elegirPestana(4) }
+        musica.reservarBarra = { visible ->
+            (secciones.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                val alto=if(visible) Ui.dp(this,56) else 0
+                if(lp.topMargin!=alto){ lp.topMargin=alto; secciones.layoutParams=lp }
+            }
+        }
+        val zona = FrameLayout(this)
+        zona.addView(secciones,FrameLayout.LayoutParams(-1,-1))
+        zona.addView(musica,FrameLayout.LayoutParams(-1,-1).apply { bottomMargin=espacioBarra })
+        col.addView(zona, LinearLayout.LayoutParams(-1,0,1f))
+        raiz.addView(col, FrameLayout.LayoutParams(-1, -1))
         // Barra inferior
         val dock = LinearLayout(this).apply {
             contentDescription="Navegación principal"
@@ -277,8 +292,8 @@ class MainActivity : Activity() {
         App.enviarFallo(this)
     }
 
-    override fun onPause() { listaActiva = false; pausaRecarga.removeCallbacks(recargaChats); recargaProgramada = false; if (::musica.isInitialized) musica.cerrarVideo(); super.onPause(); reintento.removeCallbacks(reintentar) }
-    override fun onResume() { super.onResume(); if(Acceso.bloqueada(this)) return; listaActiva = true; if (Api.hayCuenta()) {
+    override fun onPause() { listaActiva = false; pausaRecarga.removeCallbacks(recargaChats); recargaProgramada = false; if (::musica.isInitialized) musica.pausarWeb(); super.onPause(); reintento.removeCallbacks(reintentar) }
+    override fun onResume() { super.onResume(); if(Acceso.bloqueada(this)) return; if (::musica.isInitialized) musica.regresarWeb(); listaActiva = true; if (Api.hayCuenta()) {
         if (ultimosChats.length() == 0) try {
             cache.getString("chats", null)?.let { ultimosChats = JSONArray(it) }
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
@@ -432,10 +447,10 @@ class MainActivity : Activity() {
 
     private fun elegirPestana(i: Int, cargarAhora: Boolean = true) {
         pestana = i; verArchivados = false
-        (secciones.layoutParams as LinearLayout.LayoutParams).let { lp -> lp.bottomMargin = Ui.dp(this, 0); secciones.layoutParams = lp }
+        (secciones.layoutParams as FrameLayout.LayoutParams).let { lp -> lp.bottomMargin = Ui.dp(this, 0); secciones.layoutParams = lp }
         lista.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 72))
-        musica.visibility = if (i == 4) View.VISIBLE else View.GONE
-        if (i == 4) musica.abrir() else musica.cerrarVideo()
+        musica.mostrarPestana(i == 4)
+        if (i == 4) musica.abrir()
         secciones.visibility = if (i == 4) View.GONE else View.VISIBLE
         botonMas.visibility = View.VISIBLE
         botonIA.visibility = secciones.visibility
@@ -1016,9 +1031,9 @@ class MainActivity : Activity() {
             (p.parent as? android.view.ViewGroup)?.removeView(p)
             historias.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; clipChildren = false; clipToPadding = false
-                addView(FrameLayout(context).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 32), 0, 0)
+                addView(FrameLayout(context).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 2), 0, 0)
                     addView(p, FrameLayout.LayoutParams(Ui.dp(context, 56), Ui.dp(context, 76), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)) },
-                    LinearLayout.LayoutParams(-1, Ui.dp(context, 108)))
+                    LinearLayout.LayoutParams(-1, Ui.dp(context, 78)))
                 addView(Ui.texto(context, "Instantáneas", 12f, 0xFFCCCCCC.toInt()).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 4), 0, 0) }, LinearLayout.LayoutParams(-1, -2))
                 layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 84), -2).apply { rightMargin = Ui.dp(context, 4) }
             })
@@ -1046,7 +1061,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setOnClickListener { accion() }
             layoutParams = LinearLayout.LayoutParams(ancho, -2).apply { rightMargin = Ui.dp(context, 4) }
         }
-        val marco = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 46), 0, 0) }
+        val marco = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 16), 0, 0) }
         marco.addView(Ui.avatar(this, 62, nombre, foto), FrameLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 62), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         // Burbuja de pensamiento: globo + dos puntitos que bajan hacia la foto
         val globo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START }

@@ -267,6 +267,22 @@ class EspaciosActivity : Activity() {
                     }
                 }
             } else if (tipo != "Red") {
+            val opcionesCanal = Ui.texto(this, "⋮", 26f, Ui.TEXTO, true).apply { gravity = android.view.Gravity.END }
+            col.addView(opcionesCanal)
+            opcionesCanal.setOnClickListener {
+                PopupMenu(this, opcionesCanal).apply {
+                    menu.add("Compartir canal").setOnMenuItemClickListener {
+                        val texto = e.getString("nombre") + " · Canal de Asuna Chat #" + id
+                        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, texto), "Compartir canal"))
+                        true
+                    }
+                    if (admin) menu.add("Editar descripción").setOnMenuItemClickListener {
+                        Ui.pedirTexto(this@EspaciosActivity, "Descripción del canal", "Descripción") { ejecutar("perfil", "descripcion" to it) }
+                        true
+                    }
+                    show()
+                }
+            }
             if (e.optInt("propietario") != Api.miId) boton(if (tipo == "Red") "Salir de la comunidad" else "Dejar de seguir") { ejecutar("salir") }
             else
                 boton("Administrar permisos") {
@@ -359,12 +375,16 @@ class EspaciosActivity : Activity() {
             if (tipo == "Red") col.getChildAt(col.childCount - 1).tag = "avisos-red"
             if (admin && tipo == "Difusión") {
                 (campo.parent as? android.view.ViewGroup)?.removeView(campo)
-                val fila = Ui.fila(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+                val fila = Ui.fila(this).apply {
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(Ui.dp(context, 8), Ui.dp(context, 6), Ui.dp(context, 8), Ui.dp(context, 8))
+                    background = Ui.fondo(Ui.PANEL, Ui.dp(context, 26f))
+                }
                 campo.hint = "Escribe algo"
                 fila.addView(Ui.boton(this, "＋", false) { abrirAdjuntos() }, LinearLayout.LayoutParams(Ui.dp(this,44), -2))
                 fila.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
                 fila.addView(Ui.boton(this, "📷", false) { elegirGaleria() }, LinearLayout.LayoutParams(Ui.dp(this,44), -2))
-                fila.addView(Ui.boton(this, "➤", true) { publicar() }, LinearLayout.LayoutParams(Ui.dp(this,48), -2))
+                fila.addView(Ui.boton(this, "➤", true) { publicar() }, LinearLayout.LayoutParams(Ui.dp(this,48), Ui.dp(this,48)).apply { leftMargin = Ui.dp(this@EspaciosActivity, 4) })
                 pie.addView(fila)
             } else if (admin) {
                 col.addView(campo)
@@ -384,6 +404,42 @@ class EspaciosActivity : Activity() {
             Ui.margen(tarjeta, this, arriba = 16)
             tarjeta.addView(Ui.texto(this, Ui.haceCuanto(p.getLong("creado")), 12f, Ui.GRIS))
             tarjeta.addView(Ui.texto(this, p.getString("texto"), 17f))
+            p.optJSONObject("encuesta")?.let { encuesta ->
+                val opciones = encuesta.getJSONArray("opciones")
+                val votos = encuesta.filas("votos")
+                val total = votos.sumOf { it.optInt("n") }
+                val mia = encuesta.optInt("mia", -1)
+                val quiz = encuesta.optBoolean("cuestionario")
+                tarjeta.addView(Ui.texto(this, if (quiz) "Cuestionario" else "Encuesta", 13f, Ui.ROSA, true))
+                for (i in 0 until opciones.length()) {
+                    val cantidad = votos.find { it.optInt("opcion") == i }?.optInt("n") ?: 0
+                    val porcentaje = if (total == 0) 0 else cantidad * 100 / total
+                    val marca = if (mia == i) "● " else "○ "
+                    val acierto = if (quiz && encuesta.optInt("correcta", -1) == i) " ✓" else ""
+                    tarjeta.addView(Ui.boton(this, marca + opciones.getString(i) + acierto + " · " + porcentaje + "%", false) {
+                        if (!quiz || mia < 0) ejecutar("votarCanal", "post" to p.getInt("id"), "opcion" to i)
+                    })
+                    tarjeta.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; progress = porcentaje })
+                }
+                tarjeta.addView(Ui.texto(this, "$total votos", 12f, Ui.GRIS))
+            }
+            if (p.optBoolean("pregunta")) {
+                tarjeta.addView(Ui.texto(this, "Pregunta del canal", 13f, Ui.ROSA, true))
+                tarjeta.addView(Ui.boton(this, if (p.optString("miRespuesta").isBlank()) "Responder" else "Editar mi respuesta", false) {
+                    Ui.pedirTexto(this, "Responder pregunta", "Tu respuesta privada") { texto ->
+                        if (texto.isNotBlank()) ejecutar("responderPregunta", "post" to p.getInt("id"), "texto" to texto)
+                    }
+                })
+                p.optJSONArray("respuestas")?.let { respuestas ->
+                    tarjeta.addView(Ui.boton(this, "Ver respuestas (" + respuestas.length() + ")", false) {
+                        val contenido = (0 until respuestas.length()).joinToString("\n\n") { i ->
+                            val respuesta = respuestas.getJSONObject(i)
+                            respuesta.optString("nombre") + ": " + respuesta.optString("texto")
+                        }
+                        android.app.AlertDialog.Builder(this).setTitle("Respuestas privadas").setMessage(contenido.ifBlank { "Todavía no hay respuestas" }).setPositiveButton("Cerrar", null).show()
+                    })
+                }
+            }
             val url = p.getString("url")
             when (val medio = p.getString("medio")) {
                 "foto" ->
@@ -455,6 +511,25 @@ class EspaciosActivity : Activity() {
         if (req == 17 && res == RESULT_OK) seleccionar(data?.data)
     }
 
+    private fun crearEncuesta(quiz: Boolean) {
+        val panel = Ui.columna(this)
+        val pregunta = Ui.campo(this, "Pregunta")
+        panel.addView(pregunta)
+        val opciones = (1..4).map { i -> Ui.campo(this, "Opción " + i).also { panel.addView(it) } }
+        val correcta = Ui.campo(this, "Número de respuesta correcta")
+        if (quiz) { correcta.inputType = android.text.InputType.TYPE_CLASS_NUMBER; panel.addView(correcta) }
+        val d = android.app.AlertDialog.Builder(this).setTitle(if (quiz) "Nuevo cuestionario" else "Nueva encuesta").setView(panel).setNegativeButton("Cancelar", null).setPositiveButton("Publicar", null).create()
+        d.setOnShowListener {
+            d.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val textos = opciones.map { it.text.toString().trim() }.filter { it.isNotEmpty() }
+                val indice = if (quiz) (correcta.text.toString().toIntOrNull() ?: 0) - 1 else -1
+                if (pregunta.text.isBlank() || textos.size < 2 || textos.distinct().size != textos.size || (quiz && indice !in textos.indices)) Ui.aviso(this, "Revisa la pregunta y las opciones")
+                else { d.dismiss(); ejecutar("publicar", "texto" to pregunta.text.toString(), "opciones" to org.json.JSONArray(textos), "correcta" to indice) }
+            }
+        }
+        d.show()
+    }
+
     private fun elegirGaleria() {
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")), 17)
     }
@@ -478,7 +553,10 @@ class EspaciosActivity : Activity() {
                     pie.removeView(panel)
                     when (i) {
                         0, 1 -> elegirGaleria()
-                        else -> Ui.pedirTexto(this, nombres[i], "Escribe la pregunta") { campo.setText(nombres[i] + ": " + it) }
+                        4 -> Ui.pedirTexto(this, "Nueva pregunta", "Escribe la pregunta") { texto ->
+                            if (texto.isNotBlank()) ejecutar("publicar", "texto" to texto, "pregunta" to true)
+                        }
+                        else -> crearEncuesta(i == 3)
                     }
                 }
             }
