@@ -38,7 +38,7 @@ jobs:
       - name: Compilar
         env:
           FIRMA_CLAVE: ${{ secrets.FIRMA_CLAVE }}
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleRelease --no-daemon --stacktrace
 
       # 🧪 Ramas de trabajo: solo se fabrica y se guarda para probar (la gente NO recibe aviso de actualización)
       - name: Guardar el APK de prueba
@@ -46,7 +46,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: asunachat-prueba
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/release/*.apk
           retention-days: 7
 
       # 🚀 Solo al hacer Merge (rama principal) se publica la versión oficial y a la gente le sale "Actualizar"
@@ -55,10 +55,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          D=app/build/outputs/apk/debug
-          cp $D/app-universal-debug.apk asunachat.apk
+          D=app/build/outputs/apk/release
+          cp $D/app-universal-release.apk asunachat.apk
           # Uno por tipo de celular (más livianos): la app baja el que le sirve
-          for a in arm64-v8a armeabi-v7a x86 x86_64; do cp $D/app-$a-debug.apk asunachat-$a.apk; done
+          for a in arm64-v8a armeabi-v7a x86 x86_64; do cp $D/app-$a-release.apk asunachat-$a.apk; done
           echo "{\"version\": $NUMERO_VERSION, \"nombre\": \"1.$NUMERO_VERSION\"}" > version.json
           V=$NUMERO_VERSION
           cp asunachat.apk asunachat-$V.apk

@@ -57,7 +57,13 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
-        release { isMinifyEnabled = false }
+        // 🛡️ Versión normal (no "de pruebas"): Play Protect desconfía menos. Misma firma: se instala encima sin reinstalar.
+        release {
+            signingConfig = signingConfigs.getByName("fija")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
     }
     compileOptions {
         isCoreLibraryDesugaringEnabled = true;
