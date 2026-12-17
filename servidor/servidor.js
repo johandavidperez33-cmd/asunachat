@@ -224,6 +224,8 @@ function idDueno() {
     idCreador = valido(parseInt(ajuste('owner_id'), 10))
         || (tel && q('SELECT id FROM usuarios WHERE telefono = ?').get(tel)?.id)
         || q("SELECT MIN(id) id FROM usuarios WHERE id <> ? AND usuario <> 'asunaia' AND usuario NOT LIKE 'eliminada_%'").get(idBot())?.id;
+    // 📌 El dueño queda FIJO para siempre: nada del servidor ni del bot lo cambia. Solo a mano con servidor/dueno.js
+    if (idCreador && !ajuste('owner_id')) guardarAjuste('owner_id', idCreador);
     return idCreador;
 }
 function esCreador(id) { return !!id && id === idDueno(); }
