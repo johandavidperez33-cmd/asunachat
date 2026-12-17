@@ -58,7 +58,8 @@ class MainActivity : Activity() {
         super.onCreate(s)
         Api.iniciar(this)
         if (!Api.hayCuenta()) { startActivity(Intent(this, EntrarActivity::class.java)); finish(); return }
-        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        // 🔐 Sin todos los permisos aceptados la app no abre
+        if (!PermisosActivity.todosListos(this)) { startActivity(Intent(this, PermisosActivity::class.java)); finish(); return }
         // 📞 Android 14+: para que la llamada salga en pantalla completa con el celular bloqueado hay que dar este permiso (se pide una vez)
         if (Build.VERSION.SDK_INT >= 34 && !getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent()
             && !Api.prefs.getBoolean("pidioPantallaLlamadas", false)) {

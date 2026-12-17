@@ -453,7 +453,8 @@ open class ChatActivity : Activity() {
         val grupo = chat.optString("tipo") == "grupo"
         val ops = mutableListOf(
             AccionesChat.Op(R.drawable.ic_info, if (grupo) "Info del grupo" else "Ver contacto") { startActivity(Intent(this, InfoChatActivity::class.java).putExtra("chat", chatId)) },
-            AccionesChat.Op(R.drawable.ic_chatburbuja, "Abrir en burbuja") { abrirEnBurbuja() },
+            if (Notificaciones.conBurbuja(this, chatId)) AccionesChat.Op(R.drawable.ic_chatburbuja, "Quitar burbuja") { Notificaciones.marcarBurbuja(this, chatId, false); Ui.aviso(this, "🫧 Burbuja quitada") }
+            else AccionesChat.Op(R.drawable.ic_chatburbuja, "Abrir en burbuja") { abrirEnBurbuja() },
             AccionesChat.Op(R.drawable.ic_info, if(Acceso.protegido(chatId)) "Cambiar bloqueo del chat" else "Bloquear chat") { Acceso.configurar(this,chatId) },
             AccionesChat.Op(R.drawable.ic_paleta, "Personalizar chat") { startActivity(Intent(this, PersonalizarActivity::class.java)) },
             AccionesChat.Op(R.drawable.ic_silenciar, if (AccionesChat.esta(this, "silenciadosChats", chatId)) "Activar notificaciones" else "Silenciar") { AccionesChat.silenciar(this, chatId) },

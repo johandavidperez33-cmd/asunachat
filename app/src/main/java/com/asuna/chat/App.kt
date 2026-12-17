@@ -21,6 +21,7 @@ object App {
     fun iniciar(a: Application) {
         app = a
         guardarFallos()
+        limpiarCache(a)
         if (Build.VERSION.SDK_INT < 35) return   // en Android 14 o menos el sistema ya lo hace solo
         a.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityPostCreated(a: Activity, b: Bundle?) { margenes(a) }
@@ -32,6 +33,28 @@ object App {
             override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
             override fun onActivityDestroyed(a: Activity) {}
         })
+    }
+
+    /**
+     * 🧹 Limpieza de la caché (una vez al día, en segundo plano): fotos, adjuntos y audios temporales
+     * crecían sin límite y con los días la app se ponía lenta. Se borra lo de más de 7 días y,
+     * si aún pasa de 400 MB, lo más viejo primero. Los stickers, la música guardada y los chats NO se tocan.
+     */
+    private fun limpiarCache(c: Application) {
+        val prefs = c.getSharedPreferences("asunachat", android.content.Context.MODE_PRIVATE)
+        val ahora = System.currentTimeMillis()
+        if (ahora - prefs.getLong("ultimaLimpieza", 0) < 24 * 3600_000L) return
+        prefs.edit().putLong("ultimaLimpieza", ahora).apply()
+        Thread {
+            try {
+                val limite = ahora - 7 * 24 * 3600_000L
+                val archivos = c.cacheDir.walkTopDown().filter { it.isFile }.toMutableList()
+                archivos.filter { it.lastModified() < limite }.forEach { it.delete() }
+                val quedan = archivos.filter { it.exists() }.sortedBy { it.lastModified() }
+                var total = quedan.sumOf { it.length() }
+                for (f in quedan) { if (total <= 400L * 1024 * 1024) break; total -= f.length(); f.delete() }
+            } catch (_: Exception) { }
+        }.apply { priority = Thread.MIN_PRIORITY }.start()
     }
 
     // 🧠 Cuando Android pide memoria (o la app se va al fondo) se sueltan las fotos guardadas en RAM
