@@ -107,6 +107,18 @@ object Actualizador {
             (if (esXiaomi()) "\n⚠️ Xiaomi/Redmi/POCO siempre pide confirmar, salvo que se desactive la optimización de MIUI/HyperOS" else "")
     }
 
+    /** ✅ Si la app acaba de actualizarse, avisa al servidor para que borre su copia del APK. */
+    fun avisarInstalada(c: android.content.Context) {
+        val p = c.getSharedPreferences("actualizador", android.content.Context.MODE_PRIVATE)
+        val antes = p.getInt("versionAnterior", 0)
+        if (antes == BuildConfig.VERSION_CODE) return
+        p.edit().putInt("versionAnterior", BuildConfig.VERSION_CODE).apply()
+        if (antes == 0) return
+        anotar(c, "Actualizada a la ${BuildConfig.VERSION_CODE} ✅")
+        Thread { try { Api.post("/api/apk/instalada", "version" to BuildConfig.VERSION_CODE) } catch (_: Exception) { } }.start()
+        try { archivoPendiente(c).delete() } catch (_: Exception) { }
+    }
+
     /** Al volver a la app también se revisa (como máximo una vez por minuto). */
     private var ultimaRevision = 0L
     fun revisarSiToca(act: Activity) {
@@ -143,7 +155,10 @@ object Actualizador {
                         try {
                             // ⚡ Se baja solo el APK de este tipo de celular (~40 MB en vez de 125 MB); si no está, el universal
                             val desde = tmp.length()
-                            val apk = if (desde > 0) try { descargar(BASE + archivoApk() + "?v=$version", 60000, desde) } catch (e: Exception) { tmp.delete(); throw e } else try { descargar(BASE + archivoApk() + "?v=$version", 60000, desde) } catch (e: Exception) { descargar(BASE + "asunachat.apk?v=$version", 60000, desde) }
+                            // 1º del servidor del chat (más rápido); si no lo tiene, de GitHub
+                            val delServidor = try { descargarUnaVez("${Api.servidor}/apk/$version/${archivoApk()}", 60000, desde) } catch (_: Exception) { null }
+                            if (delServidor != null) anotar(c, "Bajando del servidor del chat")
+                            val apk = delServidor ?: if (desde > 0) try { descargar(BASE + archivoApk() + "?v=$version", 60000, desde) } catch (e: Exception) { tmp.delete(); throw e } else try { descargar(BASE + archivoApk() + "?v=$version", 60000, desde) } catch (e: Exception) { descargar(BASE + "asunachat.apk?v=$version", 60000, desde) }
                             val sigue = apk.responseCode == 206
                             val total = (if (sigue) desde else 0L) + apk.contentLengthLong.coerceAtLeast(0)
                             anotar(c, if (sigue) "Siguiendo la descarga desde ${desde / 1048576} MB" else "Bajando ${total / 1048576} MB…")
