@@ -107,7 +107,8 @@ class GrupoLlamadaActivity : Activity() {
     private fun join() {
         Api.enFondoSimple({ Api.post("/api/grupollamada/unir","chat" to chat,"video" to video,"confirmar" to true) },error={ m -> h.post { status.text=if(m.contains("No existe",true)) "Llamadas grupales aún no disponibles en el servidor" else m } }) { r -> h.post {
             if(closed) { Api.enFondoSimple { Api.post("/api/grupollamada/salir","chat" to chat,"id" to r.optString("id")) }; return@post }
-            sala=r.optString("id"); video=r.optBoolean("video")
+            // 📹 Si yo pedí video, mi cámara se prende aunque la llamada empezara solo con audio
+            sala=r.optString("id"); video=video || r.optBoolean("video")
             try { prepare(r); pending.filter { it.optString("sala")==sala }.forEach { e -> e.optJSONObject("datos")?.let { rtc?.signal(e.optInt("de"),it) } }; pending.clear(); sync(r); poll() }
             catch(e:Exception) { status.text="No se pudieron iniciar los medios"; finish() }
         } }
@@ -121,7 +122,7 @@ class GrupoLlamadaActivity : Activity() {
         val f=PeerConnectionFactory.builder().setVideoEncoderFactory(DefaultVideoEncoderFactory(ctx,true,true)).setVideoDecoderFactory(DefaultVideoDecoderFactory(ctx)).createPeerConnectionFactory()
         factory=f
         audioSource=f.createAudioSource(MediaConstraints()); audioTrack=f.createAudioTrack("grupoAudio",audioSource)
-        if(video) {
+        if(video && checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED) {
             val en=Camera2Enumerator(this)
             val name=en.deviceNames.firstOrNull { en.isFrontFacing(it) } ?: en.deviceNames.firstOrNull()
             if(name!=null) {

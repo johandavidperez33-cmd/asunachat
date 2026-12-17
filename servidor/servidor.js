@@ -1008,6 +1008,7 @@ ruta('POST', '/api/grupollamada/unir', ({yo,cuerpo}) => {
         guardarMensaje(chatId, yo.id, `${sala.video ? '📹' : '📞'} ${yo.nombre} inició una ${sala.video ? 'videollamada' : 'llamada'} grupal. Toca el botón de llamada para unirte.`, null, 1);
     }
     if (!sala.gente.has(yo.id) && sala.gente.size >= 8) falla(409,'Llamada llena');
+    if (cuerpo.video) sala.video = true;   // si alguien entra con video, la llamada pasa a videollamada
     if (sala.gente.has(yo.id)) quitarParticipante(sala, yo.id);
     sala.gente.set(yo.id, {ultimo: Date.now(), cola: cuerpo.confirmar === true ? [] : null});
     return {id:sala.id, video:sala.video, participantes:[...sala.gente.keys()], ice:servidoresICE(yo.id)};
