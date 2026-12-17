@@ -564,7 +564,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         }) { Ui.aviso(this,"Guardada en tu galería") }
     }
 
-    private fun tomar() { startActivityForResult(Intent(this, CamaraActivity::class.java), 40) }
+    private fun tomar() { startActivityForResult(Intent(this, CamaraActivity::class.java).putExtra("clasica", true), 40) }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
