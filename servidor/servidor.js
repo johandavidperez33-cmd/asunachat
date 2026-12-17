@@ -475,18 +475,24 @@ const ocultarCorreo = (c) => c.replace(/^(.)(.*)(@.*)$/, (_, a, b, d) => a + '*'
 const correoListo = () => !!(process.env.SMTP_USUARIO && process.env.SMTP_CLAVE);
 
 /** Envía un correo por SMTP con TLS (por defecto Gmail: smtp.gmail.com:465). Sin paquetes extra. */
-function enviarCorreo(para, asunto, cuerpoTexto) {
+function enviarCorreo(para, asunto, cuerpoTexto, adjunto = null) {
     const tls = require('tls');
     const host = process.env.SMTP_HOST || 'smtp.gmail.com', puerto = parseInt(process.env.SMTP_PUERTO, 10) || 465;
     const usuario = process.env.SMTP_USUARIO, clave = process.env.SMTP_CLAVE, de = process.env.SMTP_DE || usuario;
     const b64 = (t) => Buffer.from(t, 'utf8').toString('base64');
     const mensaje = [`From: AsunaChat <${de}>`, `To: <${para}>`, `Subject: =?UTF-8?B?${b64(asunto)}?=`, 'MIME-Version: 1.0',
-        'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', `Date: ${new Date().toUTCString()}`, '',
-        b64(cuerpoTexto).replace(/.{76}/g, '$&\r\n')].join('\r\n');
+        `Date: ${new Date().toUTCString()}`,
+        ...(adjunto ? (() => {   // 📎 con archivo adjunto (la copia de seguridad)
+            const limite = 'asuna' + aleatorio(12);
+            return [`Content-Type: multipart/mixed; boundary="${limite}"`, '', `--${limite}`,
+                'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64(cuerpoTexto).replace(/.{76}/g, '$&\r\n'),
+                `--${limite}`, `Content-Type: application/octet-stream; name="${adjunto.nombre}"`, 'Content-Transfer-Encoding: base64',
+                `Content-Disposition: attachment; filename="${adjunto.nombre}"`, '', adjunto.datos.toString('base64').replace(/.{76}/g, '$&\r\n'), `--${limite}--`];
+        })() : ['Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64(cuerpoTexto).replace(/.{76}/g, '$&\r\n')])].join('\r\n');
     const pasos = [null, `EHLO asunachat`, 'AUTH LOGIN', b64(usuario), b64(clave), `MAIL FROM:<${de}>`, `RCPT TO:<${para}>`, 'DATA', mensaje + '\r\n.', 'QUIT'];
     return new Promise((resolver, fallar) => {
         const s = tls.connect(puerto, host, { servername: host });
-        s.setTimeout(20000, () => { s.destroy(); fallar(new Error('El correo tardó demasiado')); });
+        s.setTimeout(adjunto ? 120000 : 20000, () => { s.destroy(); fallar(new Error('El correo tardó demasiado')); });
         let paso = 0, buf = '';
         s.on('error', fallar);
         s.on('data', (d) => {
@@ -792,7 +798,9 @@ ruta('GET', '/api/chats/(\\d+)/exportar', ({ yo, params }) => {
     return { nombre, texto: `💬 AsunaChat — ${nombre}\nExportado el ${fecha(ahora())}\n\n${lineas.join('\n')}\n` };
 });
 
-// ---------- 💾 Copia de seguridad diaria de toda la base de datos (se guardan las últimas 7) ----------
+// ---------- 💾 Copia de seguridad diaria de toda la base de datos ----------
+// Se guardan solo las de los últimos COPIAS_DIAS días (por defecto 3) y cada día se envía una al correo del owner.
+const COPIAS_DIAS = Math.max(1, parseInt(process.env.COPIAS_DIAS, 10) || 3);
 const COPIAS = path.join(DATOS, 'copias');
 function hacerCopia() {
     try {
@@ -801,11 +809,30 @@ function hacerCopia() {
         const destino = path.join(COPIAS, `asunachat-${hoy}.db`);
         if (fs.existsSync(destino)) return destino;
         db.exec(`VACUUM INTO '${destino.replace(/'/g, "''")}'`);
-        const viejas = fs.readdirSync(COPIAS).filter(f => /^asunachat-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().reverse().slice(7);
+        const viejas = fs.readdirSync(COPIAS).filter(f => /^asunachat-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().reverse().slice(COPIAS_DIAS);
         for (const f of viejas) fs.unlinkSync(path.join(COPIAS, f));
         console.log('💾 Copia de seguridad guardada:', path.basename(destino));
+        enviarCopiaPorCorreo(destino);
         return destino;
     } catch (e) { console.error('💾 No se pudo hacer la copia:', e.message); return null; }
+}
+/** 📧 Manda la copia (comprimida) al correo del owner. Gmail acepta hasta 25 MB: si pesa más, solo avisa. */
+async function enviarCopiaPorCorreo(archivo) {
+    const para = process.env.COPIAS_CORREO || process.env.SMTP_USUARIO;
+    if (!para || !correoListo()) return;
+    try {
+        const zip = require('zlib').gzipSync(fs.readFileSync(archivo));
+        const nombre = path.basename(archivo) + '.gz';
+        const mb = (zip.length / 1024 / 1024).toFixed(1);
+        if (zip.length > 18 * 1024 * 1024)
+            await enviarCorreo(para, `💾 Copia de AsunaChat (${mb} MB, muy grande para el correo)`,
+                `La copia de hoy pesa ${mb} MB comprimida y no cabe en un correo.\nDescárgala desde la app: panel 👑 › Copias de seguridad.`);
+        else
+            await enviarCorreo(para, `💾 Copia de AsunaChat ${path.basename(archivo).slice(10, 20)}`,
+                `Copia de seguridad de AsunaChat (todas las cuentas y mensajes), ${mb} MB.\n\nGuárdala: si el servidor se daña, con este archivo se recupera todo.\nPara usarla: descomprime el .gz y renómbralo a asunachat.db dentro de la carpeta de datos.`,
+                { nombre, datos: zip });
+        console.log('📧 Copia enviada al correo');
+    } catch (e) { console.error('📧 No se pudo enviar la copia al correo:', e.message); }
 }
 if (!process.env.SIN_COPIAS) { setTimeout(hacerCopia, 60_000).unref(); setInterval(hacerCopia, 60 * 60 * 1000).unref(); }
 // El owner ve las copias que hay (y puede descargar la más nueva desde el panel 👑)
