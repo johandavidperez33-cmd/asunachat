@@ -74,6 +74,7 @@ object Actualizador {
     /** Descarga la última APK completa sin bloquear la pantalla. */
     fun revisar(act: Activity, avisarSiNoHay: Boolean = false) {
         programar(act)
+        pedirPermisoUnaVez(act)
         revisarEnFondo(act.applicationContext, act, avisarSiNoHay)
     }
 
@@ -236,9 +237,29 @@ object Actualizador {
 
     private class MasNueva : Exception("hay una versión más nueva")
 
+    /** 🔓 Sin el permiso "Instalar apps desconocidas" la app nunca puede actualizarse sola: se pide (cada 3 días como máximo). */
+    private fun pedirPermisoUnaVez(act: Activity) {
+        if (Build.VERSION.SDK_INT < 26 || act.packageManager.canRequestPackageInstalls()) return
+        val p = act.getSharedPreferences("actualizador", android.content.Context.MODE_PRIVATE)
+        if (System.currentTimeMillis() - p.getLong("pidioPermiso", 0L) < 3 * 24 * 3600_000L) return
+        p.edit().putLong("pidioPermiso", System.currentTimeMillis()).apply()
+        act.window.decorView.postDelayed({
+            if (act.isFinishing || act.isDestroyed) return@postDelayed
+            AlertDialog.Builder(act)
+                .setTitle("🔄 Actualizaciones automáticas")
+                .setMessage("Para que AsunaChat se actualice sola, activa \"Permitir de esta fuente\" en la siguiente pantalla y vuelve.")
+                .setPositiveButton("Activar") { _, _ -> try { act.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${act.packageName}"))) } catch (_: Exception) { } }
+                .setNegativeButton("Después", null).show()
+        }, 2500)
+    }
+
     /** ¿Se puede intentar instalar sola? (Android 12+, con permiso y máximo 3 intentos por versión) */
     private fun puedeAutomatica(c: android.content.Context, version: Int): Boolean {
         if (Build.VERSION.SDK_INT < 31 || !c.packageManager.canRequestPackageInstalls()) return false
+        // Android solo deja instalar sin preguntar si la última vez la instaló AsunaChat misma. Si la instalaron
+        // desde el navegador o WhatsApp, en segundo plano solo saldría una notificación que casi nadie toca:
+        // mejor se pregunta con la app abierta (un toque) y desde ahí las siguientes ya se instalan solas.
+        if (instaladaPor(c) != c.packageName) return false
         return c.getSharedPreferences("actualizador", android.content.Context.MODE_PRIVATE).getInt("intentos_$version", 0) < 3
     }
 
