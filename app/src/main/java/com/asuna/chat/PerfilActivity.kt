@@ -139,6 +139,9 @@ class PerfilActivity : Activity() {
         seccion("HERRAMIENTAS")
         val contactos = tarjeta(R.drawable.ic_grupo, "Contactos", "Tus contactos guardados en AsunaChat") { verContactos() }
         col.addView(contactos, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(contactos, this, arriba = 28)
+        // 📲 Invitar amigos con un enlace de descarga
+        val invitar = tarjeta(R.drawable.ic_compartir, "Invitar amigos", "Comparte el enlace para descargar AsunaChat") { Extras.invitar(this) }
+        col.addView(invitar, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(invitar, this, arriba = 10)
         }
         if (categoria == "SISTEMA") {
         seccion("SISTEMA")

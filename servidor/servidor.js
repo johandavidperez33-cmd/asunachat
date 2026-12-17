@@ -501,18 +501,24 @@ const ocultarCorreo = (c) => c.replace(/^(.)(.*)(@.*)$/, (_, a, b, d) => a + '*'
 const correoListo = () => !!(process.env.SMTP_USUARIO && process.env.SMTP_CLAVE);
 
 /** Envía un correo por SMTP con TLS (por defecto Gmail: smtp.gmail.com:465). Sin paquetes extra. */
-function enviarCorreo(para, asunto, cuerpoTexto) {
+function enviarCorreo(para, asunto, cuerpoTexto, adjunto = null) {
     const tls = require('tls');
     const host = process.env.SMTP_HOST || 'smtp.gmail.com', puerto = parseInt(process.env.SMTP_PUERTO, 10) || 465;
     const usuario = process.env.SMTP_USUARIO, clave = process.env.SMTP_CLAVE, de = process.env.SMTP_DE || usuario;
     const b64 = (t) => Buffer.from(t, 'utf8').toString('base64');
     const mensaje = [`From: AsunaChat <${de}>`, `To: <${para}>`, `Subject: =?UTF-8?B?${b64(asunto)}?=`, 'MIME-Version: 1.0',
-        'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', `Date: ${new Date().toUTCString()}`, '',
-        b64(cuerpoTexto).replace(/.{76}/g, '$&\r\n')].join('\r\n');
+        `Date: ${new Date().toUTCString()}`,
+        ...(adjunto ? (() => {   // 📎 con archivo adjunto (la copia de seguridad)
+            const limite = 'asuna' + aleatorio(12);
+            return [`Content-Type: multipart/mixed; boundary="${limite}"`, '', `--${limite}`,
+                'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64(cuerpoTexto).replace(/.{76}/g, '$&\r\n'),
+                `--${limite}`, `Content-Type: application/octet-stream; name="${adjunto.nombre}"`, 'Content-Transfer-Encoding: base64',
+                `Content-Disposition: attachment; filename="${adjunto.nombre}"`, '', adjunto.datos.toString('base64').replace(/.{76}/g, '$&\r\n'), `--${limite}--`];
+        })() : ['Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64(cuerpoTexto).replace(/.{76}/g, '$&\r\n')])].join('\r\n');
     const pasos = [null, `EHLO asunachat`, 'AUTH LOGIN', b64(usuario), b64(clave), `MAIL FROM:<${de}>`, `RCPT TO:<${para}>`, 'DATA', mensaje + '\r\n.', 'QUIT'];
     return new Promise((resolver, fallar) => {
         const s = tls.connect(puerto, host, { servername: host });
-        s.setTimeout(20000, () => { s.destroy(); fallar(new Error('El correo tardó demasiado')); });
+        s.setTimeout(adjunto ? 120000 : 20000, () => { s.destroy(); fallar(new Error('El correo tardó demasiado')); });
         let paso = 0, buf = '';
         s.on('error', fallar);
         s.on('data', (d) => {
@@ -773,6 +779,49 @@ ruta('POST', '/api/chats/(\\\\d+)/racha', ({ yo, params, cuerpo }) => {
     if(chat.tipo!=='grupo' || typeof cuerpo.activa!=='boolean') falla(400,'Ajuste de racha inválido');
     q('INSERT INTO racha_config VALUES(?,?) ON CONFLICT(chat_id) DO UPDATE SET activa=excluded.activa').run(chat.id,cuerpo.activa?1:0);
     return { racha: rachaGrupo(chat.id) };
+});
+
+// ---------- ✨ Asuna IA dentro de cada chat (solo la ve quien la pide) ----------
+/** Los últimos mensajes del chat en texto ("Nombre: mensaje"), sin los de "ver una vez" ni los borrados. */
+function textoDelChat(chatId, limite) {
+    const filas = q(`SELECT m.texto, m.foto, m.archivo, m.archivo_tipo, m.sistema, m.creado, u.nombre FROM mensajes m LEFT JOIN usuarios u ON u.id = m.usuario_id
+        WHERE m.chat_id = ? AND m.borrado = 0 AND m.una_vez = 0 ORDER BY m.id DESC LIMIT ?`).all(chatId, limite).reverse();
+    return filas.map(f => {
+        const c = f.texto || (f.foto ? '[foto]' : f.archivo ? `[${f.archivo_tipo || 'archivo'}]` : '');
+        return { creado: f.creado, linea: f.sistema ? `(${c})` : `${f.nombre || 'Alguien'}: ${c}` };
+    }).filter(x => x.linea.trim());
+}
+const iaChatUltimo = new Map();   // usuario → último pedido (para no gastar la IA sin control)
+ruta('POST', '/api/chats/(\\d+)/ia', async ({ yo, params, cuerpo }) => {
+    const chat = chatDe(params, yo);
+    const accion = String(cuerpo.accion || '');
+    if (!['resumir', 'responder', 'corregir'].includes(accion)) falla(400, 'Acción no válida');
+    if (ahora() - (iaChatUltimo.get(yo.id) || 0) < 4000) falla(429, 'Espera unos segundos antes de volver a pedirle a la IA');
+    iaChatUltimo.set(yo.id, ahora());
+    let pedido;
+    if (accion === 'corregir') {
+        const t = texto(cuerpo.texto, 1, MAX_TEXTO, 'Texto');
+        pedido = `Corrige la ortografía, la puntuación y la redacción de este mensaje sin cambiar su sentido ni su tono. Responde SOLO con el mensaje corregido, sin comillas ni explicaciones:\n\n${t}`;
+    } else {
+        const lineas = textoDelChat(chat.id, accion === 'resumir' ? 150 : 30).map(x => x.linea).join('\n').slice(-12000);
+        if (!lineas) falla(400, 'Este chat todavía no tiene mensajes');
+        pedido = accion === 'resumir'
+            ? `Haz un resumen corto en español (máximo 8 viñetas con "•") de esta conversación: qué se habló, qué se decidió y qué quedó pendiente. Usa los nombres.\n\n${lineas}`
+            : `Yo soy ${yo.nombre}. Sugiere UNA respuesta corta y natural que yo podría enviar ahora en esta conversación, en el mismo tono. Responde SOLO con el mensaje, sin comillas ni explicaciones.\n\n${lineas}`;
+    }
+    const r = await preguntarIA([{ role: 'user', content: pedido }]).catch(() => null);
+    if (!r) falla(503, 'La IA no está disponible ahora. Intenta en un momento.');
+    return { texto: String(r).trim().slice(0, MAX_TEXTO) };
+});
+
+// 💾 Exportar un chat completo como texto (para guardarlo en el celular o en Drive)
+ruta('GET', '/api/chats/(\\d+)/exportar', ({ yo, params }) => {
+    const chat = chatDe(params, yo);
+    const nombre = chat.tipo === 'grupo' ? (chat.nombre || 'Grupo')
+        : (q('SELECT u.nombre FROM miembros mi JOIN usuarios u ON u.id = mi.usuario_id WHERE mi.chat_id = ? AND mi.usuario_id <> ?').get(chat.id, yo.id)?.nombre || 'Chat');
+    const fecha = (ms) => new Date(ms).toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'short', timeStyle: 'short' });
+    const lineas = textoDelChat(chat.id, 50000).map(x => `[${fecha(x.creado)}] ${x.linea}`);
+    return { nombre, texto: `💬 AsunaChat — ${nombre}\nExportado el ${fecha(ahora())}\n\n${lineas.join('\n')}\n` };
 });
 
 ruta('GET', '/api/chats/(\\d+)/mensajes', ({ yo, params, url }) => {
@@ -1661,6 +1710,7 @@ ruta('POST', '/api/estados', ({ yo, cuerpo }) => {
     const foto = cuerpo.foto ? guardarFoto(cuerpo.foto) : null;
     const video=cuerpo.video_subida ? tomarSubida(cuerpo.video_subida,yo,'archivo').url : null;
     const r = q('INSERT INTO estados (usuario_id, foto, texto, color, creado, musica, video) VALUES (?,?,?,?,?,?,?)').run(yo.id, foto, t, color, ahora(), musica,video);
+    programarLimpieza();
     for (const uid of contactosDe(yo.id)) avisar(uid, { tipo: 'estado', usuario: yo.id });
     return { id: Number(r.lastInsertRowid) };
 });
@@ -1780,6 +1830,7 @@ ruta('POST', '/api/instantaneas', ({ yo, cuerpo }) => {
     const foto = video ? '' : cuerpo.foto_subida ? tomarSubida(cuerpo.foto_subida, yo, 'foto').url : guardarFoto(cuerpo.foto);
     const audiencia = cuerpo.audiencia === 'contactos' ? 'contactos' : 'amigos';
     const r = q('INSERT INTO instantaneas (usuario_id, foto, texto, creado, audiencia, video) VALUES (?,?,?,?,?,?)').run(yo.id, foto, String(cuerpo.texto ?? '').trim().slice(0, 80) || null, ahora(), audiencia, video);
+    programarLimpieza();
     const nueva = q('SELECT * FROM instantaneas WHERE id = ?').get(r.lastInsertRowid);
     for (const uid of contactosDe(yo.id)) if (puedeVerInst(nueva, uid)) avisar(uid, { tipo: 'instantanea', de: yo.id });
     return { instantanea: instParaApp(q('SELECT * FROM instantaneas WHERE id = ?').get(r.lastInsertRowid)) };
@@ -1821,13 +1872,27 @@ ruta('POST', '/api/instantaneas/(\\d+)/borrar', ({ yo, params }) => {
     return { ok: true };
 });
 
-// Cada hora se borran los estados de más de 24 h (y sus fotos)
-setInterval(() => {
-    for (const e of q('SELECT * FROM estados WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM estados WHERE id = ?').run(e.id); limpiarInst(e); }
-    for (const u of q('SELECT id, instantanea FROM usuarios WHERE instantanea IS NOT NULL AND instantanea_creado < ?').all(ahora() - DIA)) {
+// 🗑️ Los estados, instantáneas y sus fotos/videos se borran del servidor a las 24 h exactas.
+// Se programa un reloj para el próximo que vence (y uno de respaldo cada minuto), así no quedan archivos de más.
+let relojLimpieza = null;
+function limpiarVencidos() {
+    const limite = ahora() - DIA;
+    for (const e of q('SELECT * FROM estados WHERE creado <= ?').all(limite)) { q('DELETE FROM estados WHERE id = ?').run(e.id); limpiarInst(e); }
+    for (const u of q('SELECT id, instantanea FROM usuarios WHERE instantanea IS NOT NULL AND instantanea_creado <= ?').all(limite)) {
         q('UPDATE usuarios SET instantanea = NULL WHERE id = ?').run(u.id); borrarFoto(u.instantanea); }
-    for (const i of q('SELECT * FROM instantaneas WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM instantaneas WHERE id = ?').run(i.id); limpiarInst(i); }
-}, 60 * 60 * 1000).unref();
+    for (const i of q('SELECT * FROM instantaneas WHERE creado <= ?').all(limite)) { q('DELETE FROM instantaneas WHERE id = ?').run(i.id); limpiarInst(i); }
+    programarLimpieza();
+}
+function programarLimpieza() {
+    clearTimeout(relojLimpieza);
+    const proximo = Math.min(q('SELECT MIN(creado) m FROM estados').get().m ?? Infinity,
+        q('SELECT MIN(creado) m FROM instantaneas').get().m ?? Infinity);
+    if (proximo === Infinity) return;
+    relojLimpieza = setTimeout(limpiarVencidos, Math.max(0, Math.min(proximo + DIA - ahora() + 50, 2 ** 31 - 1)));
+    relojLimpieza.unref();
+}
+limpiarVencidos();
+setInterval(limpiarVencidos, 60 * 1000).unref();
 
 // ---------- 🌐 Servidor HTTP ----------
 function responder(res, codigo, datos) {
@@ -1901,6 +1966,23 @@ function usuarioDelToken(token) {
     return u && u.suspendido ? null : u;   // 🚫 cuenta suspendida por el owner: no puede usar la app
 }
 
+/** 📲 Página de invitación (se ve bien al abrir el enlace desde cualquier celular). */
+function paginaInvitar(u) {
+    const esc = (t) => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const titulo = u ? `${esc(u.nombre)} te invita a AsunaChat` : 'Únete a AsunaChat';
+    return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${titulo}</title><meta property="og:title" content="${titulo}"><meta property="og:description" content="Chatea gratis con tus amigos: mensajes, grupos, llamadas, estados, música e IA.">
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0b0d;color:#f2f2f5;font-family:system-ui,sans-serif;text-align:center}
+.c{max-width:380px;padding:32px 24px}h1{color:#ff4d8d;font-size:28px;margin:0 0 8px}p{color:#a0a0aa;line-height:1.5}
+a.b{display:block;margin:24px 0 12px;padding:16px;border-radius:30px;background:#ff4d8d;color:#0b0b0d;font-weight:700;text-decoration:none;font-size:17px}
+.u{display:inline-block;margin-top:8px;padding:8px 16px;border:1px solid #333;border-radius:20px;color:#f2f2f5}small{color:#666}</style></head>
+<body><div class="c"><div style="font-size:64px">💬</div><h1>${titulo}</h1>
+<p>Mensajes, grupos, llamadas, estados, música y Asuna IA. Gratis y sin anuncios.</p>
+<a class="b" href="/descargar">📲 Descargar AsunaChat</a>
+${u ? `<p>Cuando entres, búscame como:</p><div class="u">@${esc(u.usuario)}</div>` : ''}
+<p><small>Para Android. Si el celular pregunta, permite instalar apps de este navegador.</small></p></div></body></html>`;
+}
+
 const servidor = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     const ip = req.socket.remoteAddress || '';
@@ -1951,6 +2033,17 @@ const servidor = http.createServer(async (req, res) => {
             return fs.createReadStream(archivo, { start: desde }).pipe(res);
         }
         const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || url.searchParams.get('token') || '';
+        // 📲 Invitar: página pública con botón para descargar la app
+        const inv = url.pathname.match(/^\/invitar(?:\/@?([A-Za-z0-9_.]{1,30}))?\/?$/);
+        if (req.method === 'GET' && inv) {
+            const u = inv[1] ? q("SELECT nombre, usuario FROM usuarios WHERE usuario = ? AND suspendido = 0").get(inv[1].toLowerCase()) : null;
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+            return res.end(paginaInvitar(u));
+        }
+        if (req.method === 'GET' && url.pathname === '/descargar') {
+            res.writeHead(302, { Location: 'https://github.com/johandavidperez33-cmd/asunachat/releases/download/apk/asunachat.apk' });
+            return res.end();
+        }
         if (req.method === 'POST' && url.pathname === '/api/subir') {
             const yo = usuarioDelToken(token);
             if (!yo) return responder(res, 401, { error: 'Sesión vencida, vuelve a entrar' });
