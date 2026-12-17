@@ -182,7 +182,18 @@ object Actualizador {
                             anotar(c, "Descargada la $version")
                         } finally { if (listo || completo) tmp.delete(); descargando.set(false) }
                     }
-                    if (versionApk(c, f) >= version && intentarAutomatica(c, f, version)) { anotar(c, "Instalando sola la $version"); return@Thread }
+                    if (versionApk(c, f) >= version && intentarAutomatica(c, f, version)) {
+                        anotar(c, "Instalando sola la $version")
+                        // 🛟 Si Android bloqueó en silencio la instalación sola, a los 90 s se avisa igual.
+                        //    Si sí se instaló, la app ya se cerró para actualizarse y esto nunca corre.
+                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                            if (BuildConfig.VERSION_CODE < version && versionApk(c, f) >= version) {
+                                anotar(c, "No se instaló sola: se avisa")
+                                Api.actividadVisible()?.let { v -> if (!v.isFinishing) preguntar(v, remota.optString("nombre", version.toString()), version) } ?: avisarLista(c)
+                            }
+                        }, 90_000L)
+                        return@Thread
+                    }
                     if (versionApk(c, f) >= version) anotar(c, when {
                         Build.VERSION.SDK_INT < 31 -> "No se instala sola: Android menor a 12"
                         !c.packageManager.canRequestPackageInstalls() -> "No se instala sola: falta permiso Instalar apps desconocidas"
