@@ -78,8 +78,20 @@ object Actualizador {
     }
 
     /** 🔔 El servidor avisó que salió una versión: se baja ya y, si GitHub aún no terminó de subirla, se reintenta cada 30 s. */
+    /** 📝 Registro corto de lo que hizo el actualizador (se ve manteniendo presionado "Actualizaciones" en Perfil). */
+    fun anotar(c: android.content.Context, texto: String) {
+        try {
+            val p = c.getSharedPreferences("actualizador", android.content.Context.MODE_PRIVATE)
+            val hora = java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+            val lineas = (p.getString("registro", "") ?: "").lines().filter { it.isNotBlank() }.takeLast(14) + "$hora  $texto"
+            p.edit().putString("registro", lineas.joinToString("\n")).apply()
+        } catch (_: Exception) { }
+    }
+    fun registro(c: android.content.Context) = c.getSharedPreferences("actualizador", android.content.Context.MODE_PRIVATE).getString("registro", "") ?: ""
+
     fun revisarAvisada(c: android.content.Context, version: Int, intento: Int = 0) {
         val app = c.applicationContext
+        anotar(app, "Aviso del servidor: versión $version (intento ${intento + 1})")
         revisarEnFondo(app) {
             if (BuildConfig.VERSION_CODE < version && versionApk(app, archivoPendiente(app)) < version && intento < 6)
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ revisarAvisada(app, version, intento + 1) }, 30_000L)
@@ -94,6 +106,7 @@ object Actualizador {
                 val remota = try { JSONObject(con.inputStream.bufferedReader().use { it.readText() }) } finally { con.disconnect() }
                 val version = remota.optInt("version", 0)
                 if (version > BuildConfig.VERSION_CODE) {
+                    anotar(c, "Hay versión $version (tengo ${BuildConfig.VERSION_CODE})")
                     val f = archivoPendiente(c)
                     if (versionApk(c, f) < version && descargando.compareAndSet(false, true)) {
                         val tmp = File(c.filesDir, "actualizacion-pendiente-temporal.apk")
@@ -103,9 +116,15 @@ object Actualizador {
                             try { apk.inputStream.use { entrada -> tmp.outputStream().buffered(256 * 1024).use { entrada.copyTo(it, 256 * 1024) } } } finally { apk.disconnect() }
                             check(versionApk(c, tmp) >= version) { "La publicación aún no está sincronizada" }
                             check(tmp.renameTo(f)) { "No se pudo guardar la actualización" }
+                            anotar(c, "Descargada la $version")
                         } finally { tmp.delete(); descargando.set(false) }
                     }
-                    if (versionApk(c, f) >= version && intentarAutomatica(c, f, version)) return@Thread
+                    if (versionApk(c, f) >= version && intentarAutomatica(c, f, version)) { anotar(c, "Instalando sola la $version"); return@Thread }
+                    if (versionApk(c, f) >= version) anotar(c, when {
+                        Build.VERSION.SDK_INT < 31 -> "No se instala sola: Android menor a 12"
+                        !c.packageManager.canRequestPackageInstalls() -> "No se instala sola: falta permiso Instalar apps desconocidas"
+                        else -> "Se pide confirmar la instalación"
+                    })
                     if (versionApk(c, f) >= version && act == null) Api.actividadVisible()?.let { v -> v.runOnUiThread { if (!v.isFinishing) preguntar(v, remota.optString("nombre", version.toString()), version) } } ?: avisarLista(c)
                     if (versionApk(c, f) >= version) act?.runOnUiThread {
                         if (act != null && !act.isFinishing && !act.isDestroyed) preguntar(act, remota.optString("nombre", version.toString()), version)
@@ -114,6 +133,7 @@ object Actualizador {
                     Toast.makeText(c, "Ya tienes la última versión", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
+                anotar(c, "Error: ${e.message ?: e.javaClass.simpleName}")
                 if (avisarSiNoHay) act?.runOnUiThread { Toast.makeText(c, "No pude revisar actualizaciones: ${e.message}", Toast.LENGTH_LONG).show() }
             } finally { revisando.set(false); terminado() }
         }.start()
@@ -251,6 +271,7 @@ class InstaladorReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(c: android.content.Context, i: Intent) {
         when (i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999)) {
             android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                Actualizador.anotar(c, "Android pidió confirmar (la app anterior no se instaló desde AsunaChat)")
                 @Suppress("DEPRECATION")
                 val confirmar = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
                 // Android pide confirmar (la app se instaló a mano, no desde AsunaChat): si la app está abierta, sale de una
@@ -259,8 +280,8 @@ class InstaladorReceiver : android.content.BroadcastReceiver() {
                 if (!i.getBooleanExtra("automatica", false) || vista != null) (vista ?: c).startActivity(confirmar.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 else Actualizador.avisarLista(c, confirmar)
             }
-            android.content.pm.PackageInstaller.STATUS_SUCCESS -> {}
-            else -> if (i.getBooleanExtra("automatica", false)) Actualizador.avisarLista(c) else Toast.makeText(c, "No se pudo instalar: " + (i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""), Toast.LENGTH_LONG).show()
+            android.content.pm.PackageInstaller.STATUS_SUCCESS -> Actualizador.anotar(c, "Instalada")
+            else -> { Actualizador.anotar(c, "Falló la instalación: " + (i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "")); if (i.getBooleanExtra("automatica", false)) Actualizador.avisarLista(c) else Toast.makeText(c, "No se pudo instalar: " + (i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""), Toast.LENGTH_LONG).show() }
         }
     }
 }

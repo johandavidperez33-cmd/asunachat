@@ -62,6 +62,8 @@ class CamaraActivity : ComponentActivity() {
     private lateinit var centroDisparo: View
     private lateinit var etiquetaFoto: TextView
     private lateinit var etiquetaVideo: TextView
+    private lateinit var etiquetaRetrato: TextView
+    private var retrato = false          // 🌸 Modo retrato (fondo borroso), si el celular lo trae
     private val reloj = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
@@ -197,7 +199,8 @@ class CamaraActivity : ComponentActivity() {
         val modos = Ui.fila(this).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 4), 0, Ui.dp(context, 12)) }
         etiquetaVideo = Ui.texto(this, "VIDEO", 13f, 0xB3FFFFFF.toInt(), true).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 5), Ui.dp(context, 14), Ui.dp(context, 5)); setOnClickListener { cambiarModo(true) } }
         etiquetaFoto = Ui.texto(this, "FOTO", 13f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 5), Ui.dp(context, 14), Ui.dp(context, 5)); setOnClickListener { cambiarModo(false) } }
-        modos.addView(etiquetaVideo); modos.addView(etiquetaFoto)
+        etiquetaRetrato = Ui.texto(this, "RETRATO", 13f, 0xB3FFFFFF.toInt(), true).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 5), Ui.dp(context, 14), Ui.dp(context, 5)); setOnClickListener { cambiarModo(false, true) } }
+        modos.addView(etiquetaVideo); modos.addView(etiquetaFoto); modos.addView(etiquetaRetrato)
         abajo.addView(modos)
         pildora = Ui.texto(this, "● 00:00", 15f, Color.WHITE, true).apply {
             gravity = Gravity.CENTER; visibility = View.GONE; background = Ui.fondo(0xFFE53935.toInt(), Ui.dp(context, 16).toFloat())
@@ -277,7 +280,13 @@ class CamaraActivity : ComponentActivity() {
                 androidx.camera.video.FallbackStrategy.lowerQualityOrHigherThan(Quality.SD))).build())
             captura = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).setTargetAspectRatio(prop).setFlashMode(flash)
                 .setJpegQuality(100).build()
-            val sel = if (trasera) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
+            var sel = if (trasera) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
+            if (retrato && !modoVideo) try {
+                // 🌸 Retrato: usa el desenfoque de fondo del propio celular (no todos lo traen)
+                val ext = androidx.camera.extensions.ExtensionsManager.getInstanceAsync(this, prov).get()
+                if (ext.isExtensionAvailable(sel, androidx.camera.extensions.ExtensionMode.BOKEH)) sel = ext.getExtensionEnabledCameraSelector(sel, androidx.camera.extensions.ExtensionMode.BOKEH)
+                else Ui.aviso(this, "Este celular no trae modo retrato en esta cámara: la foto sale normal")
+            } catch (_: Exception) { }
             try {
                 prov.unbindAll()
                 camara = if (modoVideo) prov.bindToLifecycle(this, sel, vista, videoCaptura) else prov.bindToLifecycle(this, sel, vista, captura)
@@ -326,14 +335,18 @@ class CamaraActivity : ComponentActivity() {
     // ---------- 🎥 Video ----------
     private var modoVideoFijo = true   // false = se grabó manteniendo presionado (soltar para parar)
 
-    private fun cambiarModo(video: Boolean) {
-        if (grabacion != null || modoVideo == video) return
+    private fun cambiarModo(video: Boolean, conRetrato: Boolean = false) {
+        if (grabacion != null || (modoVideo == video && retrato == conRetrato)) return
+        retrato = conRetrato && !video
+        etiquetaRetrato.setTextColor(if (retrato) Color.WHITE else 0xB3FFFFFF.toInt())
+        etiquetaRetrato.background = if (retrato) Ui.fondo(0x55000000, Ui.dp(this, 14).toFloat()) else null
         if (video && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
         modoVideo = video
         etiquetaVideo.setTextColor(if (video) Color.WHITE else 0xB3FFFFFF.toInt()); etiquetaFoto.setTextColor(if (video) 0xB3FFFFFF.toInt() else Color.WHITE)
         etiquetaVideo.background = if (video) Ui.fondo(0x55000000, Ui.dp(this, 14).toFloat()) else null
-        etiquetaFoto.background = if (video) null else Ui.fondo(0x55000000, Ui.dp(this, 14).toFloat())
+        etiquetaFoto.setTextColor(if (video || retrato) 0xB3FFFFFF.toInt() else Color.WHITE)
+        etiquetaFoto.background = if (video || retrato) null else Ui.fondo(0x55000000, Ui.dp(this, 14).toFloat())
         centroDisparo.background = Ui.fondo(if (video) 0xFFE53935.toInt() else Color.WHITE, Ui.dp(this, 31).toFloat())
         iniciar()
     }

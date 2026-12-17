@@ -159,6 +159,9 @@ class PerfilActivity : Activity() {
             }, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
             addView(Ui.texto(context, "›", 26f, Ui.GRIS))
             setOnClickListener { Ui.aviso(this@PerfilActivity, "Buscando…"); Actualizador.revisar(this@PerfilActivity, true) }
+            setOnLongClickListener {
+                android.app.AlertDialog.Builder(this@PerfilActivity).setTitle("Registro de actualizaciones")
+                    .setMessage(Actualizador.registro(this@PerfilActivity).ifBlank { "Todavía no hay nada anotado" }).setPositiveButton("Cerrar", null).show(); true }
         }
         col.addView(act, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(act, this, arriba = 10)
         // 🔔 Que los mensajes lleguen con la app cerrada: revisa batería, inicio automático y burbujas
