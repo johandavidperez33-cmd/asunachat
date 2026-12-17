@@ -18,15 +18,15 @@ object Actualizador {
     internal const val BASE = "https://github.com/johandavidperez33-cmd/asunachat/releases/download/apk/"
 
     /** 🔁 Mientras GitHub publica una versión nueva, el archivo desaparece unos segundos (error 404): se reintenta solo. */
-    internal fun descargar(url: String, timeoutLectura: Int = 30000): HttpURLConnection {
+    internal fun descargar(url: String, timeoutLectura: Int = 30000, desde: Long = 0): HttpURLConnection {
         var ultimo: Exception? = null
         repeat(4) { intento ->
-            try { return descargarUnaVez(url, timeoutLectura) } catch (e: Exception) { ultimo = e; if (intento < 3) Thread.sleep(5000L) }
+            try { return descargarUnaVez(url, timeoutLectura, desde) } catch (e: Exception) { ultimo = e; if (intento < 3) Thread.sleep(5000L) }
         }
         throw IllegalStateException(if (ultimo?.message?.contains("404") == true) "se está publicando una versión nueva, intenta en un minuto" else ultimo?.message ?: "sin conexión")
     }
 
-    private fun descargarUnaVez(url: String, timeoutLectura: Int): HttpURLConnection {
+    private fun descargarUnaVez(url: String, timeoutLectura: Int, desde: Long = 0): HttpURLConnection {
         var direccion = url
         repeat(5) { // GitHub redirige a otro servidor para las descargas
             val con = URL(direccion).openConnection() as HttpURLConnection
@@ -34,12 +34,13 @@ object Actualizador {
             con.useCaches = false
             con.connectTimeout = 15000
             con.readTimeout = timeoutLectura
+            if (desde > 0) con.setRequestProperty("Range", "bytes=$desde-")   // sigue donde quedó
             val codigo = con.responseCode
             if (codigo in 300..399) {
                 direccion = con.getHeaderField("Location") ?: throw IllegalStateException("redirección sin destino")
                 con.disconnect()
             } else {
-                if (codigo != 200) throw IllegalStateException("error $codigo")
+                if (codigo != 200 && codigo != 206) throw IllegalStateException("error $codigo")
                 return con
             }
         }
@@ -54,6 +55,7 @@ object Actualizador {
 
     private val revisando = java.util.concurrent.atomic.AtomicBoolean(false)
     private val descargando = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var progreso = "empezando"
 
     private fun archivoPendiente(c: android.content.Context) = File(c.filesDir, "actualizacion-pendiente.apk")
 
@@ -123,7 +125,8 @@ object Actualizador {
     }
 
     fun revisarEnFondo(c: android.content.Context, act: Activity? = null, avisarSiNoHay: Boolean = false, terminado: () -> Unit = {}) {
-        if (!Api.hayRed() || !revisando.compareAndSet(false, true)) { terminado(); return }
+        if (!Api.hayRed()) { terminado(); return }
+        if (!revisando.compareAndSet(false, true)) { if (descargando.get()) anotar(c, "Sigue bajando: $progreso"); terminado(); return }
         Thread {
             try {
                 val con = descargar(BASE + "version.json?t=${System.currentTimeMillis()}")
@@ -133,15 +136,36 @@ object Actualizador {
                     anotar(c, "Hay versión $version (tengo ${BuildConfig.VERSION_CODE})")
                     val f = archivoPendiente(c)
                     if (versionApk(c, f) < version && descargando.compareAndSet(false, true)) {
-                        val tmp = File(c.filesDir, "actualizacion-pendiente-temporal.apk")
+                        // El pedazo bajado se guarda con su versión: si se corta, la próxima vez sigue donde quedó
+                        val tmp = File(c.filesDir, "actualizacion-$version-parcial.apk")
+                        c.filesDir.listFiles()?.filter { it.name.startsWith("actualizacion-") && it.name.endsWith("-parcial.apk") && it != tmp }?.forEach { it.delete() }
+                        var listo = false; var completo = false
                         try {
                             // ⚡ Se baja solo el APK de este tipo de celular (~40 MB en vez de 125 MB); si no está, el universal
-                            val apk = try { descargar(BASE + archivoApk() + "?v=$version", 120000) } catch (e: Exception) { descargar(BASE + "asunachat.apk?v=$version", 120000) }
-                            try { apk.inputStream.use { entrada -> tmp.outputStream().buffered(256 * 1024).use { entrada.copyTo(it, 256 * 1024) } } } finally { apk.disconnect() }
+                            val desde = tmp.length()
+                            val apk = if (desde > 0) try { descargar(BASE + archivoApk() + "?v=$version", 60000, desde) } catch (e: Exception) { tmp.delete(); throw e } else try { descargar(BASE + archivoApk() + "?v=$version", 60000, desde) } catch (e: Exception) { descargar(BASE + "asunachat.apk?v=$version", 60000, desde) }
+                            val sigue = apk.responseCode == 206
+                            val total = (if (sigue) desde else 0L) + apk.contentLengthLong.coerceAtLeast(0)
+                            anotar(c, if (sigue) "Siguiendo la descarga desde ${desde / 1048576} MB" else "Bajando ${total / 1048576} MB…")
+                            val inicio = System.currentTimeMillis(); var bajado = if (sigue) desde else 0L; var marca = 0L
+                            try {
+                                apk.inputStream.use { entrada -> java.io.FileOutputStream(tmp, sigue).buffered(256 * 1024).use { salida ->
+                                    val buf = ByteArray(256 * 1024)
+                                    while (true) {
+                                        val n = entrada.read(buf); if (n < 0) break
+                                        salida.write(buf, 0, n); bajado += n
+                                        val seg = maxOf(1L, (System.currentTimeMillis() - inicio) / 1000)
+                                        progreso = "${bajado / 1048576} de ${total / 1048576} MB · ${(bajado - (if (sigue) desde else 0L)) / 1024 / seg} KB/s"
+                                        if (System.currentTimeMillis() - marca > 30_000) { marca = System.currentTimeMillis(); if (seg > 5) anotar(c, "Bajando: $progreso") }
+                                    }
+                                } }
+                            } finally { apk.disconnect() }
+                            completo = true
                             check(versionApk(c, tmp) >= version) { "La publicación aún no está sincronizada" }
                             check(tmp.renameTo(f)) { "No se pudo guardar la actualización" }
+                            listo = true
                             anotar(c, "Descargada la $version")
-                        } finally { tmp.delete(); descargando.set(false) }
+                        } finally { if (listo || completo) tmp.delete(); descargando.set(false) }
                     }
                     if (versionApk(c, f) >= version && intentarAutomatica(c, f, version)) { anotar(c, "Instalando sola la $version"); return@Thread }
                     if (versionApk(c, f) >= version) anotar(c, when {
