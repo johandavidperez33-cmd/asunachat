@@ -8,3 +8,5 @@ App de chat (Android) con servidor propio: cuentas, chats privados, grupos con a
   - Probar: `node servidor/prueba.js` (simula 3 personas; debe dar 🟢).
   - Mudarse de servidor: copiar `servidor/` completa (con `datos/`) y arrancarla allá.
 - `app/` → app Android (Kotlin). GitHub Actions la compila y la publica en la release `apk`.
+
+_Prueba de actualización automática (17/12/2026)._
