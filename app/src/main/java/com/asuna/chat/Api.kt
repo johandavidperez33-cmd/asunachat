@@ -44,7 +44,10 @@ object Api {
                 visibles.add(a); presenciaHandler.removeCallbacks(salirPresencia)
                 activa = true; presenciaHandler.removeCallbacks(latidoPresencia); latidoPresencia.run()
             }
-            override fun onActivityPaused(a: Activity) { visibles.remove(a); if (visibles.isEmpty()) presenciaHandler.postDelayed(salirPresencia, 200) }
+            override fun onActivityPaused(a: Activity) { visibles.remove(a); if (visibles.isEmpty()) { presenciaHandler.postDelayed(salirPresencia, 200)
+                // 🔄 Si hay una actualización lista, se instala cuando la persona sale de la app (no mientras la usa)
+                val ctx = a.applicationContext
+                presenciaHandler.postDelayed({ if (visibles.isEmpty()) try { Actualizador.alSalirDeLaApp(ctx) } catch (_: Exception) { } }, 3000) } }
             override fun onActivityCreated(a: Activity, b: android.os.Bundle?) {}
             override fun onActivityStarted(a: Activity) {}
             override fun onActivityStopped(a: Activity) {}

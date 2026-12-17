@@ -164,7 +164,10 @@ object Actualizador {
                             // 1º del servidor del chat (más rápido); si no lo tiene, de GitHub
                             val delServidor = try { descargarUnaVez("${Api.servidor}/apk/$version/${archivoApk()}", 60000, desde) } catch (_: Exception) { null }
                             if (delServidor != null) anotar(c, "Bajando del servidor del chat")
-                            val apk = delServidor ?: if (desde > 0) try { descargar(BASE + archivoApk() + "?v=$version", 60000, desde) } catch (e: Exception) { tmp.delete(); throw e } else try { descargar(BASE + archivoApk() + "?v=$version", 60000, desde) } catch (e: Exception) { descargar(BASE + "asunachat.apk?v=$version", 60000, desde) }
+                            // 📦 Primero el archivo CON su número de versión (nunca se borra mientras se publica); si no está, los nombres viejos
+                            val conVersion = archivoApk().replace("asunachat", "asunachat-$version")
+                            val apk = delServidor ?: try { descargarUnaVez(BASE + conVersion, 60000, desde) } catch (_: Exception) { null }
+                                ?: if (desde > 0) try { descargar(BASE + archivoApk() + "?v=$version", 60000, desde) } catch (e: Exception) { tmp.delete(); throw e } else try { descargar(BASE + archivoApk() + "?v=$version", 60000, desde) } catch (e: Exception) { descargar(BASE + "asunachat.apk?v=$version", 60000, desde) }
                             val sigue = apk.responseCode == 206
                             val total = (if (sigue) desde else 0L) + apk.contentLengthLong.coerceAtLeast(0)
                             anotar(c, if (sigue) "Siguiendo la descarga desde ${desde / 1048576} MB" else "Bajando ${total / 1048576} MB…")
@@ -177,7 +180,9 @@ object Actualizador {
                                         salida.write(buf, 0, n); bajado += n
                                         val seg = maxOf(1L, (System.currentTimeMillis() - inicio) / 1000)
                                         progreso = "${bajado / 1048576} de ${total / 1048576} MB · ${(bajado - (if (sigue) desde else 0L)) / 1024 / seg} KB/s"
-                                        if (System.currentTimeMillis() - marca > 30_000) { marca = System.currentTimeMillis(); if (seg > 5) anotar(c, "Bajando: $progreso") }
+                                        if (System.currentTimeMillis() - marca > 30_000) { marca = System.currentTimeMillis(); if (seg > 5) anotar(c, "Bajando: $progreso")
+                                            // ⏭️ Si ya salió otra más nueva, no se sigue bajando esta: se va directo a la última
+                                            if (ultimaPublicada() > version) { tmp.delete(); throw MasNueva() } }
                                     }
                                 } }
                             } finally { apk.disconnect() }
@@ -190,6 +195,11 @@ object Actualizador {
                     }
                     // ⏭️ Si mientras bajaba salió otra más nueva, no se instala esta: se va directo a la última
                     if (ultimaPublicada() > version) { anotar(c, "Salió una más nueva que la $version: se baja la última"); revisando.set(false); revisarEnFondo(c, act, avisarSiNoHay); return@Thread }
+                    // 📵 Nunca se instala mientras la persona usa la app (la cerraría de golpe): se espera a que salga
+                    if (versionApk(c, f) >= version && puedeAutomatica(c, version) && Api.actividadVisible() != null) {
+                        anotar(c, "Lista la $version: se instala cuando salgas de la app")
+                        return@Thread
+                    }
                     if (versionApk(c, f) >= version && intentarAutomatica(c, f, version)) {
                         anotar(c, "Instalando sola la $version")
                         // 🛟 Si Android bloqueó en silencio la instalación sola, a los 90 s se avisa igual.
@@ -214,6 +224,9 @@ object Actualizador {
                 } else if (avisarSiNoHay) act?.runOnUiThread {
                     Toast.makeText(c, "Ya tienes la última versión", Toast.LENGTH_SHORT).show()
                 }
+            } catch (e: MasNueva) {
+                anotar(c, "Salió una versión más nueva mientras bajaba: se baja la última")
+                revisando.set(false); revisarEnFondo(c, act, avisarSiNoHay); return@Thread
             } catch (e: Exception) {
                 anotar(c, "Error: ${e.message ?: e.javaClass.simpleName}")
                 if (avisarSiNoHay) act?.runOnUiThread { Toast.makeText(c, "No pude revisar actualizaciones: ${e.message}", Toast.LENGTH_LONG).show() }
@@ -221,10 +234,31 @@ object Actualizador {
         }.start()
     }
 
-    private fun intentarAutomatica(c: android.content.Context, f: File, version: Int): Boolean {
+    private class MasNueva : Exception("hay una versión más nueva")
+
+    /** ¿Se puede intentar instalar sola? (Android 12+, con permiso y máximo 3 intentos por versión) */
+    private fun puedeAutomatica(c: android.content.Context, version: Int): Boolean {
         if (Build.VERSION.SDK_INT < 31 || !c.packageManager.canRequestPackageInstalls()) return false
+        return c.getSharedPreferences("actualizador", android.content.Context.MODE_PRIVATE).getInt("intentos_$version", 0) < 3
+    }
+
+    /** 🚪 La persona salió de la app: si hay una actualización ya bajada, se instala ahora. */
+    fun alSalirDeLaApp(c: android.content.Context) {
+        val app = c.applicationContext
+        val f = archivoPendiente(app)
+        val v = versionApk(app, f)
+        if (v <= BuildConfig.VERSION_CODE || Api.actividadVisible() != null || !puedeAutomatica(app, v)) return
+        Thread {
+            // Siempre la ÚLTIMA: si la bajada ya no es la más nueva, se baja la última (y se instala al salir otra vez)
+            if (ultimaPublicada() > v) { revisarEnFondo(app); return@Thread }
+            if (Api.actividadVisible() == null && intentarAutomatica(app, f, v)) anotar(app, "Instalando sola la $v (saliste de la app)")
+        }.start()
+    }
+
+    private fun intentarAutomatica(c: android.content.Context, f: File, version: Int): Boolean {
+        if (!puedeAutomatica(c, version)) return false
         val prefs = c.getSharedPreferences("actualizador", android.content.Context.MODE_PRIVATE)
-        if (prefs.getInt("intentoAutomatico", 0) >= version) return false
+        prefs.edit().putInt("intentos_$version", prefs.getInt("intentos_$version", 0) + 1).apply()
         val pi = c.packageManager.packageInstaller
         var id = -1
         return try {
@@ -241,7 +275,6 @@ object Actualizador {
                 val intent = Intent(c, InstaladorReceiver::class.java).putExtra("automatica", true)
                 session.commit(android.app.PendingIntent.getBroadcast(c, id, intent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE).intentSender)
             }
-            prefs.edit().putInt("intentoAutomatico", version).apply()
             true
         } catch (_: Exception) {
             if (id >= 0) try { pi.abandonSession(id) } catch (_: Exception) {}
