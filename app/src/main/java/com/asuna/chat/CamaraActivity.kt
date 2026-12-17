@@ -53,6 +53,8 @@ class CamaraActivity : ComponentActivity() {
     private var inicioX = 0f
     private var inicioY = 0f
     private var galeriaAbierta = false
+    /** Las instantáneas siguen con la cámara de antes. */
+    private val clasica by lazy { intent.getBooleanExtra("clasica", false) }
     // 🎥 Modo video
     private var modoVideo = false
     private var videoCaptura: VideoCapture<Recorder>? = null
@@ -104,7 +106,7 @@ class CamaraActivity : ComponentActivity() {
 
     private fun cargarRecientes() {
         recientes.removeAllViews()
-        recientes.addView(boton("▧") {
+        if (clasica) recientes.addView(boton("▧") {
             if (ContextCompat.checkSelfPermission(this, permisoFotos()) != PackageManager.PERMISSION_GRANTED) {
                 val permisos = if (android.os.Build.VERSION.SDK_INT >= 34) arrayOf(permisoFotos(), "android.permission.READ_MEDIA_VISUAL_USER_SELECTED") else arrayOf(permisoFotos())
                 requestPermissions(permisos, 73)
@@ -129,8 +131,9 @@ class CamaraActivity : ComponentActivity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 for ((uri, bm) in fotos) recientes.addView(android.widget.ImageView(this).apply {
                     scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setImageBitmap(bm)
+                    if (!clasica) { outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, Ui.dp(v.context, 10).toFloat()) } }; clipToOutline = true }
                     setOnClickListener { elegirFoto(uri) }
-                }, LinearLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 64)).apply { rightMargin = Ui.dp(this@CamaraActivity, 4) })
+                }, LinearLayout.LayoutParams(Ui.dp(this, if (clasica) 64 else 52), Ui.dp(this, if (clasica) 64 else 52)).apply { rightMargin = Ui.dp(this@CamaraActivity, if (clasica) 4 else 6) })
             }
         }.start()
     }
@@ -154,51 +157,118 @@ class CamaraActivity : ComponentActivity() {
         cuenta = Ui.texto(this, "", 96f, Color.WHITE, true).apply { gravity = Gravity.CENTER; visibility = View.GONE; setShadowLayer(12f, 0f, 0f, Color.BLACK) }
         raiz.addView(cuenta, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
-        // Arriba: cerrar · flash · temporizador · cuadrícula · formato
-        val arriba = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 34), Ui.dp(context, 12), Ui.dp(context, 10)) }
-        arriba.addView(boton("✕") { finish() })
+        if (clasica) {
+            // Arriba: cerrar · flash · temporizador · cuadrícula · formato
+            val arriba = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 34), Ui.dp(context, 12), Ui.dp(context, 10)) }
+            arriba.addView(boton("✕") { finish() })
+            arriba.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            btnFlash = boton("⚡ No") { cambiarFlash() }; arriba.addView(btnFlash)
+            btnTimer = boton("⏱ No") { temporizador = when (temporizador) { 0 -> 3; 3 -> 10; else -> 0 }; btnTimer.text = if (temporizador == 0) "⏱ No" else "⏱ ${temporizador}s" }; arriba.addView(btnTimer)
+            arriba.addView(boton("#") { rejilla.visibility = if (rejilla.visibility == View.VISIBLE) View.GONE else View.VISIBLE })
+            btnFormato = boton("4:3") { formato = 1 - formato; btnFormato.text = if (formato == 0) "4:3" else "16:9"; iniciar() }; arriba.addView(btnFormato)
+            raiz.addView(arriba, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+
+            // Abajo: brillo · zoom · disparador · cambiar cámara
+            val abajo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, 0, 0, Ui.dp(context, 28)) }
+            val brillo = SeekBar(this).apply { max = 100; progress = 50 }
+            abajo.addView(Ui.fila(this).apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 24), 0, Ui.dp(context, 24), Ui.dp(context, 6))
+                addView(Ui.texto(context, "☀", 18f, Color.WHITE)); addView(brillo, LinearLayout.LayoutParams(0, -2, 1f))
+            }, LinearLayout.LayoutParams(-1, -2))
+            brillo.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(b: SeekBar?, v: Int, u: Boolean) {
+                    val c = camara ?: return; val r = c.cameraInfo.exposureState.exposureCompensationRange
+                    if (r.lower == 0 && r.upper == 0) return
+                    c.cameraControl.setExposureCompensationIndex(r.lower + (r.upper - r.lower) * v / 100)
+                }
+                override fun onStartTrackingTouch(b: SeekBar?) {}
+                override fun onStopTrackingTouch(b: SeekBar?) {}
+            })
+            val zooms = Ui.fila(this).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, Ui.dp(context, 14)) }
+            for (z in listOf(1f, 2f, 5f)) zooms.addView(Ui.texto(this, if (z == 1f) "1x" else "${z.toInt()}x", 13f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; background = Ui.fondo(0x66000000, Ui.dp(context, 17).toFloat())
+                setOnClickListener { camara?.cameraControl?.setZoomRatio(z) }
+            }, LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)).apply { setMargins(Ui.dp(this@CamaraActivity, 6), 0, Ui.dp(this@CamaraActivity, 6), 0) })
+            zoomTexto = Ui.texto(this, "", 12f, Color.WHITE)
+            abajo.addView(zoomTexto)
+            abajo.addView(zooms)
+            abajo.addView(Ui.texto(this, "━", 20f, Color.WHITE).apply { gravity = Gravity.CENTER; setOnClickListener { abrirGaleria() } })
+            recientes = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            abajo.addView(android.widget.HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(recientes)
+            }, LinearLayout.LayoutParams(-1, Ui.dp(this, 68)))
+            cargarRecientes()
+            // VIDEO · FOTO (como la cámara del celular)
+            val modos = Ui.fila(this).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 4), 0, Ui.dp(context, 12)) }
+            etiquetaVideo = Ui.texto(this, "VIDEO", 13f, 0xB3FFFFFF.toInt(), true).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 5), Ui.dp(context, 14), Ui.dp(context, 5)); setOnClickListener { cambiarModo(true) } }
+            etiquetaFoto = Ui.texto(this, "FOTO", 13f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 5), Ui.dp(context, 14), Ui.dp(context, 5)); setOnClickListener { cambiarModo(false) } }
+            etiquetaRetrato = Ui.texto(this, "RETRATO", 13f, 0xB3FFFFFF.toInt(), true).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 5), Ui.dp(context, 14), Ui.dp(context, 5)); setOnClickListener { cambiarModo(false, true) } }
+            modos.addView(etiquetaVideo); modos.addView(etiquetaFoto); modos.addView(etiquetaRetrato)
+            abajo.addView(modos)
+            pildora = Ui.texto(this, "● 00:00", 15f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; visibility = View.GONE; background = Ui.fondo(0xFFE53935.toInt(), Ui.dp(context, 16).toFloat())
+                setPadding(Ui.dp(context, 14), Ui.dp(context, 6), Ui.dp(context, 14), Ui.dp(context, 6)) }
+            raiz.addView(pildora, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = Ui.dp(this@CamaraActivity, 92) })
+            val fila = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            fila.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            fila.addView(View(this), LinearLayout.LayoutParams(Ui.dp(this, 52), 1))
+            val disparador = FrameLayout(this).apply {
+                background = Ui.fondo(0, Ui.dp(context, 40).toFloat(), Color.WHITE).apply { setStroke(Ui.dp(context, 5), Color.WHITE) }
+                centroDisparo = View(context).apply { background = Ui.fondo(Color.WHITE, Ui.dp(context, 31).toFloat()) }
+                addView(centroDisparo, FrameLayout.LayoutParams(Ui.dp(context, 62), Ui.dp(context, 62), Gravity.CENTER))
+                setOnClickListener { if (modoVideo) { if (grabacion == null) grabar(true) else pararGrabacion() } else disparar(this) }
+                // Mantener presionado en modo foto = grabar video, soltar = parar
+                setOnLongClickListener { if (!modoVideo && grabacion == null) { cambiarModo(true); grabar(false) }; true }
+                setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_UP && grabacion != null && !modoVideoFijo) pararGrabacion(); false }
+            }
+            fila.addView(disparador, LinearLayout.LayoutParams(Ui.dp(this, 80), Ui.dp(this, 80)).apply { setMargins(Ui.dp(this@CamaraActivity, 28), 0, Ui.dp(this@CamaraActivity, 28), 0) })
+            fila.addView(boton("⟲") { trasera = !trasera; visor.animate().rotationY(if (trasera) 0f else 180f).setDuration(250).withEndAction { visor.rotationY = 0f }.start(); iniciar() }.apply {
+                textSize = 24f; layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 52), Ui.dp(context, 52)) })
+            fila.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            abajo.addView(fila, LinearLayout.LayoutParams(-1, -2))
+            raiz.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        } else {
+        // ✨ Cámara nueva (chat, estados y perfil): pantalla completa y controles flotantes
+        visor.scaleType = PreviewView.ScaleType.FILL_CENTER
+        fun pastilla(t: String, hacer: () -> Unit) = Ui.texto(this, t, 13f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; background = Ui.fondo(0x59000000, Ui.dp(context, 18).toFloat())
+            setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), 0); minWidth = Ui.dp(context, 36)
+            layoutParams = LinearLayout.LayoutParams(-2, Ui.dp(context, 36)).apply { leftMargin = Ui.dp(context, 8) }
+            setOnClickListener { hacer() } }
+        fun circulo(icono: Int, tam: Int, hacer: () -> Unit) = FrameLayout(this).apply {
+            background = Ui.fondo(0x59000000, Ui.dp(context, tam / 2).toFloat())
+            addView(Ui.icono(context, icono, Color.WHITE, 22), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            setOnClickListener { hacer() } }
+        val arriba = Ui.fila(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 14), Ui.dp(context, 38), Ui.dp(context, 14), Ui.dp(context, 24))
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x99000000.toInt(), 0)) }
+        arriba.addView(circulo(R.drawable.ic_cerrar, 40) { finish() }, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)))
         arriba.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        btnFlash = boton("⚡ No") { cambiarFlash() }; arriba.addView(btnFlash)
-        btnTimer = boton("⏱ No") { temporizador = when (temporizador) { 0 -> 3; 3 -> 10; else -> 0 }; btnTimer.text = if (temporizador == 0) "⏱ No" else "⏱ ${temporizador}s" }; arriba.addView(btnTimer)
-        arriba.addView(boton("#") { rejilla.visibility = if (rejilla.visibility == View.VISIBLE) View.GONE else View.VISIBLE })
-        btnFormato = boton("4:3") { formato = 1 - formato; btnFormato.text = if (formato == 0) "4:3" else "16:9"; iniciar() }; arriba.addView(btnFormato)
+        btnFlash = pastilla("⚡ No") { cambiarFlash() }; arriba.addView(btnFlash)
+        btnTimer = pastilla("⏱ No") { temporizador = when (temporizador) { 0 -> 3; 3 -> 10; else -> 0 }; btnTimer.text = if (temporizador == 0) "⏱ No" else "⏱ ${temporizador}s" }; arriba.addView(btnTimer)
+        arriba.addView(pastilla("#") { rejilla.visibility = if (rejilla.visibility == View.VISIBLE) View.GONE else View.VISIBLE })
+        btnFormato = pastilla("4:3") { formato = 1 - formato; btnFormato.text = if (formato == 0) "4:3" else "16:9"; iniciar() }; arriba.addView(btnFormato)
         raiz.addView(arriba, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
-        // Abajo: brillo · zoom · disparador · cambiar cámara
-        val abajo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, 0, 0, Ui.dp(context, 28)) }
-        val brillo = SeekBar(this).apply { max = 100; progress = 50 }
-        abajo.addView(Ui.fila(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 24), 0, Ui.dp(context, 24), Ui.dp(context, 6))
-            addView(Ui.texto(context, "☀", 18f, Color.WHITE)); addView(brillo, LinearLayout.LayoutParams(0, -2, 1f))
-        }, LinearLayout.LayoutParams(-1, -2))
-        brillo.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(b: SeekBar?, v: Int, u: Boolean) {
-                val c = camara ?: return; val r = c.cameraInfo.exposureState.exposureCompensationRange
-                if (r.lower == 0 && r.upper == 0) return
-                c.cameraControl.setExposureCompensationIndex(r.lower + (r.upper - r.lower) * v / 100)
-            }
-            override fun onStartTrackingTouch(b: SeekBar?) {}
-            override fun onStopTrackingTouch(b: SeekBar?) {}
-        })
-        val zooms = Ui.fila(this).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, Ui.dp(context, 14)) }
-        for (z in listOf(1f, 2f, 5f)) zooms.addView(Ui.texto(this, if (z == 1f) "1x" else "${z.toInt()}x", 13f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER; background = Ui.fondo(0x66000000, Ui.dp(context, 17).toFloat())
-            setOnClickListener { camara?.cameraControl?.setZoomRatio(z) }
-        }, LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)).apply { setMargins(Ui.dp(this@CamaraActivity, 6), 0, Ui.dp(this@CamaraActivity, 6), 0) })
-        zoomTexto = Ui.texto(this, "", 12f, Color.WHITE)
+        val abajo = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, Ui.dp(context, 40), 0, Ui.dp(context, 26))
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xB3000000.toInt(), 0)) }
+        // Zoom en una cápsula
+        val zooms = Ui.fila(this).apply { gravity = Gravity.CENTER; background = Ui.fondo(0x59000000, Ui.dp(context, 20).toFloat()); setPadding(Ui.dp(context, 4), Ui.dp(context, 4), Ui.dp(context, 4), Ui.dp(context, 4)) }
+        for (z in listOf(1f, 2f, 5f)) zooms.addView(Ui.texto(this, if (z == 1f) "1x" else "${z.toInt()}", 12f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; setOnClickListener { camara?.cameraControl?.setZoomRatio(z) }
+        }, LinearLayout.LayoutParams(Ui.dp(this, 32), Ui.dp(this, 32)))
+        zoomTexto = Ui.texto(this, "", 12f, Color.WHITE, true)
         abajo.addView(zoomTexto)
-        abajo.addView(zooms)
-        abajo.addView(Ui.texto(this, "━", 20f, Color.WHITE).apply { gravity = Gravity.CENTER; setOnClickListener { abrirGaleria() } })
-        recientes = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        abajo.addView(android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(recientes)
-        }, LinearLayout.LayoutParams(-1, Ui.dp(this, 68)))
+        abajo.addView(zooms, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = Ui.dp(this@CamaraActivity, 12) })
+        // Fotos recientes, pequeñas y redondeadas
+        recientes = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 10), 0, Ui.dp(context, 10), 0) }
+        abajo.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(recientes) }, LinearLayout.LayoutParams(-1, Ui.dp(this, 56)))
         cargarRecientes()
-        // VIDEO · FOTO (como la cámara del celular)
-        val modos = Ui.fila(this).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 4), 0, Ui.dp(context, 12)) }
+        val modos = Ui.fila(this).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 10)) }
         etiquetaVideo = Ui.texto(this, "VIDEO", 13f, 0xB3FFFFFF.toInt(), true).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 5), Ui.dp(context, 14), Ui.dp(context, 5)); setOnClickListener { cambiarModo(true) } }
-        etiquetaFoto = Ui.texto(this, "FOTO", 13f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 5), Ui.dp(context, 14), Ui.dp(context, 5)); setOnClickListener { cambiarModo(false) } }
+        etiquetaFoto = Ui.texto(this, "FOTO", 13f, Color.WHITE, true).apply { background = Ui.fondo(0x59000000, Ui.dp(context, 14).toFloat()); setPadding(Ui.dp(context, 14), Ui.dp(context, 5), Ui.dp(context, 14), Ui.dp(context, 5)); setOnClickListener { cambiarModo(false) } }
         etiquetaRetrato = Ui.texto(this, "RETRATO", 13f, 0xB3FFFFFF.toInt(), true).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 5), Ui.dp(context, 14), Ui.dp(context, 5)); setOnClickListener { cambiarModo(false, true) } }
         modos.addView(etiquetaVideo); modos.addView(etiquetaFoto); modos.addView(etiquetaRetrato)
         abajo.addView(modos)
@@ -206,24 +276,32 @@ class CamaraActivity : ComponentActivity() {
             gravity = Gravity.CENTER; visibility = View.GONE; background = Ui.fondo(0xFFE53935.toInt(), Ui.dp(context, 16).toFloat())
             setPadding(Ui.dp(context, 14), Ui.dp(context, 6), Ui.dp(context, 14), Ui.dp(context, 6)) }
         raiz.addView(pildora, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = Ui.dp(this@CamaraActivity, 92) })
-        val fila = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        // Galería · disparador · girar cámara
+        val fila = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 34), 0, Ui.dp(context, 34), 0) }
+        fila.addView(circulo(R.drawable.ic_img, 50) {
+            if (ContextCompat.checkSelfPermission(this, permisoFotos()) != PackageManager.PERMISSION_GRANTED) {
+                val permisos = if (android.os.Build.VERSION.SDK_INT >= 34) arrayOf(permisoFotos(), "android.permission.READ_MEDIA_VISUAL_USER_SELECTED") else arrayOf(permisoFotos())
+                requestPermissions(permisos, 73)
+            } else abrirGaleria()
+        }, LinearLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 50)))
         fila.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        fila.addView(View(this), LinearLayout.LayoutParams(Ui.dp(this, 52), 1))
         val disparador = FrameLayout(this).apply {
-            background = Ui.fondo(0, Ui.dp(context, 40).toFloat(), Color.WHITE).apply { setStroke(Ui.dp(context, 5), Color.WHITE) }
+            background = Ui.fondo(0, Ui.dp(context, 39).toFloat(), Color.WHITE).apply { setStroke(Ui.dp(context, 4), Color.WHITE) }
             centroDisparo = View(context).apply { background = Ui.fondo(Color.WHITE, Ui.dp(context, 31).toFloat()) }
             addView(centroDisparo, FrameLayout.LayoutParams(Ui.dp(context, 62), Ui.dp(context, 62), Gravity.CENTER))
             setOnClickListener { if (modoVideo) { if (grabacion == null) grabar(true) else pararGrabacion() } else disparar(this) }
-            // Mantener presionado en modo foto = grabar video, soltar = parar
             setOnLongClickListener { if (!modoVideo && grabacion == null) { cambiarModo(true); grabar(false) }; true }
             setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_UP && grabacion != null && !modoVideoFijo) pararGrabacion(); false }
         }
-        fila.addView(disparador, LinearLayout.LayoutParams(Ui.dp(this, 80), Ui.dp(this, 80)).apply { setMargins(Ui.dp(this@CamaraActivity, 28), 0, Ui.dp(this@CamaraActivity, 28), 0) })
-        fila.addView(boton("⟲") { trasera = !trasera; visor.animate().rotationY(if (trasera) 0f else 180f).setDuration(250).withEndAction { visor.rotationY = 0f }.start(); iniciar() }.apply {
-            textSize = 24f; layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 52), Ui.dp(context, 52)) })
+        fila.addView(disparador, LinearLayout.LayoutParams(Ui.dp(this, 78), Ui.dp(this, 78)))
         fila.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        val girar = circulo(R.drawable.ic_girar, 50) { }
+        girar.setOnClickListener { trasera = !trasera; girar.animate().rotationBy(180f).setDuration(250).start()
+            visor.animate().rotationY(if (trasera) 0f else 180f).setDuration(250).withEndAction { visor.rotationY = 0f }.start(); iniciar() }
+        fila.addView(girar, LinearLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 50)))
         abajo.addView(fila, LinearLayout.LayoutParams(-1, -2))
         raiz.addView(abajo, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        }
         setContentView(raiz)
 
         // Pellizcar para zoom · tocar para enfocar
