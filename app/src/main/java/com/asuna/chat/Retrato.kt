@@ -13,7 +13,7 @@ object Retrato {
     fun aplicar(f: File) {
         var foto = BitmapFactory.decodeFile(f.absolutePath) ?: return
         val giro = try { android.media.ExifInterface(f.absolutePath).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) } catch (_: Exception) { 1 }
-        foto = Ui.enderezar(foto, giro)
+        foto = Imagenes.enderezar(foto, giro)
         val w = foto.width; val h = foto.height
         // 1) Máscara de la persona (sobre una copia pequeña, es más rápido)
         val e = minOf(1f, 720f / maxOf(w, h))

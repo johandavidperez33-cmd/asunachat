@@ -345,7 +345,7 @@ object Ui {
             val esc = minOf(1f, lado.toFloat() / maxOf(it.width, it.height))
             var final = if (esc < 1f) Bitmap.createScaledBitmap(it, (it.width * esc).toInt(), (it.height * esc).toInt(), true) else it
             val giro = try { c.contentResolver.openInputStream(uri)?.use { s -> android.media.ExifInterface(s).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) } ?: 1 } catch (_: Exception) { 1 }
-            final = enderezar(final, giro)
+            final = Imagenes.enderezar(final, giro)
             val out = ByteArrayOutputStream(); final.compress(Bitmap.CompressFormat.JPEG, if (lado >= 1200) 93 else 82, out)
             Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         }

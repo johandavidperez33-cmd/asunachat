@@ -292,7 +292,7 @@ class PreviaActivity : Activity() {
         var m = 1; while (op.outWidth / m > 4096 * 2 || op.outHeight / m > 4096 * 2) m *= 2
         var b = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = m }) } ?: throw Api.Error(0, "No pude leer la foto")
         val giro = try { contentResolver.openInputStream(uri)?.use { android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) } ?: 1 } catch (_: Exception) { 1 }
-        b = Ui.enderezar(b, giro)
+        b = Imagenes.enderezar(b, giro)
         val esc = minOf(1f, 4096f / maxOf(b.width, b.height))
         return if (esc < 1f) Bitmap.createScaledBitmap(b, (b.width * esc).toInt(), (b.height * esc).toInt(), true) else b
     }
