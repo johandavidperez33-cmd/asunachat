@@ -211,6 +211,12 @@ db.exec('CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT)
 const ajuste = (k) => q('SELECT valor FROM ajustes WHERE clave = ?').get(k)?.valor;
 const guardarAjuste = (k, v) => q('INSERT INTO ajustes (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor').run(k, String(v));
 let idCreador;
+// ♻️ Una sola vez: se borra el dueño que dejó guardado el bot (se la había pasado a otro número).
+//    Vuelve el dueño de verdad: el número de OWNER_TELEFONO o la primera cuenta creada.
+if (!ajuste('owner_reparado_bot')) {
+    q("DELETE FROM ajustes WHERE clave = 'owner_id'").run();
+    guardarAjuste('owner_reparado_bot', Date.now());
+}
 function idDueno() {
     if (idCreador) return idCreador;
     const valido = (id) => id && q("SELECT id FROM usuarios WHERE id = ? AND id <> ? AND usuario <> 'asunaia' AND usuario NOT LIKE 'eliminada_%'").get(id, idBot())?.id;
@@ -1007,13 +1013,12 @@ ruta('POST', '/api/bot/vincular', ({ cuerpo, ip }) => {
 }, true);
 function soloBot(yo) { if (yo.id !== BOT_ID) falla(403, 'Solo para el bot'); }
 // 👑 El bot avisa cuál cuenta es la del Owner (por su número de WhatsApp): esa queda con la corona y el chulito
-ruta('POST', '/api/bot/owner', ({ yo, cuerpo }) => {
+// 🚫 El Owner pidió que el bot NUNCA cambie el dueño de AsunaChat (le pasó la corona a un número extraño).
+//    La ruta sigue existiendo para que bots viejos no fallen, pero ya no cambia nada.
+//    Para elegir el dueño a mano: node servidor/dueno.js
+ruta('POST', '/api/bot/owner', ({ yo }) => {
     soloBot(yo);
-    const id = parseInt(cuerpo.usuario_id, 10) || 0;
-    const u = q("SELECT id FROM usuarios WHERE id = ? AND id <> ? AND usuario <> 'asunaia'").get(id, BOT_ID);
-    if (!u) falla(404, 'Esa cuenta no existe');
-    guardarAjuste('owner_id', id); idCreador = id;
-    return { ok: true };
+    return { ok: true, ignorado: true };
 });
 // El bot necesita el número de cada persona: así su dinero y permisos son los mismos que en WhatsApp
 ruta('GET', '/api/bot/usuario/(\\d+)', ({ yo, params }) => {
