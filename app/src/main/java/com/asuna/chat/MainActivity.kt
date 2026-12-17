@@ -1187,7 +1187,7 @@ class MainActivity : Activity() {
         filaNota.addView(marcoBurbuja, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
         hoja.addView(filaNota, LinearLayout.LayoutParams(-1, -2))
         // 🎶 Letra al ritmo (sin la tarjeta grande) y la música suena sola
-        val tarjeta = musica?.let { TarjetaMusica(this, it, fija = true).apply { getChildAt(0)?.visibility = View.GONE
+        val tarjeta = musica?.let { TarjetaMusica(this, it, conLetra = false).apply { visibility = View.GONE; getChildAt(0)?.visibility = View.GONE
             // La letra solo ocupa espacio cuando ya hay letra (antes dejaba un hueco grande vacío)
             for (i in 1 until childCount) (getChildAt(i) as? TextView)?.let { t -> t.textSize = if (i == 1) 15f else 12f
                 t.setPadding(dp(8), if (i == 1) dp(8) else dp(2), dp(8), 0); t.visibility = View.GONE
@@ -1280,7 +1280,7 @@ class MainActivity : Activity() {
 
     private fun editarMusicaNota() {
         val texto = Api.yo.takeIf { !it.isNull("nota") }?.optString("nota")?.takeIf { it != "🎵" } ?: ""
-        Musica.elegir(this) { m -> guardarNota(texto, m) }
+        Musica.elegir(this, parte = true) { m -> guardarNota(texto, m) }
     }
 
     /** 🎧 Escuchar la canción de una nota, con la letra al ritmo. */
@@ -1356,7 +1356,7 @@ class MainActivity : Activity() {
         fun pintarCancion() { botonCancion.text = cancion?.let { "🎵 ${it.optString("titulo")} · quitar" } ?: "🎵 Agregar una canción" }
         botonCancion.setOnClickListener {
             if (cancion != null) { cancion = null; pintarCancion() }
-            else Musica.elegir(this) { m -> cancion = m; pintarCancion() } }
+            else Musica.elegir(this, parte = true) { m -> cancion = m; pintarCancion() } }
         pintarCancion()
         col.addView(botonCancion, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 10) })
         fun guardar(t: String) = enFondo({ Api.post("/api/yo/nota", "nota" to t, "musica" to (if (t.isEmpty() && cancion == null) null else cancion)).getJSONObject("yo") }) {

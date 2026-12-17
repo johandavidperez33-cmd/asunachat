@@ -121,7 +121,7 @@ object Musica {
     }
 
     /** ▶️ Suena la canción SOLO cuando ya está descargada completa (no se corta a medias). */
-    fun sonar(c: Context, audio: String, alEmpezar: () -> Unit = {}, alFallar: () -> Unit = {}) {
+    fun sonar(c: Context, audio: String, alEmpezar: () -> Unit = {}, alFallar: () -> Unit = {}, desde: Int = 0) {
         parar()
         if (carpeta == null) carpeta = java.io.File(c.cacheDir, "musica").apply { mkdirs() }
         sonando = audio
@@ -134,7 +134,9 @@ object Musica {
                 jugador = MediaPlayer().apply {
                     setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                     isLooping = true
-                    setOnPreparedListener { if (sonando == audio && solicitud == generacion) { it.start(); alEmpezar() } }
+                    setOnPreparedListener { if (sonando == audio && solicitud == generacion) { if (desde > 0) it.seekTo(desde); it.start(); alEmpezar() } }
+                    // Con una parte elegida, al terminar vuelve a esa parte (no al inicio)
+                    if (desde > 0) { isLooping = false; setOnCompletionListener { try { it.seekTo(desde); it.start() } catch (_: Exception) { } } }
                     setOnErrorListener { _, _, _ -> sonando = null; alFallar(); true }
                     try { setDataSource(archivo(audio)!!.path); prepareAsync() } catch (_: Exception) { sonando = null; alFallar() }
                 }
@@ -149,7 +151,7 @@ object Musica {
 
     // ---------- 🎛️ Elegir canción ----------
     /** Ventana para buscar, escuchar y elegir una canción (y la frase de la letra que se mostrará). */
-    fun elegir(a: Activity, listo: (JSONObject) -> Unit) {
+    fun elegir(a: Activity, parte: Boolean = false, listo: (JSONObject) -> Unit) {
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         val campo = Ui.campo(a, "Busca una canción o artista")
         col.addView(campo)
@@ -168,7 +170,7 @@ object Musica {
                     if (mio != pedido) return@post
                     lista.removeAllViews()
                     estado.text = when { r == null -> "📴 No se pudo buscar. Revisa tu internet"; r.length() == 0 -> "No encontré esa canción"; else -> "Toca ▶ para escuchar · toca la canción para elegirla" }
-                    for (i in 0 until (r?.length() ?: 0)) lista.addView(filaCancion(a, r!!.getJSONObject(i)) { m -> d?.dismiss(); elegirFrase(a, m, listo) })
+                    for (i in 0 until (r?.length() ?: 0)) lista.addView(filaCancion(a, r!!.getJSONObject(i)) { m -> d?.dismiss(); if (parte) elegirParte(a, m, listo) else elegirFrase(a, m, listo) })
                 }
             }.start()
         }
@@ -199,6 +201,60 @@ object Musica {
                 else { boton.setImageResource(R.drawable.ic_pausa); sonar(a, m.optString("audio"), alFallar = { boton.setImageResource(R.drawable.ic_play) }) }
             } }, LinearLayout.LayoutParams(Ui.dp(a, 38), Ui.dp(a, 38)))
         setOnClickListener { elegida(m) }
+    }
+
+    /** 🎚️ Elegir la parte de la canción (notas, como Instagram): portada, barra de la canción y un recuadro
+     *  que se arrastra; al soltarlo suena esa parte. Se guarda en "desde" (ms) y la nota va sin letra. */
+    private fun elegirParte(a: Activity, m: JSONObject, listo: (JSONObject) -> Unit) {
+        val dp = { v: Int -> Ui.dp(a, v) }
+        val total = 30_000              // el audio de iTunes dura 30 s
+        val ventana = 12_000            // la parte que se escucha
+        var desde = 0
+        val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        val img = ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true
+            background = Ui.fondo(0x22FFFFFF, dp(14).toFloat()); outlineProvider = android.view.ViewOutlineProvider.BACKGROUND }
+        portada(m.optString("portada"), img)
+        col.addView(img, LinearLayout.LayoutParams(dp(120), dp(120)).apply { bottomMargin = dp(10) })
+        col.addView(Ui.texto(a, m.optString("titulo"), 16f, Color.WHITE, true).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(-1, -2))
+        col.addView(Ui.texto(a, m.optString("artista"), 13f, 0xFFAAAAAA.toInt()).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+        // Barra de la canción (rayitas) con el recuadro encima
+        val onda = FrameLayout(a)
+        val rayas = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        for (i in 0 until 46) rayas.addView(View(a).apply { background = Ui.fondo(0xFF555555.toInt(), dp(2).toFloat()) },
+            LinearLayout.LayoutParams(0, dp(12 + (Math.abs(Math.sin(i * 1.7)) * 30).toInt()), 1f).apply { leftMargin = dp(1); rightMargin = dp(1) })
+        onda.addView(rayas, FrameLayout.LayoutParams(-1, dp(46), Gravity.CENTER_VERTICAL))
+        val recuadro = View(a).apply { background = Ui.fondo(0x14FFFFFF, dp(10).toFloat()).apply { setStroke(dp(2), Color.WHITE) } }
+        onda.addView(recuadro, FrameLayout.LayoutParams(0, dp(54), Gravity.CENTER_VERTICAL or Gravity.START))
+        col.addView(onda, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(16) })
+        fun tiempo(ms: Int) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
+        val izq = Ui.texto(a, tiempo(0), 11f, 0xFF888888.toInt())
+        val der = Ui.texto(a, tiempo(ventana), 11f, 0xFF888888.toInt())
+        col.addView(LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL
+            addView(izq); addView(Ui.texto(a, "arrastra el recuadro · suena esa parte", 11f, 0xFF888888.toInt()).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f)); addView(der)
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        fun sonarParte() { sonar(a, m.optString("audio"), desde = desde) }
+        fun acomodar() {
+            val w = onda.width; if (w <= 0) return
+            val ancho = w * ventana / total
+            recuadro.layoutParams = (recuadro.layoutParams as FrameLayout.LayoutParams).apply { width = ancho }
+            recuadro.translationX = (w - ancho) * desde.toFloat() / (total - ventana)
+            izq.text = tiempo(desde); der.text = tiempo(desde + ventana)
+        }
+        onda.post { acomodar() }
+        var inicioX = 0f; var inicioDesde = 0
+        onda.setOnTouchListener { v, e ->
+            val w = v.width; val ancho = w * ventana / total
+            when (e.action) {
+                android.view.MotionEvent.ACTION_DOWN -> { inicioX = e.x; inicioDesde = desde; v.parent?.requestDisallowInterceptTouchEvent(true) }
+                android.view.MotionEvent.ACTION_MOVE -> { if (w > ancho) { desde = (inicioDesde + ((e.x - inicioX) / (w - ancho) * (total - ventana)).toInt()).coerceIn(0, total - ventana); acomodar() } }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> sonarParte()
+            }
+            true
+        }
+        val d = Ui.dialogo(a, "🎚️ Elige la parte", col, "Listo", "Cancelar", alPrimario = {
+            parar(); listo(m.put("inicio", 0).put("sinLetra", true).put("desde", desde)) })
+        d.setOnDismissListener { parar() }
+        sonarParte()
     }
 
     /** Después de elegir la canción: si tiene letra, se escoge desde qué frase sale (como WhatsApp). */
@@ -283,7 +339,7 @@ class TarjetaMusica(c: Context, private val m: JSONObject, conLetra: Boolean = t
     /** Empieza cuando la canción ya está descargada: [listo] avisa (true = suena, false = no se pudo). */
     fun iniciar(listo: (Boolean) -> Unit = {}) {
         activa = true; h.removeCallbacks(tic)
-        Musica.sonar(context, m.optString("audio"), alEmpezar = { if (activa) { h.post(tic); listo(true) } }, alFallar = { listo(false) })
+        Musica.sonar(context, m.optString("audio"), desde = m.optInt("desde"), alEmpezar = { if (activa) { h.post(tic); listo(true) } }, alFallar = { listo(false) })
     }
     fun pausar(si: Boolean) = Musica.pausar(si)
     fun parar() { activa = false; h.removeCallbacks(tic); if (Musica.sonando == m.optString("audio")) Musica.parar() }
