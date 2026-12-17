@@ -294,7 +294,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() { listaActiva = false; pausaRecarga.removeCallbacks(recargaChats); recargaProgramada = false; if (::musica.isInitialized) musica.pausarWeb(); super.onPause(); reintento.removeCallbacks(reintentar) }
-    override fun onResume() { super.onResume(); if(Acceso.bloqueada(this)) return; if (::musica.isInitialized) musica.regresarWeb(); listaActiva = true; if (Api.hayCuenta()) {
+    override fun onResume() { super.onResume(); if(Acceso.bloqueada(this)) return; if (::musica.isInitialized) musica.regresarWeb(); listaActiva = true; if (agregandoContacto) { agregandoContacto = false; contactosCelular() }; if (Api.hayCuenta()) {
         if (ultimosChats.length() == 0) try {
             cache.getString("chats", null)?.let { ultimosChats = JSONArray(it) }
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
@@ -773,7 +773,7 @@ class MainActivity : Activity() {
         val pos = IntArray(2); botonMas.getLocationInWindow(pos); val rp = IntArray(2); raiz.getLocationInWindow(rp)
         val cx = pos[0] - rp[0] + botonMas.width / 2f; val cy = pos[1] - rp[1] + botonMas.height / 2f
         val radio = Ui.dp(this, 128).toFloat(); val tam = Ui.dp(this, 62)
-        val ops = listOf(Triple(R.drawable.ic_chat, "Chat") { nuevoChat() }, Triple(R.drawable.ic_llamada, "Contactos") { contactosCelular() }, Triple(R.drawable.ic_grupo, "Grupo") { nuevoGrupo() },
+        val ops = listOf(Triple(R.drawable.ic_chat, "Mensaje") { contactosCelular() }, Triple(R.drawable.ic_grupo, "Grupo") { nuevoGrupo() },
             Triple(R.drawable.ic_cam, "Historia") { startActivity(Intent(this, NuevoEstadoActivity::class.java)) },
             Triple(R.drawable.ic_chatburbuja, "Nota") { editarNota() }, Triple(R.drawable.ic_link, "Unirme") { unirse() })
         ops.forEachIndexed { i, (ic, nombre, hacer) ->
@@ -1292,7 +1292,6 @@ class MainActivity : Activity() {
         enFondo({ Api.get("/api/solicitudes-mensaje").getJSONArray("solicitudes").length() }) { pendientes ->
             Ui.hojaCirculos(this, listOf(
         Triple(R.drawable.ic_chat, "Descubrir personas") { nuevoChat() },
-        Triple(R.drawable.ic_llamada, "Contactos del celular") { contactosCelular() },
         Triple(R.drawable.ic_chat, (if (pendientes > 0) "Solicitudes ($pendientes)" else "Solicitudes de mensajes")) { solicitudesMensajes() },
         Triple(R.drawable.ic_grupo, "Nuevo grupo") { nuevoGrupo() },
         Triple(R.drawable.ic_link, "Unirme con enlace") { unirse() },
@@ -1302,14 +1301,20 @@ class MainActivity : Activity() {
 
     // 📇 Contactos del celular que tienen AsunaChat (como WhatsApp). Solo se manda al servidor una huella
     //    (SHA-256 de los últimos 10 dígitos) de cada número, nunca los números ni los nombres.
+    private var agregandoContacto = false
     private fun contactosCelular() {
         if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), 84); return
         }
         val res = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val agregar = Ui.texto(this, "➕ Agregar contacto", 16f, Color.WHITE, true).apply { setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 12)) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(agregar); addView(res) }
         res.addView(Ui.texto(this, "Buscando tus contactos…", 14f, Ui.GRIS))
-        val d = Ui.dialogo(this, "📇 Contactos", android.widget.ScrollView(this).apply { addView(res) }, "Invitar amigos", "Cerrar",
+        val d = Ui.dialogo(this, "✉️ Nuevo mensaje", android.widget.ScrollView(this).apply { addView(col) }, "Invitar amigos", "Cerrar",
             alPrimario = { invitar() }, subtitulo = "Tus contactos que usan Asuna Chat", alto = 380)
+        // Al volver de guardar el contacto se abre de nuevo la lista (ya con la persona nueva)
+        agregar.setOnClickListener { d.dismiss(); agregandoContacto = true
+            try { startActivity(Intent(Intent.ACTION_INSERT, android.provider.ContactsContract.Contacts.CONTENT_URI)) } catch (_: Exception) { agregandoContacto = false; Ui.aviso(this, "No se pudo abrir Contactos") } }
         enFondo({
             val nombres = HashMap<String, String>()   // huella -> nombre como lo tienes guardado
             contentResolver.query(android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
@@ -1355,34 +1360,20 @@ class MainActivity : Activity() {
         }
     }
 
-    // 🔀 Pestañas "Buscar" y "Solicitudes" una al lado de la otra (la misma ventana para las dos)
-    private fun pestanasPersonas(enSolicitudes: Boolean, pendientes: Int, cambiar: () -> Unit): View {
-        val f = Ui.fila(this).apply { setPadding(0, 0, 0, Ui.dp(context, 10)) }
-        for (sol in listOf(false, true)) {
-            val activa = sol == enSolicitudes
-            val b = Ui.texto(this, if (sol) (if (pendientes > 0) "🙋 Solicitudes ($pendientes)" else "🙋 Solicitudes") else "🔍 Buscar", 14f, if (activa) Ui.NEGRO else Color.WHITE, true)
-            b.gravity = Gravity.CENTER
-            b.background = Ui.fondo(if (activa) Color.WHITE else Ui.PANEL2, Ui.dp(this, 16).toFloat())
-            b.setPadding(0, Ui.dp(this, 9), 0, Ui.dp(this, 9))
-            if (!activa) b.setOnClickListener { cambiar() }
-            f.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { if (!sol) rightMargin = Ui.dp(this@MainActivity, 8) })
-        }
-        return f
-    }
-
     private fun nuevoChat() {
         val col = Ui.columna(this)
-        val buscar = Ui.campo(this, "Buscar nombre o usuario")
-        val res = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        var cerrarVentana: () -> Unit = {}
-        val pest = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        pest.addView(pestanasPersonas(false, 0) { cerrarVentana(); solicitudesMensajes() })
-        col.addView(pest); col.addView(buscar); col.addView(res)
-        enFondo({ Api.get("/api/solicitudes-mensaje").getJSONArray("solicitudes").length() }) { n ->
-            if (n > 0) { pest.removeAllViews(); pest.addView(pestanasPersonas(false, n) { cerrarVentana(); solicitudesMensajes() }) } }
+        var cerrar: () -> Unit = {}
+        buscadorPersonas(col) { cerrar() }
         val d = Ui.dialogo(this, "💬 Nuevo chat", android.widget.ScrollView(this).apply { addView(col) }, "Invitar amigos", "Cerrar",
             alPrimario = { invitar() }, subtitulo = "Descubre personas en Asuna Chat", alto = 380)
-        cerrarVentana = { d.dismiss() }
+        cerrar = { d.dismiss() }
+    }
+
+    /** 🔍 Buscador de la gente de AsunaChat (para escribirle o mandarle solicitud). Se agrega dentro de [col]. */
+    private fun buscadorPersonas(col: LinearLayout, cerrar: () -> Unit) {
+        val buscar = Ui.campo(this, "Buscar nombre o usuario")
+        val res = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(buscar); col.addView(res)
         val vigia = object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) {
                 val t = s.toString().trim()
@@ -1401,7 +1392,7 @@ class MainActivity : Activity() {
                             addView(Ui.texto(this@MainActivity, u.optString("nombre"), 16f, Color.WHITE, true))
                             addView(Ui.texto(this@MainActivity, "@" + u.optString("usuario"), 13f, Ui.GRIS)) })
                         f.setOnClickListener {
-                            d.dismiss()
+                            cerrar()
                             if (!u.optBoolean("contacto")) { solicitarMensaje(u); return@setOnClickListener }
                             enFondo({ Api.post("/api/privado", "usuario" to u.optString("usuario")) }) { r ->
                                 startActivity(Intent(this@MainActivity, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
@@ -1578,7 +1569,6 @@ class MainActivity : Activity() {
                 control?.text = "▶ Escuchar nota de voz"; control = null
             }
             var ventana: android.app.Dialog? = null
-            col.addView(pestanasPersonas(true, us.length()) { ventana?.dismiss(); nuevoChat() })
             if (us.length() == 0) col.addView(Ui.texto(this, "No tienes solicitudes pendientes", 15f, Ui.GRIS))
             for (i in 0 until us.length()) {
                 val u = us.getJSONObject(i)
@@ -1631,6 +1621,9 @@ class MainActivity : Activity() {
                 }
                 tarjeta.addView(f)
             }
+            // 👥 Debajo de las solicitudes: toda la gente de la app, con buscador, para escribirles o mandarles solicitud
+            col.addView(Ui.texto(this, "Personas en AsunaChat", 17f, Color.WHITE, true).apply { setPadding(0, Ui.dp(context, 18), 0, Ui.dp(context, 8)) })
+            buscadorPersonas(col) { ventana?.dismiss() }
             ventana = Ui.dialogo(this, "Solicitudes de mensajes", android.widget.ScrollView(this).apply { addView(col) }, "Cerrar", alPrimario = {}, alto = 480).apply { setOnDismissListener { parar() } }
         }
     }
