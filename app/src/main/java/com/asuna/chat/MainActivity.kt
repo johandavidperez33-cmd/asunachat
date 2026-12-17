@@ -1137,101 +1137,140 @@ class MainActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = -Ui.dp(context, 5) }
     }
 
-    /** 💭 Ver la nota de otra persona (como Instagram): hoja desde abajo con su foto, la burbuja con la canción,
-     *  la letra al ritmo, la música sonando sola, reacciones rápidas y "Responder a…". */
-    private fun reaccionNota(chatId: Int, dueno: Int, nombre: String, nota: String?, musica: JSONObject?, foto: String? = null, creado: Long = 0L) {
+    /** 💭 Ver una nota (como Instagram): ventanita en el medio con la foto, la burbuja con la canción,
+     *  barritas que se mueven mientras suena, la letra, reacciones y "Responder…" con botón de enviar.
+     *  Si es MI nota se ve igual que la ven los demás, solo con "Editar texto" y "Editar música". */
+    private fun reaccionNota(chatId: Int, dueno: Int, nombre: String, nota: String?, musica: JSONObject?, foto: String? = null, creado: Long = 0L, mio: Boolean = false) {
         val d = android.app.Dialog(this)
         val ruta = "/api/notas/$dueno/actividad"
         val referencia = musica?.optString("titulo") ?: nota.orEmpty()
+        val dp = { v: Int -> Ui.dp(this, v) }
         val hoja = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xFF1C1C1E.toInt()); val r = Ui.dp(context, 24).toFloat(); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
-            setPadding(Ui.dp(context, 16), Ui.dp(context, 10), Ui.dp(context, 16), Ui.dp(context, 20))
+            orientation = LinearLayout.VERTICAL
+            background = Ui.fondo(0xFF1C1C1E.toInt(), dp(22).toFloat()).apply { setStroke(1, 0xFF2C2C2E.toInt()) }
+            setPadding(dp(16), dp(14), dp(16), dp(16))
         }
-        // Rayita para arrastrar
-        hoja.addView(View(this).apply { background = Ui.fondo(0xFF555555.toInt(), Ui.dp(context, 2).toFloat()) },
-            LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 4)).apply { bottomMargin = Ui.dp(this@MainActivity, 14) })
         // Nombre · hace cuánto
         val horas = if (creado > 0) ((System.currentTimeMillis() - creado) / 3_600_000L) else -1L
         val hace = when { horas < 0 -> ""; horas < 1 -> " · ahora"; else -> " · ${horas} h" }
-        hoja.addView(Ui.texto(this, nombre.substringBefore(' ') + hace, 14f, 0xFFDDDDDD.toInt(), true).apply { gravity = Gravity.CENTER },
-            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@MainActivity, 16) })
-        // Foto + burbuja (roja si tiene canción) con un corazón cuando ya reaccionaste
+        hoja.addView(Ui.texto(this, (if (mio) "Tu nota" else nombre.substringBefore(' ')) + hace, 13f, 0xFFCCCCCC.toInt(), true).apply { gravity = Gravity.CENTER },
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        // Foto pequeña + burbuja (roja si tiene canción)
         val filaNota = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false }
-        filaNota.addView(Ui.avatar(this, 80, nombre, foto), LinearLayout.LayoutParams(Ui.dp(this, 80), Ui.dp(this, 80)))
-        val marcoBurbuja = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(0, Ui.dp(context, 10), 0, 0) }
+        filaNota.addView(Ui.avatar(this, 48, nombre, foto), LinearLayout.LayoutParams(dp(48), dp(48)))
+        val marcoBurbuja = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
         val burbuja = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = Ui.fondo(if (musica != null) 0xFFE5262B.toInt() else 0xFF2C2C2E.toInt(), Ui.dp(context, 22).toFloat())
-            setPadding(Ui.dp(context, 16), Ui.dp(context, 10), Ui.dp(context, 16), Ui.dp(context, 10))
+            background = Ui.fondo(if (musica != null) 0xFFE5262B.toInt() else 0xFF2C2C2E.toInt(), dp(18).toFloat())
+            setPadding(dp(12), dp(8), dp(12), dp(8))
         }
-        if (musica != null) burbuja.addView(Ui.texto(this, "🎵 " + musica.optString("titulo") + musica.optString("artista").takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty(),
-            13f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-        nota?.takeIf { it.isNotEmpty() && it != "🎵" }?.let { burbuja.addView(Ui.texto(this, it, 14f, Color.WHITE, musica == null).apply { maxLines = 4; ellipsize = TextUtils.TruncateAt.END }) }
+        // 🎚️ Barritas que se mueven mientras suena la canción
+        val barras = mutableListOf<View>()
+        val animaciones = mutableListOf<android.animation.ValueAnimator>()
+        if (musica != null) {
+            val filaCancion = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val eq = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
+            for (i in 0 until 3) { val v = View(this).apply { background = Ui.fondo(Color.WHITE, dp(2).toFloat()); pivotY = dp(12).toFloat(); scaleY = 0.4f }
+                barras.add(v); eq.addView(v, LinearLayout.LayoutParams(dp(3), dp(12)).apply { rightMargin = dp(2) }) }
+            filaCancion.addView(eq, LinearLayout.LayoutParams(-2, dp(12)).apply { rightMargin = dp(6) })
+            filaCancion.addView(Ui.texto(this, musica.optString("titulo") + musica.optString("artista").takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty(),
+                12f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+            burbuja.addView(filaCancion)
+        }
+        nota?.takeIf { it.isNotEmpty() && it != "🎵" }?.let { burbuja.addView(Ui.texto(this, it, 13f, Color.WHITE, musica == null).apply { maxLines = 3; ellipsize = TextUtils.TruncateAt.END }) }
         marcoBurbuja.addView(burbuja, FrameLayout.LayoutParams(-2, -2))
-        val corazon = Ui.texto(this, "", 18f).apply { visibility = View.GONE }
-        marcoBurbuja.addView(corazon, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { topMargin = -Ui.dp(this@MainActivity, 6); leftMargin = -Ui.dp(this@MainActivity, 6) })
-        filaNota.addView(marcoBurbuja, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = -Ui.dp(this@MainActivity, 6) })
+        val corazon = Ui.texto(this, "", 15f).apply { visibility = View.GONE }
+        marcoBurbuja.addView(corazon, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { topMargin = -dp(8) })
+        filaNota.addView(marcoBurbuja, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
         hoja.addView(filaNota, LinearLayout.LayoutParams(-1, -2))
-        // 🎶 La letra al ritmo y la música sonando sola
-        val tarjeta = musica?.let { TarjetaMusica(this, it).apply { getChildAt(0)?.visibility = View.GONE } }
-        tarjeta?.let { hoja.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 8) }) }
-        // Reacción
-        var actual = ""
-        var ocupado = true
-        fun pintar(r: JSONObject) {
-            actual = if (r.isNull("reaccion")) "" else r.optString("reaccion")
-            corazon.text = actual; corazon.visibility = if (actual.isEmpty()) View.GONE else View.VISIBLE
-        }
-        fun enviar(e: String) {
-            if (ocupado) return
-            ocupado = true
-            enFondo({ try { Api.post(ruta, "emoji" to if (actual == e) "" else e) } catch (ex: Exception) { JSONObject().put("errorLocal", true) } }) { r ->
-                ocupado = false
-                if (r.optBoolean("errorLocal")) Ui.aviso(this, "No se pudo guardar la reacción") else pintar(r)
+        // 🎶 Letra al ritmo (sin la tarjeta grande) y la música suena sola
+        val tarjeta = musica?.let { TarjetaMusica(this, it).apply { getChildAt(0)?.visibility = View.GONE
+            for (i in 1 until childCount) (getChildAt(i) as? TextView)?.let { t -> t.textSize = if (i == 1) 15f else 12f } } }
+        tarjeta?.let { hoja.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }) }
+        fun moverBarras() { barras.forEachIndexed { i, v -> animaciones.add(android.animation.ValueAnimator.ofFloat(0.3f, 1f).apply {
+            duration = 380L + i * 120L; repeatMode = android.animation.ValueAnimator.REVERSE; repeatCount = android.animation.ValueAnimator.INFINITE
+            addUpdateListener { v.scaleY = it.animatedValue as Float }; start() }) } }
+
+        if (mio) {
+            // ✏️ Mi nota: solo editar el texto o la música
+            val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            fila.addView(Ui.boton(this, "✏️ Editar texto", false) { d.dismiss(); editarTextoNota() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+            fila.addView(Ui.boton(this, "🎵 Editar música", false) { d.dismiss(); editarMusicaNota() }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
+            hoja.addView(fila, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+        } else {
+            var actual = ""
+            var ocupado = true
+            fun pintar(r: JSONObject) {
+                actual = if (r.isNull("reaccion")) "" else r.optString("reaccion")
+                corazon.text = actual; corazon.visibility = if (actual.isEmpty()) View.GONE else View.VISIBLE
             }
-        }
-        // Responder + reacciones rápidas (como Instagram)
-        val filaResp = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val caja = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = Ui.fondo(0xFF2C2C2E.toInt(), Ui.dp(context, 24).toFloat()); setPadding(Ui.dp(context, 14), 0, Ui.dp(context, 6), 0) }
-        val respuesta = android.widget.EditText(this).apply {
-            hint = "Responder a ${nombre.substringBefore(' ')}"; setHintTextColor(0xFF999999.toInt()); setTextColor(Color.WHITE); textSize = 15f
-            background = null; maxLines = 1; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
-        }
-        fun responder() {
-            val t = respuesta.text.toString().trim()
-            if (t.isEmpty()) return
-            respuesta.setText("")
-            enFondo({ try { Api.post("/api/chats/$chatId/mensajes", "texto" to "↪ $referencia\n$t"); true } catch (ex: Exception) { false } }) { ok ->
-                Ui.aviso(this, if (ok) "Respuesta enviada" else "No se pudo enviar") }
-        }
-        respuesta.setOnEditorActionListener { _, _, _ -> responder(); true }
-        caja.addView(respuesta, LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f))
-        for (e in listOf("💞", "😞", "🔥")) caja.addView(Ui.texto(this, e, 22f).apply { gravity = Gravity.CENTER; setOnClickListener { enviar(e) } },
-            LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 48)))
-        filaResp.addView(caja, LinearLayout.LayoutParams(0, -2, 1f))
-        filaResp.addView(Ui.texto(this, "❤️", 26f).apply { gravity = Gravity.CENTER; setOnClickListener { enviar("❤️") } },
-            LinearLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 48)))
-        hoja.addView(filaResp, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 22) })
-        // Se registra la vista y se lee mi reacción
-        enFondo({ try { Api.post(ruta) } catch (ex: Exception) { JSONObject().put("errorLocal", true) } }) { r ->
-            ocupado = false
-            if (!r.optBoolean("errorLocal")) pintar(r)
+            fun enviar(e: String) {
+                if (ocupado) return
+                ocupado = true
+                enFondo({ try { Api.post(ruta, "emoji" to if (actual == e) "" else e) } catch (ex: Exception) { JSONObject().put("errorLocal", true) } }) { r ->
+                    ocupado = false
+                    if (r.optBoolean("errorLocal")) Ui.aviso(this, "No se pudo guardar la reacción") else pintar(r)
+                }
+            }
+            // Reacciones arriba de la barra de responder
+            val filaRe = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (e in listOf("❤️", "💞", "😂", "😞", "🔥", "+")) filaRe.addView(Ui.texto(this, e, if (e == "+") 20f else 22f, 0xFFAAAAAA.toInt()).apply {
+                gravity = Gravity.CENTER; setOnClickListener { if (e == "+") elegirEmojiNota { enviar(it) } else enviar(e) } }, LinearLayout.LayoutParams(0, dp(44), 1f))
+            hoja.addView(filaRe, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            // Barra de responder con botón de enviar
+            val caja = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = Ui.fondo(0xFF2C2C2E.toInt(), dp(22).toFloat()); setPadding(dp(14), dp(4), dp(4), dp(4)) }
+            val respuesta = android.widget.EditText(this).apply {
+                hint = "Responder a ${nombre.substringBefore(' ')}…"; setHintTextColor(0xFF999999.toInt()); setTextColor(Color.WHITE); textSize = 14f
+                background = null; maxLines = 1; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+            }
+            fun responder() {
+                val t = respuesta.text.toString().trim()
+                if (t.isEmpty()) return
+                respuesta.setText("")
+                enFondo({ try { Api.post("/api/chats/$chatId/mensajes", "texto" to "↪ $referencia\n$t"); true } catch (ex: Exception) { false } }) { ok ->
+                    Ui.aviso(this, if (ok) "Respuesta enviada" else "No se pudo enviar") }
+            }
+            respuesta.setOnEditorActionListener { _, _, _ -> responder(); true }
+            caja.addView(respuesta, LinearLayout.LayoutParams(0, -2, 1f))
+            caja.addView(Ui.texto(this, "➤", 16f, Color.WHITE, true).apply { gravity = Gravity.CENTER
+                background = Ui.fondo(0xFFE5262B.toInt(), dp(17).toFloat()); setOnClickListener { responder() } }, LinearLayout.LayoutParams(dp(34), dp(34)))
+            hoja.addView(caja, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            // Se registra la vista y se lee mi reacción
+            enFondo({ try { Api.post(ruta) } catch (ex: Exception) { JSONObject().put("errorLocal", true) } }) { r ->
+                ocupado = false
+                if (!r.optBoolean("errorLocal")) pintar(r)
+            }
         }
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         d.setContentView(hoja)
         d.window?.apply {
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
-            setGravity(Gravity.BOTTOM); setDimAmount(0.6f)
+            setLayout((resources.displayMetrics.widthPixels * 0.88f).toInt(), android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.CENTER); setDimAmount(0.6f)
             setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
         }
-        d.setOnDismissListener { tarjeta?.parar() }
+        d.setOnDismissListener { tarjeta?.parar(); animaciones.forEach { it.cancel() } }
         d.show()
-        tarjeta?.iniciar()
+        tarjeta?.iniciar { suena -> if (suena) runOnUiThread { if (d.isShowing) moverBarras() } }
+    }
+
+    /** Guardar mi nota con texto y canción. */
+    private fun guardarNota(t: String, cancion: JSONObject?) = enFondo({ Api.post("/api/yo/nota", "nota" to t, "musica" to (if (t.isEmpty() && cancion == null) null else cancion)).getJSONObject("yo") }) {
+        Api.yo = it; Ui.aviso(this, if (t.isEmpty() && cancion == null) "Nota quitada" else "💭 Nota publicada"); pintarHistorias(ultimasHistorias) }
+
+    private fun editarTextoNota() {
+        val col = Ui.columna(this)
+        val actual = Api.yo.takeIf { !it.isNull("nota") }?.optString("nota")?.takeIf { it != "🎵" } ?: ""
+        val campo = Ui.campo(this, "¿Qué estás pensando? (máx. 60)").apply { setText(actual); textSize = 18f; filters = arrayOf(android.text.InputFilter.LengthFilter(60)) }
+        col.addView(campo)
+        Ui.dialogo(this, "✏️ Editar texto", col, "Guardar", alPrimario = { guardarNota(campo.text.toString().trim(), Api.yo.optJSONObject("notaMusica")) })
+    }
+
+    private fun editarMusicaNota() {
+        val texto = Api.yo.takeIf { !it.isNull("nota") }?.optString("nota")?.takeIf { it != "🎵" } ?: ""
+        Musica.elegir(this) { m -> guardarNota(texto, m) }
     }
 
     /** 🎧 Escuchar la canción de una nota, con la letra al ritmo. */
@@ -1290,6 +1329,12 @@ class MainActivity : Activity() {
 
     /** 💭 Poner o quitar mi nota (dura 24 h, la ven mis chats encima de mi foto). */
     private fun editarNota() {
+        val y = Api.yo
+        if (!y.isNull("nota") || y.optJSONObject("notaMusica") != null) {
+            reaccionNota(0, y.optInt("id"), y.optString("nombre"), y.optString("nota").takeIf { !y.isNull("nota") }, y.optJSONObject("notaMusica"),
+                y.optString("foto").ifEmpty { null }, y.optLong("notaCreado"), mio = true)
+            return
+        }
         val col = Ui.columna(this)
         val actual = Api.yo.takeIf { !it.isNull("nota") }?.optString("nota")?.takeIf { it != "🎵" } ?: ""
         val campo = Ui.campo(this, "¿Qué estás pensando? (máx. 60)").apply {
