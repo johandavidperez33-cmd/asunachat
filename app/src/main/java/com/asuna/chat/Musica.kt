@@ -225,7 +225,9 @@ object Musica {
  * 🎧 Tarjeta de canción que suena y muestra la letra al ritmo (para estados y notas).
  * iniciar() / parar() — la letra avanza desde la frase elegida.
  */
-class TarjetaMusica(c: Context, private val m: JSONObject, conLetra: Boolean = true) : LinearLayout(c) {
+/** [fija] = true: la letra NO corre con el audio, se queda la frase que eligió quien publicó (y la siguiente).
+ *  Sirve cuando el audio es el pedacito de 30 s de iTunes, que no empieza donde va la letra y se desfasa. */
+class TarjetaMusica(c: Context, private val m: JSONObject, conLetra: Boolean = true, private val fija: Boolean = false) : LinearLayout(c) {
     private val h = Handler(Looper.getMainLooper())
     private val actual: TextView
     private val siguiente: TextView
@@ -250,12 +252,19 @@ class TarjetaMusica(c: Context, private val m: JSONObject, conLetra: Boolean = t
         actual = Ui.texto(c, "", 22f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setShadowLayer(10f, 0f, 2f, 0xAA000000.toInt()); setPadding(Ui.dp(c, 18), Ui.dp(c, 14), Ui.dp(c, 18), 0) }
         siguiente = Ui.texto(c, "", 16f, 0x99FFFFFF.toInt(), true).apply { gravity = Gravity.CENTER; setShadowLayer(8f, 0f, 2f, 0xAA000000.toInt()); setPadding(Ui.dp(c, 18), Ui.dp(c, 4), Ui.dp(c, 18), 0) }
         if (conLetra && !m.optBoolean("sinLetra")) { addView(actual, LayoutParams(-1, -2)); addView(siguiente, LayoutParams(-1, -2))
-            Thread { val l = Musica.letra(m); h.post { lineas = l } }.start() }
+            Thread { val l = Musica.letra(m); h.post { lineas = l; if (fija) mostrarFija() } }.start() }
+    }
+
+    private fun mostrarFija() {
+        if (lineas.isEmpty()) return
+        val t = m.optInt("inicio") * 1000L
+        val i = lineas.indexOfLast { it.first <= t }.coerceAtLeast(0)
+        actual.text = lineas[i].second; siguiente.text = lineas.getOrNull(i + 1)?.second ?: ""
     }
 
     private val tic = object : Runnable {
         override fun run() {
-            if (!activa) return
+            if (!activa || fija) return
             val pos = Musica.posicion()
             if (pos >= 0 && lineas.isNotEmpty()) {
                 val t = m.optInt("inicio") * 1000L + pos

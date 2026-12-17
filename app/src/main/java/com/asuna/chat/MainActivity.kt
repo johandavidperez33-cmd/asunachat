@@ -1187,7 +1187,7 @@ class MainActivity : Activity() {
         filaNota.addView(marcoBurbuja, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
         hoja.addView(filaNota, LinearLayout.LayoutParams(-1, -2))
         // 🎶 Letra al ritmo (sin la tarjeta grande) y la música suena sola
-        val tarjeta = musica?.let { TarjetaMusica(this, it).apply { getChildAt(0)?.visibility = View.GONE
+        val tarjeta = musica?.let { TarjetaMusica(this, it, fija = true).apply { getChildAt(0)?.visibility = View.GONE
             // La letra solo ocupa espacio cuando ya hay letra (antes dejaba un hueco grande vacío)
             for (i in 1 until childCount) (getChildAt(i) as? TextView)?.let { t -> t.textSize = if (i == 1) 15f else 12f
                 t.setPadding(dp(8), if (i == 1) dp(8) else dp(2), dp(8), 0); t.visibility = View.GONE
