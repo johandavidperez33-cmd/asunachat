@@ -62,7 +62,9 @@ jobs:
           echo "{\"version\": $NUMERO_VERSION, \"nombre\": \"1.$NUMERO_VERSION\"}" > version.json
           NOTAS="Descarga asunachat.apk en el celular e instálalo. Versión 1.$NUMERO_VERSION (commit ${GITHUB_SHA::7})."
           if gh release view apk >/dev/null 2>&1; then
-            gh release upload apk asunachat.apk asunachat-*.apk version.json --clobber
+            # Primero los APK y al final version.json: así nadie ve la versión nueva antes de que su APK esté listo
+            gh release upload apk asunachat.apk asunachat-*.apk --clobber
+            gh release upload apk version.json --clobber
             gh release edit apk --draft=false --title "AsunaChat 1.$NUMERO_VERSION" --notes "$NOTAS"
           else
             gh release create apk asunachat.apk asunachat-*.apk version.json --target "$GITHUB_SHA" \

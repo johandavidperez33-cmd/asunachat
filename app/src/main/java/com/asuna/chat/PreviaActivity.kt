@@ -38,6 +38,19 @@ class PreviaActivity : Activity() {
         setOnClickListener { hacer(this) }
     }
     private var editorVideo: EditorVideo? = null
+    // 🎨 Filtros de la foto
+    private var filtro = 0
+    private val nombresFiltro = listOf("Original", "Vivo", "Cálido", "Frío", "B/N", "Retro", "Drama")
+    private fun matrizFiltro(i: Int): android.graphics.ColorMatrix = android.graphics.ColorMatrix().apply {
+        when (i) {
+            1 -> setSaturation(1.45f)
+            2 -> set(floatArrayOf(1.1f, 0f, 0f, 0f, 12f, 0f, 1.02f, 0f, 0f, 4f, 0f, 0f, 0.88f, 0f, -6f, 0f, 0f, 0f, 1f, 0f))
+            3 -> set(floatArrayOf(0.9f, 0f, 0f, 0f, -4f, 0f, 1f, 0f, 0f, 2f, 0f, 0f, 1.12f, 0f, 12f, 0f, 0f, 0f, 1f, 0f))
+            4 -> setSaturation(0f)
+            5 -> set(floatArrayOf(0.393f, 0.769f, 0.189f, 0f, 0f, 0.349f, 0.686f, 0.168f, 0f, 0f, 0.272f, 0.534f, 0.131f, 0f, 0f, 0f, 0f, 0f, 1f, 0f))
+            6 -> { setSaturation(1.2f); postConcat(android.graphics.ColorMatrix(floatArrayOf(1.25f, 0f, 0f, 0f, -30f, 0f, 1.25f, 0f, 0f, -30f, 0f, 0f, 1.25f, 0f, -30f, 0f, 0f, 0f, 1f, 0f))) }
+        }
+    }
     private var herramientas2: View? = null
     private var recorte = 0          // 0 original · 1 cuadrado · 2 4:5 · 3 9:16
     private var original: Bitmap? = null
@@ -239,6 +252,25 @@ class PreviaActivity : Activity() {
         }
         abajo.addView(enviar, LinearLayout.LayoutParams(Ui.dp(this, 50), Ui.dp(this, 50)).apply { leftMargin = Ui.dp(this@PreviaActivity, 8) })
         val pie = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (!esVideo) {
+            // 🎨 Tira de filtros, como en los estados de WhatsApp/Instagram
+            val tira = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 10), 0, Ui.dp(context, 10), Ui.dp(context, 4)) }
+            val chips = mutableListOf<android.widget.TextView>()
+            nombresFiltro.forEachIndexed { i, n ->
+                val chip = Ui.texto(this, n, 13f, Color.WHITE, true).apply {
+                    gravity = Gravity.CENTER; setPadding(Ui.dp(context, 14), Ui.dp(context, 7), Ui.dp(context, 14), Ui.dp(context, 7))
+                    background = Ui.fondo(if (i == 0) 0xE6FFFFFF.toInt() else 0x66000000, Ui.dp(context, 16).toFloat()); if (i == 0) setTextColor(Ui.NEGRO)
+                }
+                chip.setOnClickListener {
+                    filtro = i
+                    imagen.colorFilter = if (i == 0) null else android.graphics.ColorMatrixColorFilter(matrizFiltro(i))
+                    chips.forEachIndexed { j, c -> c.background = Ui.fondo(if (j == i) 0xE6FFFFFF.toInt() else 0x66000000, Ui.dp(this, 16).toFloat()); c.setTextColor(if (j == i) Ui.NEGRO else Color.WHITE) }
+                }
+                chips += chip
+                tira.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = Ui.dp(this@PreviaActivity, 6) })
+            }
+            pie.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tira) }, LinearLayout.LayoutParams(-1, -2))
+        }
         editorVideo?.let { pie.addView(it.tira, LinearLayout.LayoutParams(-1, -2)) }
         pie.addView(abajo, LinearLayout.LayoutParams(-1, -2))
         raiz.addView(pie, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
@@ -303,6 +335,7 @@ class PreviaActivity : Activity() {
         val dibujo = capaRecortada(zona)
         enFondo({
             var final = b.copy(Bitmap.Config.ARGB_8888, true)
+            if (filtro > 0) Canvas(final).drawBitmap(b, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = android.graphics.ColorMatrixColorFilter(matrizFiltro(filtro)) })
             if (dibujo != null) Canvas(final).drawBitmap(dibujo, null, android.graphics.Rect(0, 0, final.width, final.height), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
             val lado = listOf(1600f, 2560f, 3840f)[calidad]
             val e = minOf(1f, lado / maxOf(final.width, final.height)); if (e < 1f) final = Bitmap.createScaledBitmap(final, (final.width * e).toInt(), (final.height * e).toInt(), true)

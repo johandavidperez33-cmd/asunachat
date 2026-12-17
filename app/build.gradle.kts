@@ -81,6 +81,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.camera:camera-view:1.3.4")
     implementation("androidx.camera:camera-video:1.3.4")
+    implementation("androidx.camera:camera-extensions:1.3.4")
 }
 
 // Usar el mismo proxy y almacén de certificados que Gradle para las imágenes de prueba.
