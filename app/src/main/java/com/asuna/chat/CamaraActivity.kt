@@ -24,9 +24,16 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import java.io.File
 
-/** 📷 Cámara de AsunaChat: máxima calidad, flash, temporizador, cuadrícula, zoom, enfoque, brillo y formato. */
+/** 📷 Cámara de AsunaChat: fotos y videos (círculo rojo y segundos al grabar), máxima calidad, flash, temporizador, cuadrícula, zoom, enfoque, brillo y formato. */
 class CamaraActivity : ComponentActivity() {
     private lateinit var visor: PreviewView
     private var camara: Camera? = null
@@ -46,6 +53,16 @@ class CamaraActivity : ComponentActivity() {
     private var inicioX = 0f
     private var inicioY = 0f
     private var galeriaAbierta = false
+    // 🎥 Modo video
+    private var modoVideo = false
+    private var videoCaptura: VideoCapture<Recorder>? = null
+    private var grabacion: Recording? = null
+    private var inicioGrabacion = 0L
+    private lateinit var pildora: TextView
+    private lateinit var centroDisparo: View
+    private lateinit var etiquetaFoto: TextView
+    private lateinit var etiquetaVideo: TextView
+    private val reloj = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) { inicioX = e.rawX; inicioY = e.rawY }
@@ -176,13 +193,27 @@ class CamaraActivity : ComponentActivity() {
             addView(recientes)
         }, LinearLayout.LayoutParams(-1, Ui.dp(this, 68)))
         cargarRecientes()
+        // VIDEO · FOTO (como la cámara del celular)
+        val modos = Ui.fila(this).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 4), 0, Ui.dp(context, 12)) }
+        etiquetaVideo = Ui.texto(this, "VIDEO", 13f, 0xB3FFFFFF.toInt(), true).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 5), Ui.dp(context, 14), Ui.dp(context, 5)); setOnClickListener { cambiarModo(true) } }
+        etiquetaFoto = Ui.texto(this, "FOTO", 13f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 5), Ui.dp(context, 14), Ui.dp(context, 5)); setOnClickListener { cambiarModo(false) } }
+        modos.addView(etiquetaVideo); modos.addView(etiquetaFoto)
+        abajo.addView(modos)
+        pildora = Ui.texto(this, "● 00:00", 15f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; visibility = View.GONE; background = Ui.fondo(0xFFE53935.toInt(), Ui.dp(context, 16).toFloat())
+            setPadding(Ui.dp(context, 14), Ui.dp(context, 6), Ui.dp(context, 14), Ui.dp(context, 6)) }
+        raiz.addView(pildora, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = Ui.dp(this@CamaraActivity, 92) })
         val fila = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL }
         fila.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         fila.addView(View(this), LinearLayout.LayoutParams(Ui.dp(this, 52), 1))
         val disparador = FrameLayout(this).apply {
             background = Ui.fondo(0, Ui.dp(context, 40).toFloat(), Color.WHITE).apply { setStroke(Ui.dp(context, 5), Color.WHITE) }
-            addView(View(context).apply { background = Ui.fondo(Color.WHITE, Ui.dp(context, 31).toFloat()) }, FrameLayout.LayoutParams(Ui.dp(context, 62), Ui.dp(context, 62), Gravity.CENTER))
-            setOnClickListener { disparar(this) }
+            centroDisparo = View(context).apply { background = Ui.fondo(Color.WHITE, Ui.dp(context, 31).toFloat()) }
+            addView(centroDisparo, FrameLayout.LayoutParams(Ui.dp(context, 62), Ui.dp(context, 62), Gravity.CENTER))
+            setOnClickListener { if (modoVideo) { if (grabacion == null) grabar(true) else pararGrabacion() } else disparar(this) }
+            // Mantener presionado en modo foto = grabar video, soltar = parar
+            setOnLongClickListener { if (!modoVideo && grabacion == null) { cambiarModo(true); grabar(false) }; true }
+            setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_UP && grabacion != null && !modoVideoFijo) pararGrabacion(); false }
         }
         fila.addView(disparador, LinearLayout.LayoutParams(Ui.dp(this, 80), Ui.dp(this, 80)).apply { setMargins(Ui.dp(this@CamaraActivity, 28), 0, Ui.dp(this@CamaraActivity, 28), 0) })
         fila.addView(boton("⟲") { trasera = !trasera; visor.animate().rotationY(if (trasera) 0f else 180f).setDuration(250).withEndAction { visor.rotationY = 0f }.start(); iniciar() }.apply {
@@ -217,6 +248,7 @@ class CamaraActivity : ComponentActivity() {
     override fun onRequestPermissionsResult(r: Int, p: Array<String>, g: IntArray) {
         super.onRequestPermissionsResult(r, p, g)
         if (r == 73) { cargarRecientes(); if (g.none { it == PackageManager.PERMISSION_GRANTED }) abrirGaleria(); return }
+        if (r == 2) return
         if (r != 1) return
         if (g.firstOrNull() == PackageManager.PERMISSION_GRANTED) iniciar() else { Ui.aviso(this, "Permite la cámara para tomar fotos"); finish() }
     }
@@ -241,12 +273,14 @@ class CamaraActivity : ComponentActivity() {
             val prov = futuro.get()
             val prop = if (formato == 0) androidx.camera.core.AspectRatio.RATIO_4_3 else androidx.camera.core.AspectRatio.RATIO_16_9
             val vista = Preview.Builder().setTargetAspectRatio(prop).build().also { it.setSurfaceProvider(visor.surfaceProvider) }
+            videoCaptura = VideoCapture.withOutput(Recorder.Builder().setQualitySelector(QualitySelector.from(Quality.HD,
+                androidx.camera.video.FallbackStrategy.lowerQualityOrHigherThan(Quality.SD))).build())
             captura = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).setTargetAspectRatio(prop).setFlashMode(flash)
                 .setJpegQuality(100).build()
             val sel = if (trasera) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
             try {
                 prov.unbindAll()
-                camara = prov.bindToLifecycle(this, sel, vista, captura)
+                camara = if (modoVideo) prov.bindToLifecycle(this, sel, vista, videoCaptura) else prov.bindToLifecycle(this, sel, vista, captura)
                 camara?.cameraInfo?.zoomState?.observe(this) { z -> zoomTexto.text = if (z.zoomRatio > 1.05f) String.format("%.1fx", z.zoomRatio) else "" }
             } catch (e: Exception) { Ui.aviso(this, "No pude abrir la cámara") }
         }, ContextCompat.getMainExecutor(this))
@@ -288,4 +322,59 @@ class CamaraActivity : ComponentActivity() {
             override fun onError(e: ImageCaptureException) { ocupada = false; Ui.aviso(this@CamaraActivity, "No pude tomar la foto") }
         })
     }
+
+    // ---------- 🎥 Video ----------
+    private var modoVideoFijo = true   // false = se grabó manteniendo presionado (soltar para parar)
+
+    private fun cambiarModo(video: Boolean) {
+        if (grabacion != null || modoVideo == video) return
+        if (video && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
+        modoVideo = video
+        etiquetaVideo.setTextColor(if (video) Color.WHITE else 0xB3FFFFFF.toInt()); etiquetaFoto.setTextColor(if (video) 0xB3FFFFFF.toInt() else Color.WHITE)
+        etiquetaVideo.background = if (video) Ui.fondo(0x55000000, Ui.dp(this, 14).toFloat()) else null
+        etiquetaFoto.background = if (video) null else Ui.fondo(0x55000000, Ui.dp(this, 14).toFloat())
+        centroDisparo.background = Ui.fondo(if (video) 0xFFE53935.toInt() else Color.WHITE, Ui.dp(this, 31).toFloat())
+        iniciar()
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun grabar(fijo: Boolean) {
+        val vc = videoCaptura ?: return
+        modoVideoFijo = fijo
+        val f = File(File(cacheDir, "adjuntos").apply { mkdirs() }, "video_${System.currentTimeMillis()}.mp4")
+        // Espera a que la cámara esté en modo video antes de grabar
+        reloj.postDelayed({
+            try {
+                var p = vc.output.prepareRecording(this, FileOutputOptions.Builder(f).setDurationLimitMillis(180_000).build())
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) p = p.withAudioEnabled()
+                grabacion = p.start(ContextCompat.getMainExecutor(this)) { ev ->
+                    if (ev is VideoRecordEvent.Start) { inicioGrabacion = System.currentTimeMillis(); mostrarGrabando(true) }
+                    if (ev is VideoRecordEvent.Finalize) {
+                        grabacion = null; mostrarGrabando(false)
+                        if (ev.hasError() && ev.error != VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED || f.length() == 0L) { Ui.aviso(this, "No pude grabar el video"); return@start }
+                        val uri = FileProvider.getUriForFile(this, "$packageName.archivos", f)
+                        setResult(RESULT_OK, Intent().setData(uri).putExtra("video", true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish()
+                    }
+                }
+            } catch (_: Exception) { Ui.aviso(this, "No pude grabar el video") }
+        }, if (modoVideoFijo) 0L else 450L)
+    }
+
+    private fun pararGrabacion() { try { grabacion?.stop() } catch (_: Exception) { } }
+
+    private fun mostrarGrabando(si: Boolean) {
+        pildora.visibility = if (si) View.VISIBLE else View.GONE
+        val r = Ui.dp(this, if (si) 8 else 31).toFloat()
+        centroDisparo.background = Ui.fondo(if (modoVideo || si) 0xFFE53935.toInt() else Color.WHITE, r)
+        centroDisparo.animate().scaleX(if (si) 0.55f else 1f).scaleY(if (si) 0.55f else 1f).setDuration(180).start()
+        reloj.removeCallbacksAndMessages(null)
+        if (si) reloj.post(object : Runnable { override fun run() {
+            val seg = ((System.currentTimeMillis() - inicioGrabacion) / 1000).toInt()
+            pildora.text = String.format("%s %02d:%02d", if (seg % 2 == 0) "●" else "○", seg / 60, seg % 60)
+            reloj.postDelayed(this, 500)
+        } })
+    }
+
+    override fun onPause() { super.onPause(); pararGrabacion() }
 }
