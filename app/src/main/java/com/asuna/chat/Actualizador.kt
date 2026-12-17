@@ -47,6 +47,12 @@ object Actualizador {
         throw IllegalStateException("demasiadas redirecciones")
     }
 
+    /** 🔎 Última versión publicada en GitHub (0 si no se pudo saber). Se llama en segundo plano. */
+    private fun ultimaPublicada(): Int = try {
+        val con = descargarUnaVez(BASE + "version.json?t=${System.currentTimeMillis()}", 15000)
+        try { JSONObject(con.inputStream.bufferedReader().use { it.readText() }).optInt("version", 0) } finally { con.disconnect() }
+    } catch (_: Exception) { 0 }
+
     /** El APK que le sirve a este celular (más liviano). */
     private fun archivoApk(): String {
         val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull { it in listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86") }
@@ -182,6 +188,8 @@ object Actualizador {
                             anotar(c, "Descargada la $version")
                         } finally { if (listo || completo) tmp.delete(); descargando.set(false) }
                     }
+                    // ⏭️ Si mientras bajaba salió otra más nueva, no se instala esta: se va directo a la última
+                    if (ultimaPublicada() > version) { anotar(c, "Salió una más nueva que la $version: se baja la última"); revisando.set(false); revisarEnFondo(c, act, avisarSiNoHay); return@Thread }
                     if (versionApk(c, f) >= version && intentarAutomatica(c, f, version)) {
                         anotar(c, "Instalando sola la $version")
                         // 🛟 Si Android bloqueó en silencio la instalación sola, a los 90 s se avisa igual.
@@ -308,6 +316,11 @@ object Actualizador {
             try {
                 val archivo = archivoPendiente(act)
                 check(versionApk(act, archivo) >= version) { "La actualización aún no está lista" }
+                // ⏭️ Si ya hay una más nueva, no se instala la vieja: se baja la última y se vuelve a preguntar
+                if (ultimaPublicada() > versionApk(act, archivo)) {
+                    act.runOnUiThread { try { dialogo.dismiss() } catch (_: Exception) {}; Toast.makeText(act, "Hay una versión más nueva: bajándola…", Toast.LENGTH_LONG).show() }
+                    revisarEnFondo(act.applicationContext, act); return@Thread
+                }
                 val total = archivo.length()
                 val pi = act.packageManager.packageInstaller
                 val params = android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL)
