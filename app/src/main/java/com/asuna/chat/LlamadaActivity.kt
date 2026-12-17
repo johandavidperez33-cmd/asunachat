@@ -342,17 +342,22 @@ class LlamadaActivity : Activity() {
     }
 
     // ---------- 📡 Llamada ----------
-    private fun empezarSaliente() = Api.enFondoSimple({
+    private fun empezarSaliente() = tonoLlamando().let { Api.enFondoSimple({
         Api.post("/api/llamadas", "para" to otro.optInt("id"), "video" to video)
-    }, error = { m -> runOnUiThread { estado.text = m; h.postDelayed({ cerrar() }, 1800) } }) { r ->
+    }, error = { m -> runOnUiThread { pararTimbre(); estado.text = m; h.postDelayed({ cerrar() }, 1800) } }) { r ->
         runOnUiThread {
             val l = r.getJSONObject("llamada"); llamada = l.optInt("id"); Llamadas.activa = llamada
-            if (!l.optBoolean("enLinea")) { estado.text = "${otro.optString("nombre")} no está conectado ahora"; terminada = true; h.postDelayed({ cerrar() }, 2500); return@runOnUiThread }
+            if (!l.optBoolean("enLinea")) { pararTimbre(); estado.text = "${otro.optString("nombre")} no está conectado ahora"; terminada = true; h.postDelayed({ cerrar() }, 2500); return@runOnUiThread }
             estado.text = "Sonando…"
-            try { tono = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70).apply { startTone(ToneGenerator.TONE_SUP_RINGTONE) } } catch (_: Exception) { }
             prepararMedios(r.getJSONArray("ice"))
             pc?.createOffer(sdp { o -> pc?.setLocalDescription(sdp(), o); mandar(JSONObject().put("sdp", JSONObject().put("type", "offer").put("sdp", o.description))) }, MediaConstraints())
         }
+    } }
+
+    /** 📞 "Tuuu… tuuu…" apenas empieza a llamar, como en WhatsApp. Para al contestar o colgar. */
+    private fun tonoLlamando() {
+        if (tono != null) return
+        try { tono = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 90).apply { startTone(ToneGenerator.TONE_SUP_RINGTONE) } } catch (_: Exception) { }
     }
 
     /** ✅ Tocó "Contestar" en la notificación: contesta de una. */

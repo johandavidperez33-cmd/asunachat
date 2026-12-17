@@ -51,7 +51,8 @@ class InfoChatActivity : Activity() {
 
         if (!grupo) {
             val o = chat.optJSONObject("otro") ?: return
-            col.addView(Ui.texto(this, "@" + o.optString("usuario"), 15f, Ui.GRIS).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+            col.addView(Ui.texto(this, "@" + o.optString("usuario") + "  ⧉", 15f, Ui.GRIS).apply { gravity = Gravity.CENTER
+                setOnClickListener { (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("usuario", "@" + o.optString("usuario"))); Ui.aviso(this@InfoChatActivity, "Usuario copiado") } }, LinearLayout.LayoutParams(-1, -2))
             col.addView(Ui.texto(this, when { o.optBoolean("enLinea") -> "en línea"; o.optLong("ultimaVez") > 0 -> "últ. vez " + Ui.ultimaVez(o.optLong("ultimaVez")); else -> "desconectado" }, 13f, if (o.optBoolean("enLinea")) Ui.VERDE else Ui.GRIS).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
             botonesRapidos()
             tarjeta().apply {

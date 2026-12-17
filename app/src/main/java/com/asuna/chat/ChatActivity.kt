@@ -109,7 +109,7 @@ open class ChatActivity : Activity() {
     private var bovedaBloqueada = false
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
-        Api.iniciar(this)
+        Api.iniciar(this); Sonidos.cargar(this)
         chatId = intent.getIntExtra("chat", 0)
         if (chatId.toString() in getSharedPreferences("asunachat", MODE_PRIVATE).getStringSet("boveda:" + Api.miId, emptySet()).orEmpty()) {
             if (MainActivity.consumirPermisoBoveda(chatId)) { iniciarChat(); return }
@@ -1176,7 +1176,7 @@ open class ChatActivity : Activity() {
             try {
                 val r = Api.post("/api/chats/$chatId/mensajes", "texto" to texto, "foto" to foto, "responde_a" to (if (resp > 0) resp else null),
                     "archivo" to archivo?.base64, "nombre" to archivo?.nombre, "mime" to archivo?.mime, "tipo" to archivo?.tipo, "una_vez" to (if (veces > 0) veces else null))
-                runOnUiThread { temporal?.let { lista.removeView(it) }; agregar(r.getJSONObject("mensaje")); bajar() }
+                runOnUiThread { temporal?.let { lista.removeView(it) }; agregar(r.getJSONObject("mensaje")); bajar(); Sonidos.enviado(this) }
             } catch (e: Exception) {
                 runOnUiThread {
                     temporal?.findViewWithTag<TextView>("pie")?.let { it.text = "⚠️ No enviado · toca para reintentar"; it.setTextColor(0xFFFF6B6B.toInt()) }
@@ -1396,7 +1396,7 @@ open class ChatActivity : Activity() {
         if (req == 10 || req == 11 || req == 14 || req == 15) {
             // Vista previa con editor, como WhatsApp
             startActivityForResult(Intent(this, PreviaActivity::class.java).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                .putExtra("video", req == 11).putExtra("veces", if (req == 15) 1 else 0).putExtra("texto", campo.text.toString().trim()), 50)
+                .putExtra("video", req == 11 || data?.getBooleanExtra("video", false) == true).putExtra("veces", if (req == 15) 1 else 0).putExtra("texto", campo.text.toString().trim()), 50)
             overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
             return
         }
@@ -1424,7 +1424,7 @@ open class ChatActivity : Activity() {
                 try { val arch = r.getJSONObject("mensaje").optJSONObject("archivo")
                     if (arch != null && uri != null) contentResolver.openInputStream(uri)?.use { e -> archivoLocal(arch).outputStream().use { e.copyTo(it) } } } catch (_: Exception) { }
                 if (borrarAlFinal) fotoArchivo?.delete()
-                runOnUiThread { temporal?.let { lista.removeView(it) }; agregar(r.getJSONObject("mensaje")); bajar() }
+                runOnUiThread { temporal?.let { lista.removeView(it) }; agregar(r.getJSONObject("mensaje")); bajar(); Sonidos.enviado(this) }
             } catch (e: Exception) {
                 runOnUiThread {
                     pct?.text = "⚠️ " + ((e as? Api.Error)?.message ?: "No se pudo enviar") + " · toca para reintentar"
