@@ -654,6 +654,22 @@ ruta('GET','/api/descubrir',({yo,url})=>{
     const offset=Math.max(0,Math.min(100000,parseInt(url.searchParams.get('offset'),10)||0));
     return {usuarios:q("SELECT id,nombre,usuario,foto FROM usuarios WHERE id!=? AND (nombre LIKE ? OR usuario LIKE ?) ORDER BY id LIMIT 50 OFFSET ?").all(yo.id,'%'+t+'%','%'+t+'%',offset).filter(u=>sinBloqueo(yo.id,u.id)).map(u=>{const contacto=contactoAutorizado(yo.id,u.id);return {id:u.id,nombre:u.nombre,usuario:u.usuario,contacto,foto:contacto?u.foto:null,avatar_protegido:!contacto&&u.foto?'/api/avatar-protegido/'+u.id:null};})};
 });
+// 📇 Agenda del celular: la app manda el SHA-256 de los últimos 10 dígitos de cada número guardado
+// (nunca los números) y aquí se responde quiénes de esos tienen cuenta. Límite de consultas para que no se abuse.
+const consultasAgenda = new Map();
+const huellaTelefono = (t) => crypto.createHash('sha256').update(String(t || '').replace(/\D/g, '').slice(-10)).digest('hex');
+ruta('POST','/api/agenda',({yo,cuerpo})=>{
+    const lista=Array.isArray(cuerpo.huellas)?cuerpo.huellas.slice(0,3000).map(String).filter(h=>/^[0-9a-f]{64}$/.test(h)):[];
+    const hora=Math.floor(Date.now()/3600000), c=consultasAgenda.get(yo.id);
+    const n=c&&c.hora===hora?c.n+1:1;
+    if(n>20) falla(429,'Demasiadas consultas, intenta en un rato');
+    consultasAgenda.set(yo.id,{hora,n});
+    const pedidas=new Set(lista);
+    const usuarios=q('SELECT id,nombre,usuario,foto,telefono FROM usuarios WHERE id!=? AND telefono IS NOT NULL').all(yo.id)
+        .filter(u=>pedidas.has(huellaTelefono(u.telefono))&&sinBloqueo(yo.id,u.id))
+        .map(u=>{const contacto=contactoAutorizado(yo.id,u.id);return {id:u.id,nombre:u.nombre,usuario:u.usuario,huella:huellaTelefono(u.telefono),contacto,foto:contacto?u.foto:null,avatar_protegido:!contacto&&u.foto?'/api/avatar-protegido/'+u.id:null};});
+    return {usuarios};
+});
 ruta('POST','/api/solicitudes-mensaje',({yo,cuerpo})=>{
     const para=Number(cuerpo.para);
     if(!Number.isSafeInteger(para)||para===yo.id||!q('SELECT 1 FROM usuarios WHERE id=?').get(para)) falla(404,'Usuario no encontrado');

@@ -773,7 +773,7 @@ class MainActivity : Activity() {
         val pos = IntArray(2); botonMas.getLocationInWindow(pos); val rp = IntArray(2); raiz.getLocationInWindow(rp)
         val cx = pos[0] - rp[0] + botonMas.width / 2f; val cy = pos[1] - rp[1] + botonMas.height / 2f
         val radio = Ui.dp(this, 128).toFloat(); val tam = Ui.dp(this, 62)
-        val ops = listOf(Triple(R.drawable.ic_chat, "Chat") { nuevoChat() }, Triple(R.drawable.ic_grupo, "Grupo") { nuevoGrupo() },
+        val ops = listOf(Triple(R.drawable.ic_chat, "Chat") { nuevoChat() }, Triple(R.drawable.ic_llamada, "Contactos") { contactosCelular() }, Triple(R.drawable.ic_grupo, "Grupo") { nuevoGrupo() },
             Triple(R.drawable.ic_cam, "Historia") { startActivity(Intent(this, NuevoEstadoActivity::class.java)) },
             Triple(R.drawable.ic_chatburbuja, "Nota") { editarNota() }, Triple(R.drawable.ic_link, "Unirme") { unirse() })
         ops.forEachIndexed { i, (ic, nombre, hacer) ->
@@ -1292,10 +1292,66 @@ class MainActivity : Activity() {
         enFondo({ Api.get("/api/solicitudes-mensaje").getJSONArray("solicitudes").length() }) { pendientes ->
             Ui.hojaCirculos(this, listOf(
         Triple(R.drawable.ic_chat, "Descubrir personas") { nuevoChat() },
+        Triple(R.drawable.ic_llamada, "Contactos del celular") { contactosCelular() },
         Triple(R.drawable.ic_chat, (if (pendientes > 0) "Solicitudes ($pendientes)" else "Solicitudes de mensajes")) { solicitudesMensajes() },
         Triple(R.drawable.ic_grupo, "Nuevo grupo") { nuevoGrupo() },
         Triple(R.drawable.ic_link, "Unirme con enlace") { unirse() },
         Triple(R.drawable.ic_compartir, "Invitar amigos") { Extras.invitar(this) }))
+        }
+    }
+
+    // 📇 Contactos del celular que tienen AsunaChat (como WhatsApp). Solo se manda al servidor una huella
+    //    (SHA-256 de los últimos 10 dígitos) de cada número, nunca los números ni los nombres.
+    private fun contactosCelular() {
+        if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), 84); return
+        }
+        val res = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        res.addView(Ui.texto(this, "Buscando tus contactos…", 14f, Ui.GRIS))
+        val d = Ui.dialogo(this, "📇 Contactos", android.widget.ScrollView(this).apply { addView(res) }, "Invitar amigos", "Cerrar",
+            alPrimario = { invitar() }, subtitulo = "Tus contactos que usan Asuna Chat", alto = 380)
+        enFondo({
+            val nombres = HashMap<String, String>()   // huella -> nombre como lo tienes guardado
+            contentResolver.query(android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER, android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME), null, null, null)?.use { cur ->
+                while (cur.moveToNext()) {
+                    val digitos = (cur.getString(0) ?: "").filter { it.isDigit() }
+                    if (digitos.length < 7) continue
+                    val h = java.security.MessageDigest.getInstance("SHA-256").digest(digitos.takeLast(10).toByteArray()).joinToString("") { "%02x".format(it) }
+                    nombres.putIfAbsent(h, cur.getString(1) ?: "")
+                }
+            }
+            val us = if (nombres.isEmpty()) org.json.JSONArray() else Api.post("/api/agenda", "huellas" to org.json.JSONArray(nombres.keys.take(3000))).getJSONArray("usuarios")
+            nombres to us
+        }) { (nombres, us) ->
+            res.removeAllViews()
+            if (us.length() == 0) res.addView(Ui.texto(this, "Ninguno de tus contactos tiene AsunaChat todavía. ¡Invítalos!", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
+            for (i in 0 until us.length()) {
+                val u = us.getJSONObject(i)
+                val nombre = nombres[u.optString("huella")]?.ifBlank { null } ?: u.optString("nombre")
+                val f = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 4)) }
+                f.background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, Ui.fondo(Color.WHITE, Ui.dp(this, 14).toFloat()))
+                f.addView((if (u.optBoolean("contacto")) Ui.avatar(this, 44, nombre, u.optString("foto").ifEmpty { null }) else Ui.avatarProtegido(this, 44, nombre, u.optString("avatar_protegido"))), LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply { rightMargin = Ui.dp(this@MainActivity, 12) })
+                f.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL
+                    addView(Ui.texto(this@MainActivity, nombre, 16f, Color.WHITE, true))
+                    addView(Ui.texto(this@MainActivity, "@" + u.optString("usuario"), 13f, Ui.GRIS)) })
+                f.setOnClickListener {
+                    d.dismiss()
+                    if (!u.optBoolean("contacto")) { solicitarMensaje(u); return@setOnClickListener }
+                    enFondo({ Api.post("/api/privado", "usuario" to u.optString("usuario")) }) { r ->
+                        startActivity(Intent(this@MainActivity, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
+                    }
+                }
+                res.addView(f)
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 84) {
+            if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) contactosCelular()
+            else Ui.aviso(this, "Sin permiso de contactos no puedo mostrarlos")
         }
     }
 
