@@ -60,13 +60,23 @@ jobs:
           # Uno por tipo de celular (más livianos): la app baja el que le sirve
           for a in arm64-v8a armeabi-v7a x86 x86_64; do cp $D/app-$a-debug.apk asunachat-$a.apk; done
           echo "{\"version\": $NUMERO_VERSION, \"nombre\": \"1.$NUMERO_VERSION\"}" > version.json
+          V=$NUMERO_VERSION
+          cp asunachat.apk asunachat-$V.apk
+          for a in arm64-v8a armeabi-v7a x86 x86_64; do cp asunachat-$a.apk asunachat-$V-$a.apk; done
           NOTAS="Descarga asunachat.apk en el celular e instálalo. Versión 1.$NUMERO_VERSION (commit ${GITHUB_SHA::7})."
           if gh release view apk >/dev/null 2>&1; then
             # Primero los APK y al final version.json: así nadie ve la versión nueva antes de que su APK esté listo
-            gh release upload apk asunachat.apk asunachat-*.apk --clobber
+            # 📦 Cada versión se sube TAMBIÉN con su número (asunachat-380-arm64-v8a.apk): esos no se borran mientras
+            #    se publica, así nadie baja un archivo a medias.
+            gh release upload apk asunachat-$V.apk asunachat-$V-*.apk --clobber
+            gh release upload apk asunachat.apk asunachat-arm64-v8a.apk asunachat-armeabi-v7a.apk asunachat-x86.apk asunachat-x86_64.apk --clobber
             gh release upload apk version.json --clobber
+            # 🧹 Se borran las versiones numeradas viejas (quedan las 3 últimas)
+            for viejo in $(gh release view apk --json assets -q '.assets[].name' | grep -oE '^asunachat-[0-9]+' | sed 's/asunachat-//' | sort -un | head -n -3); do
+              for n in $(gh release view apk --json assets -q '.assets[].name' | grep -E "^asunachat-$viejo(-[a-z0-9_-]+)?[.]apk$"); do gh release delete-asset apk "$n" -y || true; done
+            done
             gh release edit apk --draft=false --title "AsunaChat 1.$NUMERO_VERSION" --notes "$NOTAS"
           else
-            gh release create apk asunachat.apk asunachat-*.apk version.json --target "$GITHUB_SHA" \
+            gh release create apk asunachat*.apk version.json --target "$GITHUB_SHA" \
               --title "AsunaChat 1.$NUMERO_VERSION" --notes "$NOTAS"
           fi
