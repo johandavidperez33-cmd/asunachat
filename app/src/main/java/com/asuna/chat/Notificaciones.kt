@@ -226,7 +226,7 @@ object Notificaciones {
             .setCategory(Notification.CATEGORY_MESSAGE).setNumber(lista.size)
             .setGroup("chats").setOnlyAlertOnce(!sonar)
             .addAction(accionResponder).addAction(accionLeido)
-            .apply { burbuja(c, this, chat, if (grupo) info?.optString("nombre") ?: "Grupo" else ultimo.quien,
+            .apply { if (conBurbuja(c, chat)) burbuja(c, this, chat, if (grupo) info?.optString("nombre") ?: "Grupo" else ultimo.quien,
                 if (grupo) info?.optString("foto")?.takeIf { it.isNotEmpty() && it != "null" } else ultimo.foto) }
             .build()
         try { nm(c).notify(chat, n) } catch (_: SecurityException) { }
@@ -244,10 +244,24 @@ object Notificaciones {
         else -> false
     }
 
+    /** 🫧 Chats que el usuario eligió abrir en burbuja: SOLO esos salen como burbuja al llegar mensajes. */
+    private fun chatsBurbuja(c: Context) = c.getSharedPreferences("asunachat", Context.MODE_PRIVATE).getStringSet("chatsBurbuja", emptySet()) ?: emptySet()
+    fun conBurbuja(c: Context, chat: Int) = chat.toString() in chatsBurbuja(c)
+    /** Activa o quita la burbuja de un chat. */
+    fun marcarBurbuja(c: Context, chat: Int, si: Boolean) {
+        val set = chatsBurbuja(c).toMutableSet(); if (si) set += chat.toString() else set -= chat.toString()
+        c.getSharedPreferences("asunachat", Context.MODE_PRIVATE).edit().putStringSet("chatsBurbuja", set).apply()
+        if (!si) {
+            try { nm(c).cancel(chat) } catch (_: Exception) { }
+            if (Build.VERSION.SDK_INT >= 30) try { c.getSystemService(android.content.pm.ShortcutManager::class.java)?.removeLongLivedShortcuts(listOf("chat_$chat")) } catch (_: Exception) { }
+        }
+    }
+
     /** 🫧 Abre este chat en una burbuja flotante ahora mismo (desde el menú del chat). */
     fun abrirBurbuja(c: Context, chat: Int, nombre: String): Boolean {
         if(Acceso.privado(chat)) return false
         if (Build.VERSION.SDK_INT < 30) return false
+        marcarBurbuja(c, chat, true)
         canales(c)
         val b = Notification.Builder(c, "burbujas").setSmallIcon(R.drawable.ic_chatburbuja).setColor(ROSA)
             .setContentTitle(nombre).setContentText("Toca la burbuja para chatear").setCategory(Notification.CATEGORY_MESSAGE)

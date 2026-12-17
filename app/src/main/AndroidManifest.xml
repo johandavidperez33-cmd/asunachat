@@ -603,6 +603,7 @@
         <activity android:name=".EspaciosActivity" android:exported="false" />
         <activity android:name=".AccesoActivity" android:exported="false" android:excludeFromRecents="true" />
         <activity android:name=".EntrarActivity" />
+        <activity android:name=".PermisosActivity" android:screenOrientation="portrait" />
         <activity android:name=".ChatActivity" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".BurbujaActivity" android:windowSoftInputMode="adjustResize" android:allowEmbedded="true"
             android:resizeableActivity="true" android:documentLaunchMode="always" android:label="AsunaChat" />
