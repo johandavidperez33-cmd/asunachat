@@ -479,8 +479,8 @@ servidor.listen(0, async () => {
             // 👑 El bot fija el owner por su número; luego lo devuelve a Ana
             const benId = (await api('GET', '/api/yo', null, b.token)).yo.id;
             revisar((await api('POST', '/api/bot/owner', { usuario_id: benId }, b.token)).codigo === 403, 'una persona normal no puede cambiar el owner');
-            revisar((await api('POST', '/api/bot/owner', { usuario_id: benId }, vb.token)).ok, 'el bot fija el owner');
-            revisar((await api('GET', '/api/yo', null, b.token)).yo.creador === true && (await api('GET', '/api/yo', null, a.token)).yo.creador === false, 'la corona pasa a la cuenta que dijo el bot');
+            revisar((await api('POST', '/api/bot/owner', { usuario_id: benId }, vb.token)).ok, 'el bot no falla al pedir el owner');
+            revisar((await api('GET', '/api/yo', null, b.token)).yo.creador === false && (await api('GET', '/api/yo', null, a.token)).yo.creador === true, 'el bot NO puede quitarle la corona al dueño');
             await api('POST', '/api/bot/owner', { usuario_id: anaId }, vb.token);
             revisar((await api('GET', '/api/yo', null, a.token)).yo.verificado === true, 'el owner vuelve a tener el chulito');
         }
