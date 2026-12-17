@@ -153,14 +153,40 @@ setInterval(() => { for (const s of conexiones.values()) for (const res of s) re
 // 🚀 Actualizaciones al instante: el servidor mira cada minuto si GitHub publicó una versión nueva de la app
 //    y se lo avisa en ese momento a todos los celulares conectados (ellos la bajan e instalan solos).
 let versionApp = 0;
+// 📦 Copia del APK en este servidor: los celulares la bajan de aquí (más rápido y estable que GitHub).
+// Solo se guarda la última versión, y se borra apenas un celular avisa que ya se actualizó (los demás bajan de GitHub).
+const APKS = path.join(DATOS, 'apk');
+const GH_APK = 'https://github.com/johandavidperez33-cmd/asunachat/releases/download/apk/';
+let apkEnServidor = 0;
+async function guardarApks(v) {
+    const dir = path.join(APKS, String(v));
+    fs.mkdirSync(dir, { recursive: true });
+    for (const tipo of ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86']) {
+        const nombre = `asunachat-${tipo}.apk`, destino = path.join(dir, nombre);
+        if (fs.existsSync(destino)) continue;
+        const r = await fetch(GH_APK + nombre + '?v=' + v, { signal: AbortSignal.timeout(300000) });
+        if (!r.ok) throw new Error('GitHub ' + r.status);
+        const tmp = destino + '.tmp';
+        await require('stream/promises').pipeline(require('stream').Readable.fromWeb(r.body), fs.createWriteStream(tmp));
+        fs.renameSync(tmp, destino);
+    }
+    apkEnServidor = v;
+    for (const d of fs.readdirSync(APKS)) if (d !== String(v)) fs.rmSync(path.join(APKS, d), { recursive: true, force: true });
+}
+function borrarApks() { apkEnServidor = 0; try { fs.rmSync(APKS, { recursive: true, force: true }); } catch { } }
+
 async function revisarVersionApp() {
     try {
         const r = await fetch('https://github.com/johandavidperez33-cmd/asunachat/releases/download/apk/version.json?t=' + Date.now(), { signal: AbortSignal.timeout(15000) });
         if (!r.ok) return;
         const v = parseInt((await r.json()).version, 10) || 0;
         // Se avisa también en la primera revisión (tras reiniciar el servidor): cada celular ignora lo que no sea más nuevo
-        if (v > versionApp) for (const [uid] of conexiones) avisar(uid, { tipo: 'actualizacion', version: v });
-        if (v > versionApp) versionApp = v;
+        if (v <= versionApp) return;
+        versionApp = v;
+        // Primero se copia el APK aquí (≈1 min); si falla, los celulares lo bajan de GitHub
+        try { await guardarApks(v); } catch (e) { console.log('APK en servidor:', e.message); }
+        if (v !== versionApp) return;
+        for (const [uid] of conexiones) avisar(uid, { tipo: 'actualizacion', version: v, servidor: apkEnServidor === v });
     } catch { }
 }
 if (!process.env.SIN_ACTUALIZACIONES) { setTimeout(revisarVersionApp, 5000).unref(); setInterval(revisarVersionApp, 15_000).unref(); }
@@ -871,6 +897,12 @@ try {
         q('UPDATE usuarios SET foto = ? WHERE id = ?').run(nombre, IA_ID);
     }
 } catch (e) { console.log('Foto de Asuna IA:', e.message); }
+// 📦 Un celular ya se actualizó: se borra la copia del APK del servidor (a pedido del dueño)
+ruta('POST', '/api/apk/instalada', ({ cuerpo }) => {
+    if (Number(cuerpo.version) >= apkEnServidor && apkEnServidor) borrarApks();
+    return { ok: true };
+});
+
 ruta('POST', '/api/owner/ia/foto', ({ yo, cuerpo }) => {
     soloOwner(yo);
     const antes = q('SELECT foto FROM usuarios WHERE id = ?').get(IA_ID).foto;
@@ -1988,6 +2020,18 @@ const servidor = http.createServer(async (req, res) => {
             res.writeHead(200, { 'Content-Type': fila?.archivo_mime || 'application/octet-stream', 'Content-Length': fs.statSync(archivo).size, 'Cache-Control': 'public, max-age=31536000' });
             return fs.createReadStream(archivo).pipe(res);
         }
+        // 📦 APK de la última versión (con reanudación por partes)
+        const apk = url.pathname.match(/^\/apk\/(\d+)\/(asunachat-[a-z0-9_-]+\.apk)$/);
+        if (req.method === 'GET' && apk) {
+            const archivo = path.join(APKS, apk[1], apk[2]);
+            if (Number(apk[1]) !== apkEnServidor || !fs.existsSync(archivo)) return responder(res, 404, { error: 'No está en el servidor' });
+            const tam = fs.statSync(archivo).size;
+            const rango = /^bytes=(\d+)-$/.exec(req.headers.range || '');
+            const desde = rango ? Math.min(Number(rango[1]), tam) : 0;
+            res.writeHead(rango ? 206 : 200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': tam - desde, 'Accept-Ranges': 'bytes',
+                ...(rango ? { 'Content-Range': `bytes ${desde}-${tam - 1}/${tam}` } : {}), 'Cache-Control': 'no-store' });
+            return fs.createReadStream(archivo, { start: desde }).pipe(res);
+        }
         const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || url.searchParams.get('token') || '';
         // 📲 Invitar: página pública con botón para descargar la app
         const inv = url.pathname.match(/^\/invitar(?:\/@?([A-Za-z0-9_.]{1,30}))?\/?$/);
@@ -2015,7 +2059,7 @@ const servidor = http.createServer(async (req, res) => {
             res.flushHeaders();
             res.write(`data: ${JSON.stringify({ tipo: 'hola' })}\n\n`);
             // 🔄 Al conectarse, el celular sabe al instante si hay una versión más nueva
-            if (versionApp) res.write(`data: ${JSON.stringify({ tipo: 'actualizacion', version: versionApp })}\n\n`);
+            if (versionApp) res.write(`data: ${JSON.stringify({ tipo: 'actualizacion', version: versionApp, servidor: apkEnServidor === versionApp })}\n\n`);
             const llega = !conexiones.has(yo.id);
             if (llega) conexiones.set(yo.id, new Set());
             conexiones.get(yo.id).add(res);
