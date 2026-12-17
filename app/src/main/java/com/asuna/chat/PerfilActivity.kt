@@ -176,6 +176,9 @@ class PerfilActivity : Activity() {
         }, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PerfilActivity, 10) })
         }
         if (categoria == "MI CUENTA") {
+        // 🔑 Correo y código para recuperar la cuenta si se olvida la contraseña
+        val recuperar = tarjeta(R.drawable.ic_info, "Recuperar cuenta", "Correo y código de recuperación") { Recuperacion.opcionesPerfil(this) { pintar() } }
+        col.addView(recuperar, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(recuperar, this, arriba = 10)
         val salir = Ui.boton(this, "Cerrar sesión", false) {
             AlertDialog.Builder(this).setMessage("¿Cerrar sesión en este celular?").setPositiveButton("Cerrar") { _, _ ->
                 Thread { try { Api.post("/api/salir") } catch (_: Exception) {} }.start()

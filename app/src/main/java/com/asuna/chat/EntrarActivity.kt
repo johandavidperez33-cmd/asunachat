@@ -41,6 +41,11 @@ class EntrarActivity : androidx.activity.ComponentActivity() {
                 inputType = InputType.TYPE_CLASS_PHONE
                 setText("+57 ")
             }
+        // 📧 Correo opcional: sirve para recuperar la contraseña si se olvida
+        val correo =
+            Ui.campo(this, "Correo (opcional, para recuperar la contraseña)").apply {
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            }
         val clave =
             Ui.campo(this, "Contraseña (mínimo 6)").apply {
                 importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
@@ -51,12 +56,13 @@ class EntrarActivity : androidx.activity.ComponentActivity() {
                 setText(Api.servidor)
                 textSize = 13f
             }
-        for (v in listOf(usuario, telefono, nombre, clave)) {
+        for (v in listOf(usuario, telefono, nombre, correo, clave)) {
             col.addView(v)
             Ui.margen(v, this, arriba = 12)
         }
         nombre.visibility = android.view.View.GONE
         telefono.visibility = android.view.View.GONE
+        correo.visibility = android.view.View.GONE
 
         val gestor = CredentialManager.create(this)
         val guardar =
@@ -66,6 +72,20 @@ class EntrarActivity : androidx.activity.ComponentActivity() {
             }
         clave.isSaveEnabled = false
         col.addView(guardar)
+        // Entra a la app (y guarda la contraseña en el gestor si se pidió)
+        fun seguir(u: String, c: String) {
+            lifecycleScope.launch {
+                if (guardar.isChecked && Api.servidor == Api.SERVIDOR_POR_DEFECTO) {
+                    try {
+                        gestor.createCredential(this@EntrarActivity, CreatePasswordRequest(u, c))
+                    } catch (_: androidx.credentials.exceptions.CreateCredentialException) {
+                        Ui.aviso(this@EntrarActivity, "Se inició sesión sin guardar la contraseña")
+                    }
+                }
+                startActivity(Intent(this@EntrarActivity, MainActivity::class.java))
+                finish()
+            }
+        }
         val entrar =
             Ui.boton(this, "Entrar") {
                 val u = usuario.text.toString().trim()
@@ -92,33 +112,37 @@ class EntrarActivity : androidx.activity.ComponentActivity() {
                             "nombre" to nombre.text.toString().trim(),
                             "clave" to c,
                             "telefono" to tel,
+                            "correo" to correo.text.toString().trim(),
                         )
                     else Api.post("/api/entrar", "usuario" to u, "clave" to c)
                 }) { r ->
                     Api.token = r.getString("token")
                     Api.yo = r.getJSONObject("yo")
                     clave.text.clear()
-                    lifecycleScope.launch {
-                        if (guardar.isChecked && Api.servidor == Api.SERVIDOR_POR_DEFECTO) {
-                            try {
-                                gestor.createCredential(
-                                    this@EntrarActivity,
-                                    CreatePasswordRequest(u, c),
-                                )
-                            } catch (_: androidx.credentials.exceptions.CreateCredentialException) {
-                                Ui.aviso(
-                                    this@EntrarActivity,
-                                    "Se inició sesión sin guardar la contraseña",
-                                )
-                            }
-                        }
+                    // 🔑 Al crear la cuenta se muestra el código de recuperación antes de seguir
+                    val codigoRec = r.optString("codigoRecuperacion")
+                    if (codigoRec.isNotEmpty()) Recuperacion.mostrarCodigo(this, codigoRec) { seguir(u, c) }
+                    else seguir(u, c)
+                }
+            }
+        col.addView(entrar)
+        Ui.margen(entrar, this, arriba = 20)
+        // 🔑 ¿Olvidaste tu contraseña? → código al correo o código de recuperación
+        val olvide =
+            Ui.texto(this, "¿Olvidaste tu contraseña?", 14f, Ui.GRIS).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, Ui.dp(context, 14), 0, 0)
+                setOnClickListener {
+                    Api.servidor = servidor.text.toString().ifBlank { Api.SERVIDOR_POR_DEFECTO }
+                    Recuperacion.olvide(this@EntrarActivity, usuario.text.toString().trim()) { r ->
+                        Api.token = r.getString("token")
+                        Api.yo = r.getJSONObject("yo")
                         startActivity(Intent(this@EntrarActivity, MainActivity::class.java))
                         finish()
                     }
                 }
             }
-        col.addView(entrar)
-        Ui.margen(entrar, this, arriba = 20)
+        col.addView(olvide)
         val cambiar =
             Ui.texto(this, "¿No tienes cuenta? Crear una", 14f, Ui.ROSA).apply {
                 gravity = Gravity.CENTER
@@ -128,6 +152,8 @@ class EntrarActivity : androidx.activity.ComponentActivity() {
             registro = !registro
             nombre.visibility = if (registro) android.view.View.VISIBLE else android.view.View.GONE
             telefono.visibility = nombre.visibility
+            correo.visibility = nombre.visibility
+            olvide.visibility = if (registro) android.view.View.GONE else android.view.View.VISIBLE
             usuario.hint = if (registro) "Usuario (ej. juan_23)" else "Usuario o número de teléfono"
             entrar.text = if (registro) "Crear cuenta" else "Entrar"
             sub.text = if (registro) "Crea tu cuenta gratis" else "Entra a tu cuenta"

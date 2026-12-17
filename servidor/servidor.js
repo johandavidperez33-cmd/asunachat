@@ -95,7 +95,9 @@ for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez 
     // 🎵 Música de estados y notas (canción elegida: título, artista, portada, enlace del fragmento y desde qué segundo)
     ['estados', 'musica TEXT'], ['usuarios', 'nota_musica TEXT'],
     // 🔒 Estado oculto: solo lo ve su dueño (se puede volver a mostrar)
-    ['estados', 'oculto INTEGER NOT NULL DEFAULT 0']]) {
+    ['estados', 'oculto INTEGER NOT NULL DEFAULT 0'],
+    // 🔑 Recuperar la cuenta: correo (opcional) y código de recuperación (guardado cifrado, como la contraseña)
+    ['usuarios', 'correo TEXT'], ['usuarios', 'codigo_rec TEXT']]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
 }
 const q = (sql) => db.prepare(sql);
@@ -103,6 +105,8 @@ const q = (sql) => db.prepare(sql);
 db.exec('CREATE TABLE IF NOT EXISTS solicitudes (chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, creado INTEGER NOT NULL, PRIMARY KEY (chat_id, usuario_id))');
 // 📱 Un número de teléfono = una sola cuenta (como WhatsApp)
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS usuarios_telefono ON usuarios(telefono) WHERE telefono IS NOT NULL');
+// 🔑 Códigos de 6 dígitos enviados al correo para cambiar la contraseña (duran 15 minutos, máx. 5 intentos)
+db.exec('CREATE TABLE IF NOT EXISTS recuperaciones (usuario_id INTEGER PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE, codigo TEXT NOT NULL, vence INTEGER NOT NULL, intentos INTEGER NOT NULL DEFAULT 0)');
 const ahora = () => Date.now();
 const aleatorio = (n = 24) => crypto.randomBytes(n).toString('base64url');
 // Código corto para invitar (sin letras que se confunden: 0/o, 1/l/i)
@@ -127,6 +131,14 @@ function frenado(ip) {
     return lista.length >= 10;
 }
 function anotarIntento(ip) { (intentos.get(ip) || intentos.set(ip, []).get(ip)).push(ahora()); }
+// 🔑 Freno aparte para recuperar la cuenta (10 intentos cada 10 min por IP), así no se mezcla con entrar
+const intentosRec = new Map();
+function frenadoRec(ip) {
+    const t = ahora(), lista = (intentosRec.get(ip) || []).filter(x => t - x < 10 * 60 * 1000);
+    intentosRec.set(ip, lista);
+    return lista.length >= 10;
+}
+function anotarIntentoRec(ip) { (intentosRec.get(ip) || intentosRec.set(ip, []).get(ip)).push(ahora()); }
 
 // ---------- 📡 Tiempo real ----------
 const conexiones = new Map(); // usuario_id -> Set(res)
@@ -193,7 +205,7 @@ const publico = (u) => u && { id: u.id, usuario: u.usuario, nombre: u.nombre, fo
     instantanea: null };   // (el sistema viejo de instantáneas se reemplazó por /api/instantaneas)
 const DIA = 24 * 60 * 60 * 1000;
 // 📱 Mis datos (incluye MI teléfono; a los demás nunca se les muestra el número de nadie)
-const mio = (u) => u && { ...publico(u), telefono: u.telefono || null };
+const mio = (u) => u && { ...publico(u), telefono: u.telefono || null, correo: u.correo || null };
 /** Deja el número solo con dígitos y con código de país: "+57 300 123 4567" → "573001234567". */
 function telefonoValido(v) {
     const t = String(v ?? '').replace(/[\s\-().]/g, '').replace(/^\+/, '').replace(/^00/, '');
@@ -404,10 +416,13 @@ ruta('POST', '/api/registro', ({ cuerpo, ip }) => {
     const telefono = telefonoValido(cuerpo.telefono);
     if (q('SELECT 1 FROM usuarios WHERE usuario = ?').get(usuario)) falla(409, 'Ese usuario ya existe');
     if (q('SELECT 1 FROM usuarios WHERE telefono = ?').get(telefono)) falla(409, 'Ese número ya tiene una cuenta. Entra con tu número y contraseña');
-    const r = q('INSERT INTO usuarios (usuario, nombre, clave, creado, telefono) VALUES (?,?,?,?,?)').run(usuario, nombre, cifrarClave(clave), ahora(), telefono);
+    const correo = correoValido(cuerpo.correo);   // 📧 opcional: sirve para recuperar la contraseña
+    if (correo && q('SELECT 1 FROM usuarios WHERE correo = ?').get(correo)) falla(409, 'Ese correo ya tiene una cuenta');
+    const r = q('INSERT INTO usuarios (usuario, nombre, clave, creado, telefono, correo) VALUES (?,?,?,?,?,?)').run(usuario, nombre, cifrarClave(clave), ahora(), telefono, correo);
     const token = aleatorio();
     q('INSERT INTO sesiones (token, usuario_id, creado) VALUES (?,?,?)').run(token, r.lastInsertRowid, ahora());
-    return { token, yo: mio(q('SELECT * FROM usuarios WHERE id = ?').get(r.lastInsertRowid)) };
+    const codigoRecuperacion = nuevoCodigoRec(r.lastInsertRowid);
+    return { token, yo: mio(q('SELECT * FROM usuarios WHERE id = ?').get(r.lastInsertRowid)), codigoRecuperacion };
 }, true);
 
 ruta('POST', '/api/entrar', ({ cuerpo, ip }) => {
@@ -434,6 +449,119 @@ ruta('POST', '/api/yo/telefono', ({ yo, cuerpo }) => {
     q('UPDATE usuarios SET telefono = ? WHERE id = ?').run(telefono, yo.id);
     return { yo: mio({ ...yo, telefono }) };
 });
+// ---------- 🔑 Recuperar la cuenta (correo + código de recuperación) ----------
+/** Código de recuperación: 12 letras/números fáciles de leer, se muestra como "abcd-efgh-jkmn". */
+function nuevoCodigoRec(usuarioId) {
+    const c = Array.from(crypto.randomBytes(12), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+    q('UPDATE usuarios SET codigo_rec = ? WHERE id = ?').run(cifrarClave(c), usuarioId);
+    return c.match(/.{4}/g).join('-');
+}
+const limpiarCodigo = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function correoValido(v) {
+    const c = String(v ?? '').trim().toLowerCase();
+    if (!c) return null;
+    if (c.length > 120 || !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(c)) falla(400, 'Correo no válido, ej. nombre@gmail.com');
+    return c;
+}
+/** Busca la cuenta por usuario, número o correo. */
+function cuentaPorDato(v) {
+    const dato = String(v ?? '').trim();
+    if (dato.includes('@') && !dato.startsWith('@')) return q('SELECT * FROM usuarios WHERE correo = ?').get(dato.toLowerCase());
+    return pareceTelefono(dato)
+        ? q('SELECT * FROM usuarios WHERE telefono = ?').get(dato.replace(/\D/g, '').replace(/^00/, ''))
+        : q('SELECT * FROM usuarios WHERE usuario = ?').get(dato.toLowerCase().replace(/^@/, ''));
+}
+const ocultarCorreo = (c) => c.replace(/^(.)(.*)(@.*)$/, (_, a, b, d) => a + '*'.repeat(Math.min(b.length, 6)) + d);
+const correoListo = () => !!(process.env.SMTP_USUARIO && process.env.SMTP_CLAVE);
+
+/** Envía un correo por SMTP con TLS (por defecto Gmail: smtp.gmail.com:465). Sin paquetes extra. */
+function enviarCorreo(para, asunto, cuerpoTexto) {
+    const tls = require('tls');
+    const host = process.env.SMTP_HOST || 'smtp.gmail.com', puerto = parseInt(process.env.SMTP_PUERTO, 10) || 465;
+    const usuario = process.env.SMTP_USUARIO, clave = process.env.SMTP_CLAVE, de = process.env.SMTP_DE || usuario;
+    const b64 = (t) => Buffer.from(t, 'utf8').toString('base64');
+    const mensaje = [`From: AsunaChat <${de}>`, `To: <${para}>`, `Subject: =?UTF-8?B?${b64(asunto)}?=`, 'MIME-Version: 1.0',
+        'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', `Date: ${new Date().toUTCString()}`, '',
+        b64(cuerpoTexto).replace(/.{76}/g, '$&\r\n')].join('\r\n');
+    const pasos = [null, `EHLO asunachat`, 'AUTH LOGIN', b64(usuario), b64(clave), `MAIL FROM:<${de}>`, `RCPT TO:<${para}>`, 'DATA', mensaje + '\r\n.', 'QUIT'];
+    return new Promise((resolver, fallar) => {
+        const s = tls.connect(puerto, host, { servername: host });
+        s.setTimeout(20000, () => { s.destroy(); fallar(new Error('El correo tardó demasiado')); });
+        let paso = 0, buf = '';
+        s.on('error', fallar);
+        s.on('data', (d) => {
+            buf += d.toString();
+            const lineas = buf.split('\r\n'); if (lineas.length < 2) return;
+            const ultima = lineas[lineas.length - 2];
+            if (!/^\d{3} /.test(ultima)) return;   // respuesta de varias líneas sin terminar
+            buf = '';
+            if (!/^[23]/.test(ultima)) { s.destroy(); return fallar(new Error('SMTP: ' + ultima)); }
+            paso++;
+            if (paso < pasos.length) s.write(pasos[paso] + '\r\n'); else { s.end(); resolver(); }
+        });
+    });
+}
+
+// Pedir un código al correo. Siempre responde igual (no dice si la cuenta existe).
+ruta('POST', '/api/recuperar/pedir', async ({ cuerpo, ip }) => {
+    if (frenadoRec(ip)) falla(429, 'Demasiados intentos. Espera unos minutos.');
+    anotarIntentoRec(ip);
+    const u = cuentaPorDato(cuerpo.dato);
+    if (!u || u.suspendido || !u.correo) return { ok: true, correo: null };
+    if (!correoListo()) falla(503, 'El envío de correos no está activado todavía. Usa tu código de recuperación.');
+    const codigo = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    q('INSERT INTO recuperaciones (usuario_id, codigo, vence, intentos) VALUES (?,?,?,0) ON CONFLICT(usuario_id) DO UPDATE SET codigo = excluded.codigo, vence = excluded.vence, intentos = 0')
+        .run(u.id, cifrarClave(codigo), ahora() + 15 * 60 * 1000);
+    try {
+        await enviarCorreo(u.correo, `Tu código de AsunaChat: ${codigo}`,
+            `Hola ${u.nombre},\n\nTu código para cambiar la contraseña de AsunaChat es:\n\n    ${codigo}\n\nDura 15 minutos. Si no lo pediste, ignora este correo.\n\nUsuario: @${u.usuario}`);
+    } catch (e) { console.error('📧 No se pudo enviar el correo:', e.message); falla(502, 'No se pudo enviar el correo. Intenta más tarde.'); }
+    return { ok: true, correo: ocultarCorreo(u.correo) };
+}, true);
+
+// Cambiar la contraseña con el código del correo (6 dígitos) o con el código de recuperación.
+ruta('POST', '/api/recuperar/cambiar', ({ cuerpo, ip }) => {
+    if (frenadoRec(ip)) falla(429, 'Demasiados intentos. Espera unos minutos.');
+    const clave = String(cuerpo.clave ?? '');
+    if (clave.length < 6) falla(400, 'Contraseña: mínimo 6 caracteres');
+    const u = cuentaPorDato(cuerpo.dato);
+    const codigo = limpiarCodigo(cuerpo.codigo);
+    let valido = false, conCodigoRec = false;
+    if (u && !u.suspendido) {
+        if (/^\d{6}$/.test(codigo)) {
+            const r = q('SELECT * FROM recuperaciones WHERE usuario_id = ?').get(u.id);
+            if (r && r.vence > ahora() && r.intentos < 5) {
+                valido = claveCorrecta(codigo, r.codigo);
+                if (valido) q('DELETE FROM recuperaciones WHERE usuario_id = ?').run(u.id);
+                else q('UPDATE recuperaciones SET intentos = intentos + 1 WHERE usuario_id = ?').run(u.id);
+            }
+        } else if (codigo.length === 12 && u.codigo_rec) {
+            valido = conCodigoRec = claveCorrecta(codigo, u.codigo_rec);
+        }
+    }
+    if (!valido) { anotarIntentoRec(ip); falla(401, 'Código incorrecto o vencido'); }
+    q('UPDATE usuarios SET clave = ? WHERE id = ?').run(cifrarClave(clave), u.id);
+    q('DELETE FROM sesiones WHERE usuario_id = ?').run(u.id);   // se cierran las sesiones viejas
+    const token = aleatorio();
+    q('INSERT INTO sesiones (token, usuario_id, creado) VALUES (?,?,?)').run(token, u.id, ahora());
+    // El código de recuperación sirve UNA vez: se entrega uno nuevo
+    return { token, yo: mio(q('SELECT * FROM usuarios WHERE id = ?').get(u.id)), ...(conCodigoRec ? { codigoRecuperacion: nuevoCodigoRec(u.id) } : {}) };
+}, true);
+
+// Poner o quitar mi correo (pide la contraseña para que nadie lo cambie con el celular prestado)
+ruta('POST', '/api/yo/correo', ({ yo, cuerpo }) => {
+    if (!claveCorrecta(String(cuerpo.clave ?? ''), yo.clave)) falla(403, 'Contraseña incorrecta');
+    const correo = correoValido(cuerpo.correo);
+    if (correo && q('SELECT 1 FROM usuarios WHERE correo = ? AND id <> ?').get(correo, yo.id)) falla(409, 'Ese correo ya lo usa otra cuenta');
+    q('UPDATE usuarios SET correo = ? WHERE id = ?').run(correo, yo.id);
+    return { yo: mio({ ...yo, correo }) };
+});
+// Sacar un código de recuperación nuevo (el anterior deja de servir)
+ruta('POST', '/api/yo/codigo-recuperacion', ({ yo, cuerpo }) => {
+    if (!claveCorrecta(String(cuerpo.clave ?? ''), yo.clave)) falla(403, 'Contraseña incorrecta');
+    return { codigoRecuperacion: nuevoCodigoRec(yo.id) };
+});
+
 ruta('POST', '/api/yo', ({ yo, cuerpo }) => {
     const nombre = texto(cuerpo.nombre, 1, 40, 'Nombre');
     q('UPDATE usuarios SET nombre = ? WHERE id = ?').run(nombre, yo.id);
@@ -1198,7 +1326,7 @@ ruta('POST', '/api/owner/eliminar-cuenta', ({ yo, cuerpo }) => {
     const u = q('SELECT * FROM usuarios WHERE id = ?').get(id);
     if (!u) falla(404, 'Esa cuenta no existe');
     if (u.usuario === 'asunaia') falla(400, 'Asuna IA no se puede eliminar');
-    q(`UPDATE usuarios SET usuario = ?, nombre = 'Cuenta eliminada', clave = ?, foto = NULL, info = NULL, telefono = NULL, suspendido = 1 WHERE id = ?`)
+    q(`UPDATE usuarios SET usuario = ?, nombre = 'Cuenta eliminada', clave = ?, foto = NULL, info = NULL, telefono = NULL, correo = NULL, codigo_rec = NULL, suspendido = 1 WHERE id = ?`)
         .run('eliminada_' + id, crypto.randomBytes(24).toString('hex'), id);
     for (const t of ['sesiones', 'contactos', 'estados', 'solicitudes']) try { q(`DELETE FROM ${t} WHERE usuario_id = ?`).run(id); } catch { }
     try { q('DELETE FROM contactos WHERE contacto_id = ?').run(id); } catch { }

@@ -54,6 +54,27 @@ servidor.listen(0, async () => {
             const cambio = await api('POST', '/api/yo/telefono', { telefono: '+1 555 010 0001' }, c.token);
             revisar(cambio.yo?.telefono === '15550100001' && (await api('GET', '/api/yo', null, c.token)).yo.telefono === '15550100001', 'cambiar mi número');
         }
+        {   // 🔑 Recuperar la cuenta: código de recuperación y correo
+            revisar(/^[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/.test(a.codigoRecuperacion || ''), 'registro entrega código de recuperación');
+            const conCorreo = await api('POST', '/api/yo/correo', { correo: 'Caro@Correo.com', clave: 'secreta3' }, c.token);
+            revisar(conCorreo.yo?.correo === 'caro@correo.com', 'guardar mi correo (limpio)');
+            const d = { token: c.token, codigoRecuperacion: (await api('POST', '/api/yo/codigo-recuperacion', { clave: 'secreta3' }, c.token)).codigoRecuperacion };
+            revisar((await api('POST', '/api/yo/correo', { correo: 'CARO@correo.com', clave: 'secreta2' }, b.token)).codigo === 409, 'correo repetido se rechaza');
+            revisar((await api('POST', '/api/yo/correo', { correo: 'malo', clave: 'secreta2' }, b.token)).codigo === 400, 'correo inválido se rechaza');
+            revisar((await api('POST', '/api/recuperar/cambiar', { dato: 'caro', codigo: 'aaaa-bbbb-cccc', clave: 'secreta3' })).codigo === 401, 'código de recuperación falso se rechaza');
+            revisar((await api('POST', '/api/recuperar/cambiar', { dato: 'caro', codigo: '123456', clave: 'secreta3' })).codigo === 401, 'código de correo sin pedir se rechaza');
+            const rec = await api('POST', '/api/recuperar/cambiar', { dato: '+1 555 010 0001', codigo: d.codigoRecuperacion.toUpperCase(), clave: 'secreta3' });
+            revisar(rec.token && rec.codigoRecuperacion && rec.codigoRecuperacion !== d.codigoRecuperacion, 'cambiar contraseña con el código de recuperación (por número) y recibir uno nuevo');
+            revisar((await api('GET', '/api/yo', null, d.token)).codigo === 401, 'las sesiones viejas se cierran al recuperar');
+            c.token = rec.token;
+            revisar((await api('POST', '/api/entrar', { usuario: 'caro', clave: 'secreta3' })).token, 'entrar con la contraseña nueva');
+            revisar((await api('POST', '/api/recuperar/cambiar', { dato: 'caro', codigo: d.codigoRecuperacion, clave: 'otra1234' })).codigo === 401, 'el código de recuperación sirve una sola vez');
+            revisar((await api('POST', '/api/recuperar/pedir', { dato: 'noexiste' })).ok === true, 'pedir código no revela si la cuenta existe');
+            revisar((await api('POST', '/api/recuperar/pedir', { dato: 'caro@correo.com' })).codigo === 503, 'sin correo configurado avisa amable');
+            revisar((await api('POST', '/api/yo/correo', { correo: 'x@y.com', clave: 'mala' }, rec.token)).codigo === 403, 'cambiar correo pide la contraseña');
+            revisar((await api('POST', '/api/yo/correo', { correo: '', clave: 'secreta3' }, rec.token)).yo?.correo === null, 'quitar mi correo');
+            revisar((await api('POST', '/api/yo/codigo-recuperacion', { clave: 'secreta3' }, rec.token)).codigoRecuperacion, 'sacar código de recuperación nuevo');
+        }
         {
         const g=(await api('POST','/api/grupos',{nombre:'Checks'},a.token)).chat;
         const ruta='/api/chats/'+g.id;
