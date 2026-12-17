@@ -46,7 +46,9 @@ class GrupoRTC(
         val p = Peer(pc)
         peers[id] = p
         pc.addTrack(audio,listOf("grupo"))
-        video?.let { pc.addTrack(it,listOf("grupo")) }
+        // 📹 Aunque yo no mande video, quiero recibir el de los demás (sin esto, el video no llegaba)
+        if (video != null) pc.addTrack(video, listOf("grupo"))
+        else pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY))
         return p
     }
     private fun local(id: Int, p: Peer, d: SessionDescription) {
