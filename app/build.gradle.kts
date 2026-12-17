@@ -50,7 +50,13 @@ android {
     buildFeatures { buildConfig = true }
 
     buildTypes {
-        debug { signingConfig = signingConfigs.getByName("fija") }
+        debug {
+            signingConfig = signingConfigs.getByName("fija")
+            // 🧹 Quita el código y las imágenes que no se usan (el APK pesa mucho menos). Reglas en proguard-rules.pro
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
         release { isMinifyEnabled = false }
     }
     compileOptions {
