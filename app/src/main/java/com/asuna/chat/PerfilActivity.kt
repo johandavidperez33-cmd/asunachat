@@ -177,6 +177,10 @@ class PerfilActivity : Activity() {
                 else -> { Ui.aviso(this, "✅ Todo listo: te llegan los mensajes con la app cerrada"); ServicioConexion.iniciar(this) }
             }
         }, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PerfilActivity, 10) })
+        // 📥 Página para descargar el APK directo (para pasársela a otros)
+        val pagina = tarjeta(R.drawable.ic_descargar, "Página de descarga", "asunabot.com/app · toca para abrir") {
+            try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://asunabot.com/app"))) } catch (_: Exception) { Ui.aviso(this, "No se pudo abrir el navegador") } }
+        col.addView(pagina, android.widget.LinearLayout.LayoutParams(-1, -2)); Ui.margen(pagina, this, arriba = 10)
         }
         if (categoria == "MI CUENTA") {
         // 🔑 Correo y código para recuperar la cuenta si se olvida la contraseña

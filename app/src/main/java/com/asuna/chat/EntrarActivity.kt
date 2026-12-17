@@ -31,7 +31,7 @@ class EntrarActivity : androidx.activity.ComponentActivity() {
         col.addView(sub)
 
         val usuario =
-            Ui.campo(this, "Usuario o número de teléfono").apply {
+            Ui.campo(this, "Usuario, número de teléfono o correo").apply {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             }
         val nombre = Ui.campo(this, "Tu nombre (el que ven los demás)")
@@ -41,9 +41,9 @@ class EntrarActivity : androidx.activity.ComponentActivity() {
                 inputType = InputType.TYPE_CLASS_PHONE
                 setText("+57 ")
             }
-        // 📧 Correo opcional: sirve para recuperar la contraseña si se olvida
+        // 📧 Correo obligatorio: sirve para entrar y para recuperar la contraseña si se olvida
         val correo =
-            Ui.campo(this, "Correo (opcional, para recuperar la contraseña)").apply {
+            Ui.campo(this, "Tu correo, ej. nombre@gmail.com").apply {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
             }
         val clave =
@@ -94,13 +94,17 @@ class EntrarActivity : androidx.activity.ComponentActivity() {
                     Ui.aviso(
                         this,
                         if (registro) "Escribe usuario y contraseña"
-                        else "Escribe tu usuario o número y la contraseña",
+                        else "Escribe tu usuario, número o correo y la contraseña",
                     )
                     return@boton
                 }
                 val tel = telefono.text.toString().trim()
                 if (registro && tel.count { it.isDigit() } < 8) {
                     Ui.aviso(this, "Escribe tu número de teléfono con el código de país")
+                    return@boton
+                }
+                if (registro && !android.util.Patterns.EMAIL_ADDRESS.matcher(correo.text.toString().trim()).matches()) {
+                    Ui.aviso(this, "Escribe tu correo, ej. nombre@gmail.com")
                     return@boton
                 }
                 Api.servidor = servidor.text.toString().ifBlank { Api.SERVIDOR_POR_DEFECTO }
@@ -154,7 +158,7 @@ class EntrarActivity : androidx.activity.ComponentActivity() {
             telefono.visibility = nombre.visibility
             correo.visibility = nombre.visibility
             olvide.visibility = if (registro) android.view.View.GONE else android.view.View.VISIBLE
-            usuario.hint = if (registro) "Usuario (ej. juan_23)" else "Usuario o número de teléfono"
+            usuario.hint = if (registro) "Usuario (ej. juan_23)" else "Usuario, número de teléfono o correo"
             entrar.text = if (registro) "Crear cuenta" else "Entrar"
             sub.text = if (registro) "Crea tu cuenta gratis" else "Entra a tu cuenta"
             cambiar.text =

@@ -19,9 +19,9 @@ servidor.listen(0, async () => {
     };
     try {
         // Cuentas
-        const a = await api('POST', '/api/registro', { usuario: 'ana', nombre: 'Ana', clave: 'secreta1', telefono: '+57 300 111 1111' });
-        const b = await api('POST', '/api/registro', { usuario: 'beto', nombre: 'Beto', clave: 'secreta2', telefono: '573002222222' });
-        const c = await api('POST', '/api/registro', { usuario: 'caro', nombre: 'Caro', clave: 'secreta3', telefono: '573003333333' });
+        const a = await api('POST', '/api/registro', { usuario: 'ana', nombre: 'Ana', clave: 'secreta1', telefono: '+57 300 111 1111', correo: 'ana@prueba.com' });
+        const b = await api('POST', '/api/registro', { usuario: 'beto', nombre: 'Beto', clave: 'secreta2', telefono: '573002222222', correo: 'beto@prueba.com' });
+        const c = await api('POST', '/api/registro', { usuario: 'caro', nombre: 'Caro', clave: 'secreta3', telefono: '573003333333', correo: 'caro@prueba.com' });
         revisar(a.token && b.token && c.token, 'registro de 3 personas');
         // 📇 Agenda: Caro tiene guardado a Beto (sin el +57): lo encuentra, queda como contacto y le escribe directo
         const huella = (t) => require('crypto').createHash('sha256').update(t).digest('hex');
@@ -39,6 +39,8 @@ servidor.listen(0, async () => {
         // 📱 Teléfono como WhatsApp
         revisar(a.yo && a.yo.telefono === '573001111111', 'el número se guarda limpio (con código de país)');
         revisar((await api('POST', '/api/registro', { usuario: 'sinnum', clave: 'secreta9' })).codigo === 400, 'crear cuenta sin número se rechaza');
+        revisar((await api('POST', '/api/entrar', { usuario: 'Beto@Prueba.com', clave: 'secreta2' })).token, 'entrar con el correo');
+        revisar((await api('POST', '/api/entrar', { usuario: '+57 300 222 2222', clave: 'secreta2' })).token, 'entrar con el número');
         revisar((await api('POST', '/api/entrar', { usuario: '+57 300 111 1111', clave: 'secreta1' })).token, 'entrar con el número');
         {
             const bus = await api('GET', '/api/buscar?q=' + encodeURIComponent('+57 300 222 2222'), null, a.token);
@@ -161,7 +163,7 @@ servidor.listen(0, async () => {
             revisar((await api('POST', '/api/owner/borrar-mensaje', { id: msj.id }, a.token)).ok, 'el owner borra el mensaje reportado');
             revisar((await api('POST', `/api/owner/reportes/${r.id}`, { estado: 'resuelto' }, a.token)).ok, 'marcar reporte resuelto');
             revisar((await api('POST', '/api/owner/suspender', { usuario_id: b.yo.id }, c.token)).codigo === 403, 'otro no puede suspender');
-            const tmp = await api('POST', '/api/registro', { usuario: 'temporal', clave: 'secreta7', telefono: '573006666666' });
+            const tmp = await api('POST', '/api/registro', { usuario: 'temporal', clave: 'secreta7', telefono: '573006666666', correo: 'temporal@prueba.com' });
             revisar((await api('POST', '/api/owner/suspender', { usuario_id: tmp.yo.id }, a.token)).suspendido === true, 'el owner suspende una cuenta');
             revisar((await api('GET', '/api/yo', null, tmp.token)).codigo === 401, 'la cuenta suspendida queda fuera');
             revisar((await api('POST', '/api/owner/suspender', { usuario_id: tmp.yo.id, suspender: false }, a.token)).suspendido === false, 'reactivar la cuenta');
@@ -304,7 +306,7 @@ servidor.listen(0, async () => {
         revisar(solo.instantanea?.audiencia === 'contactos', 'instantánea solo para contactos');
         revisar(!(await api('GET', '/api/instantaneas', null, b.token)).recibidas.some(x => x.id === solo.instantanea.id), 'quien no es contacto no ve la instantánea de "contactos"');
         await api('POST', `/api/instantaneas/${solo.instantanea.id}/borrar`, {}, a.token);
-        const d = await api('POST', '/api/registro', { usuario: 'dani', clave: 'secreta4', telefono: '573004444444' });
+        const d = await api('POST', '/api/registro', { usuario: 'dani', clave: 'secreta4', telefono: '573004444444', correo: 'dani@prueba.com' });
         revisar((await api('GET', '/api/estados', null, d.token)).estados.length === 0, 'un desconocido no ve los estados');
         revisar((await api('POST', `/api/estados/${eb[0].estados[0].id}/visto`, {}, d.token)).codigo === 404, 'un desconocido no puede abrir un estado');
         revisar((await api('POST', '/api/estados', { texto: '' }, a.token)).codigo === 400, 'estado vacío se rechaza');

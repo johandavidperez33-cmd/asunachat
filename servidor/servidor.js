@@ -442,7 +442,8 @@ ruta('POST', '/api/registro', ({ cuerpo, ip }) => {
     const telefono = telefonoValido(cuerpo.telefono);
     if (q('SELECT 1 FROM usuarios WHERE usuario = ?').get(usuario)) falla(409, 'Ese usuario ya existe');
     if (q('SELECT 1 FROM usuarios WHERE telefono = ?').get(telefono)) falla(409, 'Ese número ya tiene una cuenta. Entra con tu número y contraseña');
-    const correo = correoValido(cuerpo.correo);   // 📧 opcional: sirve para recuperar la contraseña
+    const correo = correoValido(cuerpo.correo);   // 📧 obligatorio: sirve para entrar y para recuperar la contraseña
+    if (!correo) falla(400, 'Escribe tu correo, ej. nombre@gmail.com');
     if (correo && q('SELECT 1 FROM usuarios WHERE correo = ?').get(correo)) falla(409, 'Ese correo ya tiene una cuenta');
     const r = q('INSERT INTO usuarios (usuario, nombre, clave, creado, telefono, correo) VALUES (?,?,?,?,?,?)').run(usuario, nombre, cifrarClave(clave), ahora(), telefono, correo);
     const token = aleatorio();
@@ -453,12 +454,14 @@ ruta('POST', '/api/registro', ({ cuerpo, ip }) => {
 
 ruta('POST', '/api/entrar', ({ cuerpo, ip }) => {
     if (frenado(ip)) falla(429, 'Demasiados intentos. Espera unos minutos.');
-    // Se entra con el usuario o con el número de teléfono
+    // Se entra con el usuario, con el número de teléfono o con el correo
     const dato = String(cuerpo.usuario ?? '').trim();
-    const u = pareceTelefono(dato)
+    const u = dato.includes('@')
+        ? q('SELECT * FROM usuarios WHERE correo = ?').get(dato.toLowerCase())
+        : pareceTelefono(dato)
         ? q('SELECT * FROM usuarios WHERE telefono = ?').get(dato.replace(/\D/g, '').replace(/^00/, ''))
         : q('SELECT * FROM usuarios WHERE usuario = ?').get(dato.toLowerCase());
-    if (!u || !claveCorrecta(String(cuerpo.clave ?? ''), u.clave)) { anotarIntento(ip); falla(401, 'Usuario, número o contraseña incorrectos'); }
+    if (!u || !claveCorrecta(String(cuerpo.clave ?? ''), u.clave)) { anotarIntento(ip); falla(401, 'Usuario, número, correo o contraseña incorrectos'); }
     if (u.suspendido) falla(403, '🚫 Tu cuenta está suspendida por incumplir las normas de AsunaChat');
     const token = aleatorio();
     q('INSERT INTO sesiones (token, usuario_id, creado) VALUES (?,?,?)').run(token, u.id, ahora());
