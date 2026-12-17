@@ -667,7 +667,10 @@ ruta('POST','/api/agenda',({yo,cuerpo})=>{
     const pedidas=new Set(lista);
     const usuarios=q('SELECT id,nombre,usuario,foto,telefono FROM usuarios WHERE id!=? AND telefono IS NOT NULL').all(yo.id)
         .filter(u=>pedidas.has(huellaTelefono(u.telefono))&&sinBloqueo(yo.id,u.id))
-        .map(u=>{const contacto=contactoAutorizado(yo.id,u.id);return {id:u.id,nombre:u.nombre,usuario:u.usuario,huella:huellaTelefono(u.telefono),contacto,foto:contacto?u.foto:null,avatar_protegido:!contacto&&u.foto?'/api/avatar-protegido/'+u.id:null};});
+        .map(u=>{
+            // Si tienes su número guardado en el celular, es tu contacto: le escribes directo, sin solicitud
+            q('INSERT OR IGNORE INTO contactos(usuario_id,contacto_id,creado) VALUES(?,?,?)').run(yo.id,u.id,ahora());
+            const contacto=true;return {id:u.id,nombre:u.nombre,usuario:u.usuario,huella:huellaTelefono(u.telefono),contacto,foto:contacto?u.foto:null,avatar_protegido:!contacto&&u.foto?'/api/avatar-protegido/'+u.id:null};});
     return {usuarios};
 });
 ruta('POST','/api/solicitudes-mensaje',({yo,cuerpo})=>{

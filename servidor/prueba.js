@@ -23,6 +23,13 @@ servidor.listen(0, async () => {
         const b = await api('POST', '/api/registro', { usuario: 'beto', nombre: 'Beto', clave: 'secreta2', telefono: '573002222222' });
         const c = await api('POST', '/api/registro', { usuario: 'caro', nombre: 'Caro', clave: 'secreta3', telefono: '573003333333' });
         revisar(a.token && b.token && c.token, 'registro de 3 personas');
+        // 📇 Agenda: Caro tiene guardado a Beto (sin el +57): lo encuentra, queda como contacto y le escribe directo
+        const huella = (t) => require('crypto').createHash('sha256').update(t).digest('hex');
+        const ag = await api('POST', '/api/agenda', { huellas: [huella('3002222222'), huella('3119999999')] }, c.token);
+        revisar(ag.usuarios?.length === 1 && ag.usuarios[0].usuario === 'beto' && ag.usuarios[0].contacto === true, 'agenda: encuentra solo a quien tienes guardado');
+        revisar((await api('GET', '/api/contactos', null, c.token)).contactos?.some(x => x.usuario === 'beto'), 'agenda: queda como contacto (le escribe directo, sin solicitud)');
+        await api('POST', '/api/contactos/' + ag.usuarios?.[0]?.id + '/borrar', {}, c.token);   // se deja como estaba para las demás pruebas
+        revisar((await api('POST', '/api/agenda', { huellas: 'basura' }, c.token)).usuarios?.length === 0, 'agenda: datos malos no explotan');
         revisar((await api('POST', '/api/registro', { usuario: 'ANA', clave: 'otra123', telefono: '573009999999' })).codigo === 409, 'usuario repetido se rechaza');
         revisar((await api('POST', '/api/registro', { usuario: 'x', clave: '1' })).codigo === 400, 'usuario/clave cortos se rechazan');
         revisar((await api('POST', '/api/entrar', { usuario: 'ana', clave: 'mala' })).codigo === 401, 'contraseña mala se rechaza');
