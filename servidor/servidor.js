@@ -749,6 +749,74 @@ ruta('POST', '/api/chats/(\\\\d+)/racha', ({ yo, params, cuerpo }) => {
     return { racha: rachaGrupo(chat.id) };
 });
 
+// ---------- ✨ Asuna IA dentro de cada chat (solo la ve quien la pide) ----------
+/** Los últimos mensajes del chat en texto ("Nombre: mensaje"), sin los de "ver una vez" ni los borrados. */
+function textoDelChat(chatId, limite) {
+    const filas = q(`SELECT m.texto, m.foto, m.archivo, m.archivo_tipo, m.sistema, m.creado, u.nombre FROM mensajes m LEFT JOIN usuarios u ON u.id = m.usuario_id
+        WHERE m.chat_id = ? AND m.borrado = 0 AND m.una_vez = 0 ORDER BY m.id DESC LIMIT ?`).all(chatId, limite).reverse();
+    return filas.map(f => {
+        const c = f.texto || (f.foto ? '[foto]' : f.archivo ? `[${f.archivo_tipo || 'archivo'}]` : '');
+        return { creado: f.creado, linea: f.sistema ? `(${c})` : `${f.nombre || 'Alguien'}: ${c}` };
+    }).filter(x => x.linea.trim());
+}
+const iaChatUltimo = new Map();   // usuario → último pedido (para no gastar la IA sin control)
+ruta('POST', '/api/chats/(\\d+)/ia', async ({ yo, params, cuerpo }) => {
+    const chat = chatDe(params, yo);
+    const accion = String(cuerpo.accion || '');
+    if (!['resumir', 'responder', 'corregir'].includes(accion)) falla(400, 'Acción no válida');
+    if (ahora() - (iaChatUltimo.get(yo.id) || 0) < 4000) falla(429, 'Espera unos segundos antes de volver a pedirle a la IA');
+    iaChatUltimo.set(yo.id, ahora());
+    let pedido;
+    if (accion === 'corregir') {
+        const t = texto(cuerpo.texto, 1, MAX_TEXTO, 'Texto');
+        pedido = `Corrige la ortografía, la puntuación y la redacción de este mensaje sin cambiar su sentido ni su tono. Responde SOLO con el mensaje corregido, sin comillas ni explicaciones:\n\n${t}`;
+    } else {
+        const lineas = textoDelChat(chat.id, accion === 'resumir' ? 150 : 30).map(x => x.linea).join('\n').slice(-12000);
+        if (!lineas) falla(400, 'Este chat todavía no tiene mensajes');
+        pedido = accion === 'resumir'
+            ? `Haz un resumen corto en español (máximo 8 viñetas con "•") de esta conversación: qué se habló, qué se decidió y qué quedó pendiente. Usa los nombres.\n\n${lineas}`
+            : `Yo soy ${yo.nombre}. Sugiere UNA respuesta corta y natural que yo podría enviar ahora en esta conversación, en el mismo tono. Responde SOLO con el mensaje, sin comillas ni explicaciones.\n\n${lineas}`;
+    }
+    const r = await preguntarIA([{ role: 'user', content: pedido }]).catch(() => null);
+    if (!r) falla(503, 'La IA no está disponible ahora. Intenta en un momento.');
+    return { texto: String(r).trim().slice(0, MAX_TEXTO) };
+});
+
+// 💾 Exportar un chat completo como texto (para guardarlo en el celular o en Drive)
+ruta('GET', '/api/chats/(\\d+)/exportar', ({ yo, params }) => {
+    const chat = chatDe(params, yo);
+    const nombre = chat.tipo === 'grupo' ? (chat.nombre || 'Grupo')
+        : (q('SELECT u.nombre FROM miembros mi JOIN usuarios u ON u.id = mi.usuario_id WHERE mi.chat_id = ? AND mi.usuario_id <> ?').get(chat.id, yo.id)?.nombre || 'Chat');
+    const fecha = (ms) => new Date(ms).toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'short', timeStyle: 'short' });
+    const lineas = textoDelChat(chat.id, 50000).map(x => `[${fecha(x.creado)}] ${x.linea}`);
+    return { nombre, texto: `💬 AsunaChat — ${nombre}\nExportado el ${fecha(ahora())}\n\n${lineas.join('\n')}\n` };
+});
+
+// ---------- 💾 Copia de seguridad diaria de toda la base de datos (se guardan las últimas 7) ----------
+const COPIAS = path.join(DATOS, 'copias');
+function hacerCopia() {
+    try {
+        fs.mkdirSync(COPIAS, { recursive: true });
+        const hoy = new Date().toISOString().slice(0, 10);
+        const destino = path.join(COPIAS, `asunachat-${hoy}.db`);
+        if (fs.existsSync(destino)) return destino;
+        db.exec(`VACUUM INTO '${destino.replace(/'/g, "''")}'`);
+        const viejas = fs.readdirSync(COPIAS).filter(f => /^asunachat-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().reverse().slice(7);
+        for (const f of viejas) fs.unlinkSync(path.join(COPIAS, f));
+        console.log('💾 Copia de seguridad guardada:', path.basename(destino));
+        return destino;
+    } catch (e) { console.error('💾 No se pudo hacer la copia:', e.message); return null; }
+}
+if (!process.env.SIN_COPIAS) { setTimeout(hacerCopia, 60_000).unref(); setInterval(hacerCopia, 60 * 60 * 1000).unref(); }
+// El owner ve las copias que hay (y puede descargar la más nueva desde el panel 👑)
+ruta('GET', '/api/owner/copias', ({ yo }) => {
+    soloOwner(yo);
+    const lista = fs.existsSync(COPIAS) ? fs.readdirSync(COPIAS).filter(f => f.endsWith('.db')).sort().reverse()
+        .map(f => ({ nombre: f, tam: fs.statSync(path.join(COPIAS, f)).size })) : [];
+    return { copias: lista };
+});
+ruta('POST', '/api/owner/copias', ({ yo }) => { soloOwner(yo); const f = hacerCopia(); if (!f) falla(500, 'No se pudo hacer la copia'); return { ok: true, nombre: path.basename(f) }; });
+
 ruta('GET', '/api/chats/(\\d+)/mensajes', ({ yo, params, url }) => {
     const chat = chatDe(params, yo);
     const antes = parseInt(url.searchParams.get('antes'), 10) || 0;
@@ -1869,6 +1937,23 @@ function usuarioDelToken(token) {
     return u && u.suspendido ? null : u;   // 🚫 cuenta suspendida por el owner: no puede usar la app
 }
 
+/** 📲 Página de invitación (se ve bien al abrir el enlace desde cualquier celular). */
+function paginaInvitar(u) {
+    const esc = (t) => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const titulo = u ? `${esc(u.nombre)} te invita a AsunaChat` : 'Únete a AsunaChat';
+    return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${titulo}</title><meta property="og:title" content="${titulo}"><meta property="og:description" content="Chatea gratis con tus amigos: mensajes, grupos, llamadas, estados, música e IA.">
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0b0d;color:#f2f2f5;font-family:system-ui,sans-serif;text-align:center}
+.c{max-width:380px;padding:32px 24px}h1{color:#ff4d8d;font-size:28px;margin:0 0 8px}p{color:#a0a0aa;line-height:1.5}
+a.b{display:block;margin:24px 0 12px;padding:16px;border-radius:30px;background:#ff4d8d;color:#0b0b0d;font-weight:700;text-decoration:none;font-size:17px}
+.u{display:inline-block;margin-top:8px;padding:8px 16px;border:1px solid #333;border-radius:20px;color:#f2f2f5}small{color:#666}</style></head>
+<body><div class="c"><div style="font-size:64px">💬</div><h1>${titulo}</h1>
+<p>Mensajes, grupos, llamadas, estados, música y Asuna IA. Gratis y sin anuncios.</p>
+<a class="b" href="/descargar">📲 Descargar AsunaChat</a>
+${u ? `<p>Cuando entres, búscame como:</p><div class="u">@${esc(u.usuario)}</div>` : ''}
+<p><small>Para Android. Si el celular pregunta, permite instalar apps de este navegador.</small></p></div></body></html>`;
+}
+
 const servidor = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     const ip = req.socket.remoteAddress || '';
@@ -1907,6 +1992,27 @@ const servidor = http.createServer(async (req, res) => {
             return fs.createReadStream(archivo).pipe(res);
         }
         const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || url.searchParams.get('token') || '';
+        // 📲 Invitar: página pública con botón para descargar la app
+        const inv = url.pathname.match(/^\/invitar(?:\/@?([A-Za-z0-9_.]{1,30}))?\/?$/);
+        if (req.method === 'GET' && inv) {
+            const u = inv[1] ? q("SELECT nombre, usuario FROM usuarios WHERE usuario = ? AND suspendido = 0").get(inv[1].toLowerCase()) : null;
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+            return res.end(paginaInvitar(u));
+        }
+        if (req.method === 'GET' && url.pathname === '/descargar') {
+            res.writeHead(302, { Location: 'https://github.com/johandavidperez33-cmd/asunachat/releases/download/apk/asunachat.apk' });
+            return res.end();
+        }
+        // 💾 El owner descarga una copia de la base de datos
+        const copia = url.pathname.match(/^\/api\/owner\/copias\/(asunachat-\d{4}-\d{2}-\d{2}\.db)$/);
+        if (req.method === 'GET' && copia) {
+            const yo = usuarioDelToken(token);
+            if (!yo || !esCreador(yo.id)) return responder(res, 403, { error: 'Solo el owner' });
+            const archivo = path.join(COPIAS, copia[1]);
+            if (!fs.existsSync(archivo)) return responder(res, 404, { error: 'No existe' });
+            res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': fs.statSync(archivo).size, 'Content-Disposition': `attachment; filename="${copia[1]}"` });
+            return fs.createReadStream(archivo).pipe(res);
+        }
         if (req.method === 'POST' && url.pathname === '/api/subir') {
             const yo = usuarioDelToken(token);
             if (!yo) return responder(res, 401, { error: 'Sesión vencida, vuelve a entrar' });

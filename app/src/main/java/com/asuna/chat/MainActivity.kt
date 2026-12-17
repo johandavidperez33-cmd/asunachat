@@ -1293,7 +1293,8 @@ class MainActivity : Activity() {
         Triple(R.drawable.ic_chat, "Descubrir personas") { nuevoChat() },
         Triple(R.drawable.ic_chat, (if (pendientes > 0) "Solicitudes ($pendientes)" else "Solicitudes de mensajes")) { solicitudesMensajes() },
         Triple(R.drawable.ic_grupo, "Nuevo grupo") { nuevoGrupo() },
-        Triple(R.drawable.ic_link, "Unirme con enlace") { unirse() }))
+        Triple(R.drawable.ic_link, "Unirme con enlace") { unirse() },
+        Triple(R.drawable.ic_compartir, "Invitar amigos") { Extras.invitar(this) }))
         }
     }
 

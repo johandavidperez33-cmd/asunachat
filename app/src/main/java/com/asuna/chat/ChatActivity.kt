@@ -463,6 +463,9 @@ open class ChatActivity : Activity() {
                 Ui.aviso(this, if (on) "🌐 Traducción automática activada" else "Traducción automática apagada")
                 if (on) mensajes.values.toList().forEach { mm -> if (mm.optJSONObject("de")?.optInt("id") != Api.miId && mm.optString("texto").isNotEmpty()) traducir(mm, avisar = false) }
             },
+            // ✨ Asuna IA dentro del chat y 💾 copia del chat en un archivo
+            AccionesChat.Op(R.drawable.ic_ia, "✨ Asuna IA") { Extras.menuIA(this, chatId, { campo.text.toString() }) { t -> campo.setText(t); campo.setSelection(campo.text.length) } },
+            AccionesChat.Op(R.drawable.ic_descargar, "Exportar chat") { Extras.exportarChat(this, chatId) },
             AccionesChat.Op(R.drawable.ic_vaciar, "Vaciar chat", true) { AccionesChat.vaciar(this, chatId) { cargarMensajes() } })
         if (grupo) ops.add(AccionesChat.Op(R.drawable.ic_info, "🔥 Racha del grupo") { verRacha() })
         ops.add(AccionesChat.Op(R.drawable.ic_reportar, if (grupo) "Reportar grupo" else "Reportar", true) {

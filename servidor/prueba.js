@@ -75,6 +75,31 @@ servidor.listen(0, async () => {
             revisar((await api('POST', '/api/yo/correo', { correo: '', clave: 'secreta3' }, rec.token)).yo?.correo === null, 'quitar mi correo');
             revisar((await api('POST', '/api/yo/codigo-recuperacion', { clave: 'secreta3' }, rec.token)).codigoRecuperacion, 'sacar código de recuperación nuevo');
         }
+        {   // 📲 Invitar, ✨ IA en el chat, 💾 exportar y copias
+            const pag = await fetch(base + '/invitar/ana', { signal: AbortSignal.timeout(5000) });
+            const html = await pag.text();
+            revisar(pag.status === 200 && html.includes('Ana te invita') && html.includes('@ana'), 'página de invitación con el nombre');
+            revisar((await (await fetch(base + '/invitar')).text()).includes('Únete a AsunaChat'), 'invitación sin usuario');
+            const des = await fetch(base + '/descargar', { redirect: 'manual' });
+            revisar(des.status === 302 && /asunachat\.apk$/.test(des.headers.get('location') || ''), 'enlace de descarga');
+            const cs = (await api('GET', '/api/chats', null, a.token)).chats || [];
+            const priv = cs.find(x => x.tipo !== 'grupo');
+            if (priv) {
+                await api('POST', `/api/chats/${priv.id}/mensajes`, { texto: 'Hola, mensaje para exportar' }, a.token);
+                const ex = await api('GET', `/api/chats/${priv.id}/exportar`, null, a.token);
+                revisar(ex.texto?.includes('Ana: Hola, mensaje para exportar'), 'exportar chat como texto');
+                revisar((await api('POST', `/api/chats/${priv.id}/ia`, { accion: 'otra' }, a.token)).codigo === 400, 'IA: acción inválida se rechaza');
+            } else revisar(false, 'hay un chat privado para probar');
+            revisar((await api('GET', '/api/chats/999999/exportar', null, a.token)).codigo === 404, 'no se exporta un chat ajeno');
+            revisar((await api('POST', '/api/chats/999999/ia', { accion: 'resumir' }, a.token)).codigo === 404, 'IA no lee un chat ajeno');
+            const hecha = await api('POST', '/api/owner/copias', {}, a.token);
+            revisar(hecha.ok && /^asunachat-\d{4}-\d{2}-\d{2}\.db$/.test(hecha.nombre), 'el owner hace una copia');
+            revisar((await api('GET', '/api/owner/copias', null, a.token)).copias?.length === 1, 'lista de copias');
+            revisar((await api('GET', '/api/owner/copias', null, b.token)).codigo === 403, 'un usuario normal no ve las copias');
+            const baj = await fetch(base + '/api/owner/copias/' + hecha.nombre, { headers: { Authorization: 'Bearer ' + a.token } });
+            revisar(baj.status === 200 && (await baj.arrayBuffer()).byteLength > 1000, 'el owner descarga la copia');
+            revisar((await fetch(base + '/api/owner/copias/' + hecha.nombre, { headers: { Authorization: 'Bearer ' + b.token } })).status === 403, 'otro no descarga la copia');
+        }
         {
         const g=(await api('POST','/api/grupos',{nombre:'Checks'},a.token)).chat;
         const ruta='/api/chats/'+g.id;
