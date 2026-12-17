@@ -1148,16 +1148,16 @@ class MainActivity : Activity() {
         val hoja = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = Ui.fondo(0xFF1C1C1E.toInt(), dp(22).toFloat()).apply { setStroke(1, 0xFF2C2C2E.toInt()) }
-            setPadding(dp(16), dp(14), dp(16), dp(16))
+            setPadding(dp(12), dp(10), dp(12), dp(12))
         }
         // Nombre · hace cuánto
         val horas = if (creado > 0) ((System.currentTimeMillis() - creado) / 3_600_000L) else -1L
         val hace = when { horas < 0 -> ""; horas < 1 -> " · ahora"; else -> " · ${horas} h" }
         hoja.addView(Ui.texto(this, (if (mio) "Tu nota" else nombre.substringBefore(' ')) + hace, 13f, 0xFFCCCCCC.toInt(), true).apply { gravity = Gravity.CENTER },
-            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         // Foto pequeña + burbuja (roja si tiene canción)
         val filaNota = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false }
-        filaNota.addView(Ui.avatar(this, 48, nombre, foto), LinearLayout.LayoutParams(dp(48), dp(48)))
+        filaNota.addView(Ui.avatar(this, 40, nombre, foto), LinearLayout.LayoutParams(dp(40), dp(40)))
         val marcoBurbuja = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
         val burbuja = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1188,7 +1188,12 @@ class MainActivity : Activity() {
         hoja.addView(filaNota, LinearLayout.LayoutParams(-1, -2))
         // 🎶 Letra al ritmo (sin la tarjeta grande) y la música suena sola
         val tarjeta = musica?.let { TarjetaMusica(this, it).apply { getChildAt(0)?.visibility = View.GONE
-            for (i in 1 until childCount) (getChildAt(i) as? TextView)?.let { t -> t.textSize = if (i == 1) 15f else 12f } } }
+            // La letra solo ocupa espacio cuando ya hay letra (antes dejaba un hueco grande vacío)
+            for (i in 1 until childCount) (getChildAt(i) as? TextView)?.let { t -> t.textSize = if (i == 1) 15f else 12f
+                t.setPadding(dp(8), if (i == 1) dp(8) else dp(2), dp(8), 0); t.visibility = View.GONE
+                t.addTextChangedListener(object : android.text.TextWatcher {
+                    override fun afterTextChanged(e: android.text.Editable?) { t.visibility = if (e.isNullOrBlank()) View.GONE else View.VISIBLE }
+                    override fun beforeTextChanged(x: CharSequence?, a: Int, b: Int, c: Int) {}; override fun onTextChanged(x: CharSequence?, a: Int, b: Int, c: Int) {} }) } } }
         tarjeta?.let { hoja.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }) }
         fun moverBarras() { barras.forEach { v -> animaciones.add(android.animation.ValueAnimator.ofFloat(0f, 360f).apply {
             duration = 2400L; interpolator = android.view.animation.LinearInterpolator(); repeatCount = android.animation.ValueAnimator.INFINITE
@@ -1217,9 +1222,9 @@ class MainActivity : Activity() {
             }
             // Reacciones arriba de la barra de responder
             val filaRe = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (e in listOf("❤️", "💞", "😂", "😞", "🔥", "+")) filaRe.addView(Ui.texto(this, e, if (e == "+") 20f else 22f, 0xFFAAAAAA.toInt()).apply {
-                gravity = Gravity.CENTER; setOnClickListener { if (e == "+") elegirEmojiNota { enviar(it) } else enviar(e) } }, LinearLayout.LayoutParams(0, dp(44), 1f))
-            hoja.addView(filaRe, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            for (e in listOf("❤️", "💞", "😂", "😞", "🔥", "+")) filaRe.addView(Ui.texto(this, e, if (e == "+") 17f else 19f, 0xFFAAAAAA.toInt()).apply {
+                gravity = Gravity.CENTER; setOnClickListener { if (e == "+") elegirEmojiNota { enviar(it) } else enviar(e) } }, LinearLayout.LayoutParams(0, dp(36), 1f))
+            hoja.addView(filaRe, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
             // Barra de responder con botón de enviar
             val caja = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 background = Ui.fondo(0xFF2C2C2E.toInt(), dp(18).toFloat()); setPadding(dp(12), 0, dp(3), 0) }
@@ -1250,7 +1255,7 @@ class MainActivity : Activity() {
         d.setContentView(hoja)
         d.window?.apply {
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            setLayout((resources.displayMetrics.widthPixels * 0.88f).toInt(), android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+            setLayout((resources.displayMetrics.widthPixels * 0.80f).toInt(), android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
             setGravity(Gravity.CENTER); setDimAmount(0.45f)
             // 🌫️ Lo de atrás se pone borroso (Android 12 o más nuevo)
             if (android.os.Build.VERSION.SDK_INT >= 31) { addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND); attributes = attributes.apply { blurBehindRadius = dp(18) } }
