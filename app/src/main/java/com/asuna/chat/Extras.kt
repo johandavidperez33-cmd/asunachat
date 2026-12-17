@@ -54,7 +54,7 @@ object Extras {
     }
 
     // ---------- 👑 Copias de seguridad del servidor (solo el owner) ----------
-    fun copiasOwner(a: Activity) = a.enFondo({ Api.get("/api/owner/copias").getJSONArray("copias") }) { lista ->
+    fun copiasOwner(a: Activity): Unit = a.enFondo({ Api.get("/api/owner/copias").getJSONArray("copias") }) { lista ->
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         col.addView(Ui.texto(a, "El servidor guarda solo una copia al día de todas las cuentas y mensajes (las últimas 7). " +
             "Descarga una de vez en cuando y guárdala en tu PC o en Drive: si el servidor se daña, con ella se recupera todo.", 13f, Ui.GRIS))
