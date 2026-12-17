@@ -288,6 +288,7 @@ class MainActivity : Activity() {
         Eventos.iniciar(this)
         Eventos.escuchar(oyente)
         CacheEstados.gestionar(applicationContext, false) {}
+        Actualizador.avisarInstalada(this)
         Actualizador.revisar(this)
         App.enviarFallo(this)
     }
