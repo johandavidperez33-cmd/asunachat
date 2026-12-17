@@ -1978,7 +1978,13 @@ a.b{display:block;margin:24px 0 12px;padding:16px;border-radius:30px;background:
 .u{display:inline-block;margin-top:8px;padding:8px 16px;border:1px solid #333;border-radius:20px;color:#f2f2f5}small{color:#666}</style></head>
 <body><div class="c"><div style="font-size:64px">💬</div><h1>${titulo}</h1>
 <p>Mensajes, grupos, llamadas, estados, música y Asuna IA. Gratis y sin anuncios.</p>
-<a class="b" href="/descargar">📲 Descargar AsunaChat</a>
+<a class="b" id="bajar" href="/descargar?abi=arm64-v8a">📲 Descargar AsunaChat</a>
+<p><small>¿No se instala? Prueba <a href="/descargar?abi=armeabi-v7a" style="color:#ff4d8d">la versión para celulares de 32 bits</a>
+o <a href="/descargar" style="color:#ff4d8d">la que sirve en todos</a> (más pesada).</small></p>
+<script>/* Elige el APK más liviano para este celular */
+(async()=>{try{const d=navigator.userAgentData&&await navigator.userAgentData.getHighEntropyValues(['architecture','bitness']);
+if(!d)return;const x=/x86/.test(d.architecture||''),b32=d.bitness==='32';
+document.getElementById('bajar').href='/descargar?abi='+(x?(b32?'x86':'x86_64'):(b32?'armeabi-v7a':'arm64-v8a'));}catch(e){}})();</script>
 ${u ? `<p>Cuando entres, búscame como:</p><div class="u">@${esc(u.usuario)}</div>` : ''}
 <p><small>Para Android. Si el celular pregunta, permite instalar apps de este navegador.</small></p></div></body></html>`;
 }
@@ -2041,7 +2047,9 @@ const servidor = http.createServer(async (req, res) => {
             return res.end(paginaInvitar(u));
         }
         if (req.method === 'GET' && url.pathname === '/descargar') {
-            res.writeHead(302, { Location: 'https://github.com/johandavidperez33-cmd/asunachat/releases/download/apk/asunachat.apk' });
+            // 📦 Un APK por tipo de celular (mucho más liviano); sin tipo, el "universal" que sirve en todos
+            const abi = ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'].includes(url.searchParams.get('abi')) ? '-' + url.searchParams.get('abi') : '';
+            res.writeHead(302, { Location: `https://github.com/johandavidperez33-cmd/asunachat/releases/download/apk/asunachat${abi}.apk` });
             return res.end();
         }
         if (req.method === 'POST' && url.pathname === '/api/subir') {

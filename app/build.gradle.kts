@@ -30,6 +30,12 @@ android {
         }
     }
 
+    // 🗜️ Las librerías nativas (llamadas, traductor…) van comprimidas dentro del APK: el archivo pesa mucho menos.
+    //    Android las descomprime solo al instalar.
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
+
     // Firma fija (guardada en firma/asunachat.jks): cada versión nueva se instala encima de la anterior
     signingConfigs {
         create("fija") {
@@ -44,7 +50,13 @@ android {
     buildFeatures { buildConfig = true }
 
     buildTypes {
-        debug { signingConfig = signingConfigs.getByName("fija") }
+        debug {
+            signingConfig = signingConfigs.getByName("fija")
+            // 🧹 Quita el código y las imágenes que no se usan (el APK pesa mucho menos). Reglas en proguard-rules.pro
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
         release { isMinifyEnabled = false }
     }
     compileOptions {

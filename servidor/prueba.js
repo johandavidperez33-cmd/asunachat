@@ -82,6 +82,8 @@ servidor.listen(0, async () => {
             revisar((await (await fetch(base + '/invitar')).text()).includes('Únete a AsunaChat'), 'invitación sin usuario');
             const des = await fetch(base + '/descargar', { redirect: 'manual' });
             revisar(des.status === 302 && /asunachat\.apk$/.test(des.headers.get('location') || ''), 'enlace de descarga');
+            revisar(/asunachat-arm64-v8a\.apk$/.test((await fetch(base + '/descargar?abi=arm64-v8a', { redirect: 'manual' })).headers.get('location') || ''), 'descarga liviana por tipo de celular');
+            revisar(/asunachat\.apk$/.test((await fetch(base + '/descargar?abi=../x', { redirect: 'manual' })).headers.get('location') || ''), 'tipo de celular raro: universal');
             const cs = (await api('GET', '/api/chats', null, a.token)).chats || [];
             const priv = cs.find(x => x.tipo !== 'grupo');
             if (priv) {
