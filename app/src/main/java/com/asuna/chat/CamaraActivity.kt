@@ -402,7 +402,8 @@ class CamaraActivity : ComponentActivity() {
         boton.animate().scaleX(0.85f).scaleY(0.85f).setDuration(90).withEndAction { boton.animate().scaleX(1f).scaleY(1f).setDuration(120).start() }.start()
         visor.animate().alpha(0.2f).setDuration(60).withEndAction { visor.animate().alpha(1f).setDuration(160).start() }.start()
         val f = File(File(cacheDir, "adjuntos").apply { mkdirs() }, "foto_${System.currentTimeMillis()}.jpg")
-        c.takePicture(ImageCapture.OutputFileOptions.Builder(f).build(), ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
+        // Sin modo espejo: la foto sale como la ven los demás
+        c.takePicture(ImageCapture.OutputFileOptions.Builder(f).setMetadata(ImageCapture.Metadata().apply { isReversedHorizontal = false }).build(), ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(o: ImageCapture.OutputFileResults) {
                 if (retrato && !bokehNativo) {
                     Ui.aviso(this@CamaraActivity, "🌸 Aplicando retrato…")

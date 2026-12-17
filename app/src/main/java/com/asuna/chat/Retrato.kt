@@ -29,12 +29,22 @@ object Retrato {
         val mw = mascara.width; val mh = mascara.height; val buf = mascara.buffer.apply { rewind() }
         val px = IntArray(mw * mh)
         var persona = 0
-        for (i in px.indices) { val c = buf.float; if (c > 0.5f) persona++; px[i] = ((c.coerceIn(0f, 1f) * 255).toInt() shl 24) or 0xFFFFFF }
+        for (i in px.indices) {
+            val c = buf.float; if (c > 0.5f) persona++
+            // Borde más firme: lo dudoso se decide, así no quedan manchas sueltas
+            val t = ((c - 0.35f) / 0.4f).coerceIn(0f, 1f); val a = t * t * (3 - 2 * t)
+            px[i] = ((a * 255).toInt() shl 24) or 0xFFFFFF
+        }
         if (persona < px.size / 50) return   // no hay nadie en la foto: queda normal
-        val mBmp = Bitmap.createBitmap(px, mw, mh, Bitmap.Config.ARGB_8888)
+        // Máscara suavizada (bordes difuminados, sin cuadritos)
+        val m0 = Bitmap.createBitmap(px, mw, mh, Bitmap.Config.ARGB_8888)
+        val mBmp = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(m0, (mw / 3).coerceAtLeast(1), (mh / 3).coerceAtLeast(1), true), mw * 2, mh * 2, true)
         // 2) Fondo borroso: se achica mucho y se agranda suave
-        var borroso = Bitmap.createScaledBitmap(foto, (w / 24).coerceAtLeast(1), (h / 24).coerceAtLeast(1), true)
-        borroso = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(borroso, (w / 8).coerceAtLeast(1), (h / 8).coerceAtLeast(1), true), w, h, true).copy(Bitmap.Config.ARGB_8888, true)
+        // Desenfoque suave por pasos (se sigue viendo el lugar, como en las cámaras de retrato)
+        var paso = foto; var d = 1
+        while (d < 12) { d *= 2; paso = Bitmap.createScaledBitmap(paso, (w / d).coerceAtLeast(1), (h / d).coerceAtLeast(1), true) }
+        while (d > 1) { d /= 2; paso = Bitmap.createScaledBitmap(paso, (w / d).coerceAtLeast(1), (h / d).coerceAtLeast(1), true) }
+        val borroso = paso.copy(Bitmap.Config.ARGB_8888, true)
         // 3) La persona nítida encima
         val nitida = foto.copy(Bitmap.Config.ARGB_8888, true)
         Canvas(nitida).drawBitmap(mBmp, null, Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
