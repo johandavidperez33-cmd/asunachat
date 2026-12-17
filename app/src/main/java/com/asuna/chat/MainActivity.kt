@@ -299,7 +299,7 @@ class MainActivity : Activity() {
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
             pintarLista(); pintarHistorias(ultimasHistorias)
         } catch (_: Exception) {}
-        Eventos.iniciar(this); ServicioConexion.iniciar(this); cargar(); if (Api.esLocal || Api.hayRed()) { actualizarSolicitudes(); revisarTelefono(); actualizarYo() }; abrirSolicitudesNotificacion() } }
+        Eventos.iniciar(this); ServicioConexion.iniciar(this); Actualizador.revisarSiToca(this); cargar(); if (Api.esLocal || Api.hayRed()) { actualizarSolicitudes(); revisarTelefono(); actualizarYo() }; abrirSolicitudesNotificacion() } }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
