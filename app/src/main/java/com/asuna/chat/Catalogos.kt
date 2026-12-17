@@ -88,10 +88,16 @@ private object RedMusica : org.schabi.newpipe.extractor.downloader.Downloader() 
         if(Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException()
         val con = URI(request.url()).toURL().openConnection() as javax.net.ssl.HttpsURLConnection
         try {
-            con.connectTimeout = 8000
-            con.readTimeout = 15000
+            // ⏱️ Con datos móviles lentos 8 s no alcanzaba y YouTube "fallaba" en algunos celulares
+            con.connectTimeout = 15000
+            con.readTimeout = 20000
             con.requestMethod = request.httpMethod()
             for ((k, values) in request.headers()) for (v in values) con.addRequestProperty(k, v)
+            // 🪪 Igual que la app NewPipe: navegador normal (sin esto Android manda "Dalvik/…" y YouTube a veces rechaza)
+            if (request.headers().keys.none { it.equals("User-Agent", true) })
+                con.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0")
+            if (request.url().contains("youtube.com") && request.headers().keys.none { it.equals("Cookie", true) })
+                con.setRequestProperty("Cookie", "SOCS=CAE=")   // ya aceptó el aviso de cookies (evita la página de consentimiento)
             request.dataToSend()?.let { bytes ->
                 con.doOutput = true
                 con.outputStream.use { it.write(bytes) }

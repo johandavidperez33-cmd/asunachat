@@ -106,7 +106,7 @@ class PanelMusica(private val a: Activity, private val mini: MiniMusica) : Linea
                 pagina = n
                 hayMas = fuente != "YouTube" && nuevas.isNotEmpty() && ((consulta.isBlank() && n < 4))
                 estado = when {
-                    r.isFailure -> "No se pudo consultar $fuente"
+                    r.isFailure -> "No se pudo consultar $fuente" + (r.exceptionOrNull()?.let { e -> " · " + (e.message?.take(60) ?: e.javaClass.simpleName) } ?: "")
                     nuevas.isEmpty() && n == 0 -> "Sin coincidencias en $fuente. Prueba otro título o artista."
                     nuevas.isEmpty() -> "Sin más resultados en $fuente"
 
