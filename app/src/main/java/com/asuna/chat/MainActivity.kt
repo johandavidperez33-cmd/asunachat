@@ -1326,10 +1326,12 @@ class MainActivity : Activity() {
                     nombres.putIfAbsent(h, cur.getString(1) ?: "")
                 }
             }
-            val us = if (nombres.isEmpty()) org.json.JSONArray() else Api.post("/api/agenda", "huellas" to org.json.JSONArray(nombres.keys.take(3000))).getJSONArray("usuarios")
+            // Si el servidor todavía no tiene esta función (404) se muestra un aviso en vez de quedarse "Buscando…"
+            val us = if (nombres.isEmpty()) org.json.JSONArray() else try { Api.post("/api/agenda", "huellas" to org.json.JSONArray(nombres.keys.take(3000))).getJSONArray("usuarios") } catch (e: Api.Error) { if (e.codigo == 404) null else throw e }
             nombres to us
         }) { (nombres, us) ->
             res.removeAllViews()
+            if (us == null) { res.addView(Ui.texto(this, "El servidor todavía no tiene esta función. Pronto estará lista.", 14f, Ui.GRIS)); return@enFondo }
             if (us.length() == 0) res.addView(Ui.texto(this, "Ninguno de tus contactos tiene AsunaChat todavía. ¡Invítalos!", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
             for (i in 0 until us.length()) {
                 val u = us.getJSONObject(i)
