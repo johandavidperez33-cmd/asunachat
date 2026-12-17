@@ -87,7 +87,31 @@ object Actualizador {
             p.edit().putString("registro", lineas.joinToString("\n")).apply()
         } catch (_: Exception) { }
     }
-    fun registro(c: android.content.Context) = c.getSharedPreferences("actualizador", android.content.Context.MODE_PRIVATE).getString("registro", "") ?: ""
+    fun registro(c: android.content.Context) = diagnostico(c) + "\n\n" + (c.getSharedPreferences("actualizador", android.content.Context.MODE_PRIVATE).getString("registro", "") ?: "")
+
+    /** Quién instaló la app: para instalarse sola, Android exige que la última vez la haya instalado AsunaChat misma. */
+    fun instaladaPor(c: android.content.Context): String? = try {
+        if (Build.VERSION.SDK_INT >= 30) c.packageManager.getInstallSourceInfo(c.packageName).installingPackageName
+        else @Suppress("DEPRECATION") c.packageManager.getInstallerPackageName(c.packageName)
+    } catch (_: Exception) { null }
+
+    private fun esXiaomi() = Build.MANUFACTURER.lowercase().let { it.contains("xiaomi") || it.contains("redmi") || it.contains("poco") }
+
+    fun diagnostico(c: android.content.Context): String {
+        val por = instaladaPor(c)
+        return "Celular: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
+            "Permiso instalar apps: ${if (c.packageManager.canRequestPackageInstalls()) "sí" else "NO"}\n" +
+            "Instalada por: ${por ?: "desconocido"}" + (if (por == c.packageName) " ✅" else " ⚠️ (debe ser AsunaChat para instalarse sola)") +
+            (if (esXiaomi()) "\n⚠️ Xiaomi/Redmi/POCO siempre pide confirmar, salvo que se desactive la optimización de MIUI/HyperOS" else "")
+    }
+
+    /** Al volver a la app también se revisa (como máximo una vez por minuto). */
+    private var ultimaRevision = 0L
+    fun revisarSiToca(act: Activity) {
+        if (System.currentTimeMillis() - ultimaRevision < 60_000) return
+        ultimaRevision = System.currentTimeMillis()
+        revisarEnFondo(act.applicationContext)
+    }
 
     fun revisarAvisada(c: android.content.Context, version: Int, intento: Int = 0) {
         val app = c.applicationContext
@@ -271,7 +295,7 @@ class InstaladorReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(c: android.content.Context, i: Intent) {
         when (i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999)) {
             android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                Actualizador.anotar(c, "Android pidió confirmar (la app anterior no se instaló desde AsunaChat)")
+                Actualizador.anotar(c, "Android pidió confirmar · instalada por: " + (Actualizador.instaladaPor(c) ?: "desconocido"))
                 @Suppress("DEPRECATION")
                 val confirmar = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
                 // Android pide confirmar (la app se instaló a mano, no desde AsunaChat): si la app está abierta, sale de una
