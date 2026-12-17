@@ -236,6 +236,7 @@ const publico = (u) => u && { id: u.id, usuario: u.usuario, nombre: u.nombre, fo
     // 💭 Nota (como Instagram): dura 24 h, sale encima de la foto en la lista de chats
     nota: u.nota && u.nota_creado > Date.now() - DIA ? u.nota : null,
     notaMusica: u.nota_musica && u.nota_creado > Date.now() - DIA ? leerMusica(u.nota_musica) : null,
+    notaCreado: u.nota && u.nota_creado > Date.now() - DIA ? u.nota_creado : null,
     instantanea: null };   // (el sistema viejo de instantáneas se reemplazó por /api/instantaneas)
 const DIA = 24 * 60 * 60 * 1000;
 // 📱 Mis datos (incluye MI teléfono; a los demás nunca se les muestra el número de nadie)
