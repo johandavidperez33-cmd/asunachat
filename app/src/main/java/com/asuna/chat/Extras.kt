@@ -4,7 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.widget.LinearLayout
 
-/** ✨ Asuna IA en el chat, 💾 exportar chats y copias, 📲 invitar amigos. */
+/** ✨ Asuna IA en el chat, 💾 exportar chats, 📲 invitar amigos. */
 object Extras {
     // ---------- ✨ Asuna IA dentro del chat (solo la ve quien la pide) ----------
     fun menuIA(a: Activity, chatId: Int, textoEscrito: () -> String, ponerTexto: (String) -> Unit) {
@@ -51,30 +51,5 @@ object Extras {
         val texto = "¡Hola! Te invito a AsunaChat 💬: mensajes, grupos, llamadas, estados, música e IA, gratis.\n\n" +
             "📲 Descárgala aquí: $enlace\n\nCuando entres, búscame como @$usuario"
         a.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, texto), "Invitar a AsunaChat"))
-    }
-
-    // ---------- 👑 Copias de seguridad del servidor (solo el owner) ----------
-    fun copiasOwner(a: Activity): Unit = a.enFondo({ Api.get("/api/owner/copias").getJSONArray("copias") }) { lista ->
-        val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(Ui.texto(a, "El servidor hace una copia al día de todas las cuentas y mensajes, guarda solo las de 3 días y te envía una a tu correo. " +
-            "Si el servidor se daña, con esa copia se recupera todo.", 13f, Ui.GRIS))
-        if (lista.length() == 0) col.addView(Ui.texto(a, "Todavía no hay copias.", 14f, Ui.TEXTO).apply { setPadding(0, Ui.dp(a, 12), 0, 0) })
-        for (i in 0 until lista.length()) {
-            val c = lista.getJSONObject(i); val nombre = c.optString("nombre")
-            col.addView(Ui.boton(a, "⬇️ $nombre (${c.optLong("tam") / 1024 / 1024 + 1} MB)", false) { descargar(a, nombre) },
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(a, 8) })
-        }
-        Ui.dialogo(a, "💾 Copias de seguridad", android.widget.ScrollView(a).apply { addView(col) }, "Hacer copia ahora", "Cerrar", alPrimario = {
-            a.enFondo({ Api.post("/api/owner/copias") }) { Ui.aviso(a, "✅ Copia lista"); copiasOwner(a) }
-        })
-    }
-
-    private fun descargar(a: Activity, nombre: String) {
-        val dm = a.getSystemService(android.app.DownloadManager::class.java)
-        dm.enqueue(android.app.DownloadManager.Request(android.net.Uri.parse(Api.servidor + "/api/owner/copias/" + nombre))
-            .addRequestHeader("Authorization", "Bearer " + Api.token)
-            .setTitle(nombre).setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, nombre))
-        Ui.aviso(a, "⬇️ Descargando en la carpeta Descargas…")
     }
 }

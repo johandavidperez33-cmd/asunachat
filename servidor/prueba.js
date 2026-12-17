@@ -92,13 +92,6 @@ servidor.listen(0, async () => {
             } else revisar(false, 'hay un chat privado para probar');
             revisar((await api('GET', '/api/chats/999999/exportar', null, a.token)).codigo === 404, 'no se exporta un chat ajeno');
             revisar((await api('POST', '/api/chats/999999/ia', { accion: 'resumir' }, a.token)).codigo === 404, 'IA no lee un chat ajeno');
-            const hecha = await api('POST', '/api/owner/copias', {}, a.token);
-            revisar(hecha.ok && /^asunachat-\d{4}-\d{2}-\d{2}\.db$/.test(hecha.nombre), 'el owner hace una copia');
-            revisar((await api('GET', '/api/owner/copias', null, a.token)).copias?.length === 1, 'lista de copias');
-            revisar((await api('GET', '/api/owner/copias', null, b.token)).codigo === 403, 'un usuario normal no ve las copias');
-            const baj = await fetch(base + '/api/owner/copias/' + hecha.nombre, { headers: { Authorization: 'Bearer ' + a.token } });
-            revisar(baj.status === 200 && (await baj.arrayBuffer()).byteLength > 1000, 'el owner descarga la copia');
-            revisar((await fetch(base + '/api/owner/copias/' + hecha.nombre, { headers: { Authorization: 'Bearer ' + b.token } })).status === 403, 'otro no descarga la copia');
         }
         {
         const g=(await api('POST','/api/grupos',{nombre:'Checks'},a.token)).chat;

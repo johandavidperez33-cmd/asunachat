@@ -72,7 +72,6 @@ class PanelOwnerActivity : Activity() {
                 }
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 8) })
             col.addView(botonPanel("🐞 Fallos de la app (${res.optInt("fallos")} en 7 días)") { fallos() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 8) })
-            col.addView(botonPanel("💾 Copias de seguridad") { Extras.copiasOwner(this@PanelOwnerActivity) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 8) })
 
             // 🚩 Reportes
             val cab = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 22), 0, Ui.dp(context, 8)) }

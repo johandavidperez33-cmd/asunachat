@@ -798,52 +798,6 @@ ruta('GET', '/api/chats/(\\d+)/exportar', ({ yo, params }) => {
     return { nombre, texto: `💬 AsunaChat — ${nombre}\nExportado el ${fecha(ahora())}\n\n${lineas.join('\n')}\n` };
 });
 
-// ---------- 💾 Copia de seguridad diaria de toda la base de datos ----------
-// Se guardan solo las de los últimos COPIAS_DIAS días (por defecto 3) y cada día se envía una al correo del owner.
-const COPIAS_DIAS = Math.max(1, parseInt(process.env.COPIAS_DIAS, 10) || 3);
-const COPIAS = path.join(DATOS, 'copias');
-function hacerCopia() {
-    try {
-        fs.mkdirSync(COPIAS, { recursive: true });
-        const hoy = new Date().toISOString().slice(0, 10);
-        const destino = path.join(COPIAS, `asunachat-${hoy}.db`);
-        if (fs.existsSync(destino)) return destino;
-        db.exec(`VACUUM INTO '${destino.replace(/'/g, "''")}'`);
-        const viejas = fs.readdirSync(COPIAS).filter(f => /^asunachat-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().reverse().slice(COPIAS_DIAS);
-        for (const f of viejas) fs.unlinkSync(path.join(COPIAS, f));
-        console.log('💾 Copia de seguridad guardada:', path.basename(destino));
-        enviarCopiaPorCorreo(destino);
-        return destino;
-    } catch (e) { console.error('💾 No se pudo hacer la copia:', e.message); return null; }
-}
-/** 📧 Manda la copia (comprimida) al correo del owner. Gmail acepta hasta 25 MB: si pesa más, solo avisa. */
-async function enviarCopiaPorCorreo(archivo) {
-    const para = process.env.COPIAS_CORREO || process.env.SMTP_USUARIO;
-    if (!para || !correoListo()) return;
-    try {
-        const zip = require('zlib').gzipSync(fs.readFileSync(archivo));
-        const nombre = path.basename(archivo) + '.gz';
-        const mb = (zip.length / 1024 / 1024).toFixed(1);
-        if (zip.length > 18 * 1024 * 1024)
-            await enviarCorreo(para, `💾 Copia de AsunaChat (${mb} MB, muy grande para el correo)`,
-                `La copia de hoy pesa ${mb} MB comprimida y no cabe en un correo.\nDescárgala desde la app: panel 👑 › Copias de seguridad.`);
-        else
-            await enviarCorreo(para, `💾 Copia de AsunaChat ${path.basename(archivo).slice(10, 20)}`,
-                `Copia de seguridad de AsunaChat (todas las cuentas y mensajes), ${mb} MB.\n\nGuárdala: si el servidor se daña, con este archivo se recupera todo.\nPara usarla: descomprime el .gz y renómbralo a asunachat.db dentro de la carpeta de datos.`,
-                { nombre, datos: zip });
-        console.log('📧 Copia enviada al correo');
-    } catch (e) { console.error('📧 No se pudo enviar la copia al correo:', e.message); }
-}
-if (!process.env.SIN_COPIAS) { setTimeout(hacerCopia, 60_000).unref(); setInterval(hacerCopia, 60 * 60 * 1000).unref(); }
-// El owner ve las copias que hay (y puede descargar la más nueva desde el panel 👑)
-ruta('GET', '/api/owner/copias', ({ yo }) => {
-    soloOwner(yo);
-    const lista = fs.existsSync(COPIAS) ? fs.readdirSync(COPIAS).filter(f => f.endsWith('.db')).sort().reverse()
-        .map(f => ({ nombre: f, tam: fs.statSync(path.join(COPIAS, f)).size })) : [];
-    return { copias: lista };
-});
-ruta('POST', '/api/owner/copias', ({ yo }) => { soloOwner(yo); const f = hacerCopia(); if (!f) falla(500, 'No se pudo hacer la copia'); return { ok: true, nombre: path.basename(f) }; });
-
 ruta('GET', '/api/chats/(\\d+)/mensajes', ({ yo, params, url }) => {
     const chat = chatDe(params, yo);
     const antes = parseInt(url.searchParams.get('antes'), 10) || 0;
@@ -1724,6 +1678,7 @@ ruta('POST', '/api/estados', ({ yo, cuerpo }) => {
     const foto = cuerpo.foto ? guardarFoto(cuerpo.foto) : null;
     const video=cuerpo.video_subida ? tomarSubida(cuerpo.video_subida,yo,'archivo').url : null;
     const r = q('INSERT INTO estados (usuario_id, foto, texto, color, creado, musica, video) VALUES (?,?,?,?,?,?,?)').run(yo.id, foto, t, color, ahora(), musica,video);
+    programarLimpieza();
     for (const uid of contactosDe(yo.id)) avisar(uid, { tipo: 'estado', usuario: yo.id });
     return { id: Number(r.lastInsertRowid) };
 });
@@ -1843,6 +1798,7 @@ ruta('POST', '/api/instantaneas', ({ yo, cuerpo }) => {
     const foto = video ? '' : cuerpo.foto_subida ? tomarSubida(cuerpo.foto_subida, yo, 'foto').url : guardarFoto(cuerpo.foto);
     const audiencia = cuerpo.audiencia === 'contactos' ? 'contactos' : 'amigos';
     const r = q('INSERT INTO instantaneas (usuario_id, foto, texto, creado, audiencia, video) VALUES (?,?,?,?,?,?)').run(yo.id, foto, String(cuerpo.texto ?? '').trim().slice(0, 80) || null, ahora(), audiencia, video);
+    programarLimpieza();
     const nueva = q('SELECT * FROM instantaneas WHERE id = ?').get(r.lastInsertRowid);
     for (const uid of contactosDe(yo.id)) if (puedeVerInst(nueva, uid)) avisar(uid, { tipo: 'instantanea', de: yo.id });
     return { instantanea: instParaApp(q('SELECT * FROM instantaneas WHERE id = ?').get(r.lastInsertRowid)) };
@@ -1884,13 +1840,27 @@ ruta('POST', '/api/instantaneas/(\\d+)/borrar', ({ yo, params }) => {
     return { ok: true };
 });
 
-// Cada hora se borran los estados de más de 24 h (y sus fotos)
-setInterval(() => {
-    for (const e of q('SELECT * FROM estados WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM estados WHERE id = ?').run(e.id); limpiarInst(e); }
-    for (const u of q('SELECT id, instantanea FROM usuarios WHERE instantanea IS NOT NULL AND instantanea_creado < ?').all(ahora() - DIA)) {
+// 🗑️ Los estados, instantáneas y sus fotos/videos se borran del servidor a las 24 h exactas.
+// Se programa un reloj para el próximo que vence (y uno de respaldo cada minuto), así no quedan archivos de más.
+let relojLimpieza = null;
+function limpiarVencidos() {
+    const limite = ahora() - DIA;
+    for (const e of q('SELECT * FROM estados WHERE creado <= ?').all(limite)) { q('DELETE FROM estados WHERE id = ?').run(e.id); limpiarInst(e); }
+    for (const u of q('SELECT id, instantanea FROM usuarios WHERE instantanea IS NOT NULL AND instantanea_creado <= ?').all(limite)) {
         q('UPDATE usuarios SET instantanea = NULL WHERE id = ?').run(u.id); borrarFoto(u.instantanea); }
-    for (const i of q('SELECT * FROM instantaneas WHERE creado < ?').all(ahora() - DIA)) { q('DELETE FROM instantaneas WHERE id = ?').run(i.id); limpiarInst(i); }
-}, 60 * 60 * 1000).unref();
+    for (const i of q('SELECT * FROM instantaneas WHERE creado <= ?').all(limite)) { q('DELETE FROM instantaneas WHERE id = ?').run(i.id); limpiarInst(i); }
+    programarLimpieza();
+}
+function programarLimpieza() {
+    clearTimeout(relojLimpieza);
+    const proximo = Math.min(q('SELECT MIN(creado) m FROM estados').get().m ?? Infinity,
+        q('SELECT MIN(creado) m FROM instantaneas').get().m ?? Infinity);
+    if (proximo === Infinity) return;
+    relojLimpieza = setTimeout(limpiarVencidos, Math.max(0, Math.min(proximo + DIA - ahora() + 50, 2 ** 31 - 1)));
+    relojLimpieza.unref();
+}
+limpiarVencidos();
+setInterval(limpiarVencidos, 60 * 1000).unref();
 
 // ---------- 🌐 Servidor HTTP ----------
 function responder(res, codigo, datos) {
@@ -2029,16 +1999,6 @@ const servidor = http.createServer(async (req, res) => {
         if (req.method === 'GET' && url.pathname === '/descargar') {
             res.writeHead(302, { Location: 'https://github.com/johandavidperez33-cmd/asunachat/releases/download/apk/asunachat.apk' });
             return res.end();
-        }
-        // 💾 El owner descarga una copia de la base de datos
-        const copia = url.pathname.match(/^\/api\/owner\/copias\/(asunachat-\d{4}-\d{2}-\d{2}\.db)$/);
-        if (req.method === 'GET' && copia) {
-            const yo = usuarioDelToken(token);
-            if (!yo || !esCreador(yo.id)) return responder(res, 403, { error: 'Solo el owner' });
-            const archivo = path.join(COPIAS, copia[1]);
-            if (!fs.existsSync(archivo)) return responder(res, 404, { error: 'No existe' });
-            res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': fs.statSync(archivo).size, 'Content-Disposition': `attachment; filename="${copia[1]}"` });
-            return fs.createReadStream(archivo).pipe(res);
         }
         if (req.method === 'POST' && url.pathname === '/api/subir') {
             const yo = usuarioDelToken(token);
