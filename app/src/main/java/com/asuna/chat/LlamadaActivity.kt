@@ -165,8 +165,17 @@ class LlamadaActivity : Activity() {
         })
         raiz.setOnTouchListener { _, e -> pellizco.onTouchEvent(e); true }
         raiz.addView(lupa, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-        raiz.addView(cerca, FrameLayout.LayoutParams(Ui.dp(this, 110), Ui.dp(this, 160), Gravity.TOP or Gravity.END).apply {
-            topMargin = Ui.dp(this@LlamadaActivity, 50); rightMargin = Ui.dp(this@LlamadaActivity, 16) })
+        // 🪟 Mi cámara en una ventanita redondeada con borde y sombra
+        val marcoCerca = FrameLayout(this).apply {
+            background = Ui.fondo(0xFF000000.toInt(), Ui.dp(context, 20).toFloat()); elevation = Ui.dp(context, 8).toFloat()
+            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND; clipToOutline = true
+            foreground = Ui.fondo(0, Ui.dp(context, 20).toFloat()).apply { setStroke(Ui.dp(context, 2), 0xCCFFFFFF.toInt()) }
+            visibility = View.GONE
+        }
+        marcoCerca.addView(cerca, FrameLayout.LayoutParams(-1, -1))
+        raiz.addView(marcoCerca, FrameLayout.LayoutParams(Ui.dp(this, 104), Ui.dp(this, 150), Gravity.TOP or Gravity.END).apply {
+            topMargin = Ui.dp(this@LlamadaActivity, 104); rightMargin = Ui.dp(this@LlamadaActivity, 16) })
+        cercaMarco = marcoCerca
         cara = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, Ui.dp(context, 110), 0, 0)
             addView(Ui.avatar(context, 120, otro.optString("nombre", "?"), otro.optString("foto").ifEmpty { null }.takeIf { !otro.isNull("foto") }))
@@ -178,12 +187,18 @@ class LlamadaActivity : Activity() {
         tiempo = Ui.texto(this, "", 15f, Color.WHITE, true).apply { gravity = Gravity.CENTER }
         info.addView(estado); info.addView(tiempo)
         raiz.addView(info, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = Ui.dp(this@LlamadaActivity, 360) })
-        botones = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity = Gravity.CENTER; background=Ui.fondo(0xDD141414.toInt(),Ui.dp(context,24).toFloat()); setPadding(Ui.dp(context, 12), Ui.dp(context,12), Ui.dp(context, 12), Ui.dp(context, 24)) }
-        raiz.addView(botones, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        // Degradado arriba para que se lea el nombre sobre el video
+        raiz.addView(View(this).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xAA000000.toInt(), 0)) },
+            FrameLayout.LayoutParams(-1, Ui.dp(this, 150), Gravity.TOP))
+        botones = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        raiz.addView(botones, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@LlamadaActivity, 22) })
+        // ✨ HD y 🎨 filtros: botoncitos arriba a la derecha
+        chips = LinearLayout(this).apply { visibility = View.GONE }
+        raiz.addView(chips, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { topMargin = Ui.dp(this@LlamadaActivity, 46); rightMargin = Ui.dp(this@LlamadaActivity, 14) })
         // 🎨 Tira de filtros (como WhatsApp): aparece encima de los botones
         tiraFiltros = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; visibility = View.GONE; clipToPadding = false
             setPadding(Ui.dp(context, 10), 0, Ui.dp(context, 10), 0) }
-        raiz.addView(tiraFiltros, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@LlamadaActivity, 290) })
+        raiz.addView(tiraFiltros, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@LlamadaActivity, 100) })
         setContentView(raiz)
     }
 
@@ -198,7 +213,20 @@ class LlamadaActivity : Activity() {
         col.addView(Ui.texto(this, texto, 12f, 0xFFDDDDDD.toInt()).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 6), 0, 0) })
         return col
     }
-    private fun pintarBoton(v: View, activo: Boolean) = ((v as FrameLayout).apply { background = Ui.fondo(if (activo) Color.WHITE else 0x33FFFFFF, Ui.dp(context, 24).toFloat()) }
+    private lateinit var chips: LinearLayout
+    private var cercaMarco: View? = null
+    /** Botón redondo solo con ícono, para la barra flotante. */
+    private fun redondo(icono: Int, fondo: Int, tinta: Int = Color.WHITE, tam: Int = 46, desc: String, hacer: (View) -> Unit) = FrameLayout(this).apply {
+        contentDescription = desc
+        background = Ui.fondo(fondo, Ui.dp(context, tam / 2).toFloat())
+        addView(Ui.icono(context, icono, tinta, 22), FrameLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22), Gravity.CENTER))
+        setOnClickListener { hacer(this) }
+    }
+    private fun chip(t: String, hacer: () -> Unit) = Ui.texto(this, t, 12f, Color.WHITE, true).apply {
+        gravity = Gravity.CENTER; background = Ui.fondo(0x88000000.toInt(), Ui.dp(context, 15).toFloat()).apply { setStroke(1, 0x33FFFFFF) }
+        setPadding(Ui.dp(context, 12), Ui.dp(context, 6), Ui.dp(context, 12), Ui.dp(context, 6)); setOnClickListener { hacer() }
+    }
+    private fun pintarBoton(v: View, activo: Boolean) = ((v as FrameLayout).apply { background = Ui.fondo(if (activo) Color.WHITE else 0x33FFFFFF, Ui.dp(context, 23).toFloat()) }
         .getChildAt(0) as android.widget.ImageView).setColorFilter(if (activo) Ui.NEGRO else Color.WHITE)
 
     private fun ponerBotonesEntrante() {
@@ -212,29 +240,28 @@ class LlamadaActivity : Activity() {
 
     private fun ponerBotonesEnLlamada() {
         botones.removeAllViews()
-        val fila=LinearLayout(this).apply { gravity=Gravity.CENTER }
-        botones.addView(fila,LinearLayout.LayoutParams(-1,-2))
+        // 💊 Barra flotante y delgada con solo íconos (ocupa poco espacio)
+        val fila = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.fondo(0xCC1C1C20.toInt(), Ui.dp(context, 30).toFloat()); elevation = Ui.dp(context, 10).toFloat()
+            setPadding(Ui.dp(context, 8), Ui.dp(context, 7), Ui.dp(context, 8), Ui.dp(context, 7))
+        }
+        botones.addView(fila, LinearLayout.LayoutParams(-2, -2))
+        val lp = { LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)).apply { setMargins(Ui.dp(this@LlamadaActivity, 5), 0, Ui.dp(this@LlamadaActivity, 5), 0) } }
         altavoz = video
-        fila.addView(boton(R.drawable.ic_sonido, "Altavoz", if (altavoz) Color.WHITE else 0x33FFFFFF, if (altavoz) Ui.NEGRO else Color.WHITE) { v ->
-            altavoz = !altavoz; ponerAltavoz(altavoz); pintarBoton(v, altavoz) }, LinearLayout.LayoutParams(0, -2, 1f))
-        fila.addView(boton(R.drawable.ic_mic, "Silenciar", 0x33FFFFFF) { v ->
-            mudo = !mudo; pistaAudio?.setEnabled(!mudo); pintarBoton(v, mudo) }, LinearLayout.LayoutParams(0, -2, 1f))
+        fila.addView(redondo(R.drawable.ic_mic, 0x33FFFFFF, desc = "Silenciar") { v -> mudo = !mudo; pistaAudio?.setEnabled(!mudo); pintarBoton(v, mudo) }, lp())
+        fila.addView(redondo(R.drawable.ic_sonido, if (altavoz) Color.WHITE else 0x33FFFFFF, if (altavoz) Ui.NEGRO else Color.WHITE, desc = "Altavoz") { v ->
+            altavoz = !altavoz; ponerAltavoz(altavoz); pintarBoton(v, altavoz) }, lp())
         if (video) {
-            fila.addView(boton(R.drawable.ic_video, "Cámara", 0x33FFFFFF) { v ->
-                camaraApagada = !camaraApagada; pistaVideo?.setEnabled(!camaraApagada); cerca.visibility = if (camaraApagada) View.INVISIBLE else View.VISIBLE
-                pintarBoton(v, camaraApagada) }, LinearLayout.LayoutParams(0, -2, 1f))
-
-            fila.addView(boton(R.drawable.ic_girar, "Girar", 0x33FFFFFF) {
-                camara?.switchCamera(null); frontal = !frontal; ponerVistas() }, LinearLayout.LayoutParams(0, -2, 1f))
+            fila.addView(redondo(R.drawable.ic_video, 0x33FFFFFF, desc = "Cámara") { v ->
+                camaraApagada = !camaraApagada; pistaVideo?.setEnabled(!camaraApagada); cercaMarco?.visibility = if (camaraApagada) View.INVISIBLE else View.VISIBLE
+                pintarBoton(v, camaraApagada) }, lp())
+            fila.addView(redondo(R.drawable.ic_girar, 0x33FFFFFF, desc = "Girar") { camara?.switchCamera(null); frontal = !frontal; ponerVistas() }, lp())
+            chips.removeAllViews(); chips.visibility = View.VISIBLE
+            calidadBoton = chip("✨ HD") { elegirCalidad() }
+            chips.addView(calidadBoton); chips.addView(chip("🎨") { elegirFiltro() }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = Ui.dp(this@LlamadaActivity, 6) })
         }
-        if(video) {
-            val opciones=LinearLayout(this).apply { gravity=Gravity.CENTER; setPadding(0,Ui.dp(context,10),0,0) }
-            calidadBoton=Ui.texto(this,"Calidad · HD / 4K  ›",14f,Ui.NEGRO,true).apply { gravity=Gravity.CENTER; background=Ui.fondo(Ui.ROSA,Ui.dp(context,16).toFloat()); setPadding(8,12,8,12); setOnClickListener { elegirCalidad() } }
-            opciones.addView(calidadBoton,LinearLayout.LayoutParams(0,Ui.dp(this,44),1f))
-            opciones.addView(Ui.texto(this,"Filtros",14f,Ui.TEXTO,true).apply { gravity=Gravity.CENTER; setOnClickListener { elegirFiltro() } },LinearLayout.LayoutParams(0,Ui.dp(this,44),1f))
-            botones.addView(opciones,LinearLayout.LayoutParams(-1,-2))
-        }
-        botones.addView(boton(R.drawable.ic_llamada, "Colgar", 0xFFFF3B30.toInt(),tam=56) { colgar() }, LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(this@LlamadaActivity,10) })
+        fila.addView(redondo(R.drawable.ic_llamada, 0xFFFF3B5C.toInt(), tam = 52, desc = "Colgar") { colgar() }, LinearLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 52)).apply { leftMargin = Ui.dp(this@LlamadaActivity, 5) })
     }
 
     // ---------- 🎨 Filtros de cámara ----------
@@ -353,7 +380,8 @@ class LlamadaActivity : Activity() {
         // En la ventanita solo se ve el video de la otra persona: sin botones ni textos
         val v = if (enVentana) View.GONE else View.VISIBLE
         botones.visibility = v; estado.visibility = v; tiempo.visibility = v
-        if (!camaraApagada) cerca.visibility = v
+        if (!camaraApagada) cercaMarco?.visibility = v
+        if (video) chips.visibility = v
     }
     /** Al conectar se avisa a Android que esta pantalla puede pasar sola a ventanita (Android 12+). */
     private fun activarVentanita() { if (Build.VERSION.SDK_INT >= 31 && puedeVentanita()) try { setPictureInPictureParams(paramsVentanita()) } catch (_: Exception) { } }
@@ -429,7 +457,12 @@ class LlamadaActivity : Activity() {
                 }
             } }
             override fun onAddTrack(r: RtpReceiver, s: Array<out MediaStream>) {
-                (r.track() as? VideoTrack)?.let { t -> runOnUiThread { pistaRemota = t; ponerVistas(); lejos.visibility = View.VISIBLE; cara.visibility = View.GONE } }
+                (r.track() as? VideoTrack)?.let { t -> runOnUiThread { pistaRemota = t; ponerVistas(); lejos.visibility = View.VISIBLE; cara.visibility = View.GONE
+                    // Con video: nombre y tiempo arriba a la izquierda, sobre el degradado
+                    (estado.parent as? View)?.let { info -> (info as LinearLayout).gravity = Gravity.START
+                        info.layoutParams = (info.layoutParams as FrameLayout.LayoutParams).apply { topMargin = Ui.dp(this@LlamadaActivity, 46); leftMargin = Ui.dp(this@LlamadaActivity, 20) }
+                        if (info.findViewWithTag<View>("nombre") == null) info.addView(Ui.texto(this@LlamadaActivity, otro.optString("nombre"), 19f, Color.WHITE, true).apply { tag = "nombre" }, 0) }
+                    estado.gravity = Gravity.START; tiempo.gravity = Gravity.START } }
             }
             override fun onSignalingChange(s: PeerConnection.SignalingState) {}
             override fun onIceConnectionReceivingChange(b: Boolean) {}
@@ -464,7 +497,7 @@ class LlamadaActivity : Activity() {
                     p.encodings.forEach { it.maxBitrateBps = 6_000_000; it.minBitrateBps = 600_000; it.maxFramerate = 30 }
                     p.degradationPreference = org.webrtc.RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
                     e.parameters = p } } catch (_: Exception) { }
-                cerca.visibility = View.VISIBLE
+                cerca.visibility = View.VISIBLE; cercaMarco?.visibility = View.VISIBLE
             }
         }
     }
