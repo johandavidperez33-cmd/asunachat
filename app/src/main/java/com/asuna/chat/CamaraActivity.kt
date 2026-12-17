@@ -402,14 +402,14 @@ class CamaraActivity : ComponentActivity() {
         boton.animate().scaleX(0.85f).scaleY(0.85f).setDuration(90).withEndAction { boton.animate().scaleX(1f).scaleY(1f).setDuration(120).start() }.start()
         visor.animate().alpha(0.2f).setDuration(60).withEndAction { visor.animate().alpha(1f).setDuration(160).start() }.start()
         val f = File(File(cacheDir, "adjuntos").apply { mkdirs() }, "foto_${System.currentTimeMillis()}.jpg")
-        // Sin modo espejo: la foto sale como la ven los demás
-        c.takePicture(ImageCapture.OutputFileOptions.Builder(f).setMetadata(ImageCapture.Metadata().apply { isReversedHorizontal = false }).build(), ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
+        // Cámara frontal: la foto sale igual a como se ve en la pantalla (como espejo, a pedido del dueño)
+        c.takePicture(ImageCapture.OutputFileOptions.Builder(f).setMetadata(ImageCapture.Metadata().apply { isReversedHorizontal = !trasera }).build(), ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(o: ImageCapture.OutputFileResults) {
                 if (retrato && !bokehNativo) {
                     Ui.aviso(this@CamaraActivity, "🌸 Aplicando retrato…")
                     Thread { try { Retrato.aplicar(f) } catch (_: Exception) { }
                         runOnUiThread { val uri = FileProvider.getUriForFile(this@CamaraActivity, "$packageName.archivos", f)
-                            setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish() } }.start()
+                            setResult(RESULT_OK, Intent().setData(uri).putExtra("4k", true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish() } }.start()
                     return
                 }
                 val uri = FileProvider.getUriForFile(this@CamaraActivity, "$packageName.archivos", f)

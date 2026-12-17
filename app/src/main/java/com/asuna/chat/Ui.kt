@@ -345,8 +345,7 @@ object Ui {
             val esc = minOf(1f, lado.toFloat() / maxOf(it.width, it.height))
             var final = if (esc < 1f) Bitmap.createScaledBitmap(it, (it.width * esc).toInt(), (it.height * esc).toInt(), true) else it
             val giro = try { c.contentResolver.openInputStream(uri)?.use { s -> android.media.ExifInterface(s).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) } ?: 1 } catch (_: Exception) { 1 }
-            val grados = when (giro) { 6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f }
-            if (grados != 0f) final = Bitmap.createBitmap(final, 0, 0, final.width, final.height, android.graphics.Matrix().apply { postRotate(grados) }, true)
+            final = Imagenes.enderezar(final, giro)
             val out = ByteArrayOutputStream(); final.compress(Bitmap.CompressFormat.JPEG, if (lado >= 1200) 93 else 82, out)
             Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         }
@@ -403,5 +402,17 @@ object Imagenes {
         cache.get(clave)?.let { iv.setImageBitmap(it); return }
         iv.setImageDrawable(null)
         cargar(foto, ladoMax) { bmp -> if (bmp != null && iv.tag == clave) iv.setImageBitmap(bmp) }
+    }
+
+    /** Aplica la orientación EXIF completa (giros y espejo de la cámara frontal) a los píxeles. */
+    fun enderezar(b: Bitmap, exif: Int): Bitmap {
+        val m = android.graphics.Matrix()
+        when (exif) {
+            2 -> m.postScale(-1f, 1f); 3 -> m.postRotate(180f); 4 -> m.postScale(1f, -1f)
+            5 -> { m.postRotate(90f); m.postScale(-1f, 1f) }; 6 -> m.postRotate(90f)
+            7 -> { m.postRotate(270f); m.postScale(-1f, 1f) }; 8 -> m.postRotate(270f)
+            else -> return b
+        }
+        return Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
     }
 }
