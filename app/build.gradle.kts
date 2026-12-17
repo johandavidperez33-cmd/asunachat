@@ -30,6 +30,12 @@ android {
         }
     }
 
+    // 🗜️ Las librerías nativas (llamadas, traductor…) van comprimidas dentro del APK: el archivo pesa mucho menos.
+    //    Android las descomprime solo al instalar.
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
+
     // Firma fija (guardada en firma/asunachat.jks): cada versión nueva se instala encima de la anterior
     signingConfigs {
         create("fija") {
