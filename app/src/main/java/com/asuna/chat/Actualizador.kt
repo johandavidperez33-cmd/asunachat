@@ -237,6 +237,20 @@ object Actualizador {
 
     private class MasNueva : Exception("hay una versión más nueva")
 
+    /** 📲 Instalar con la ventana normal de Android (la misma de abrir un APK a mano). */
+    fun instalarConAndroid(c: android.content.Context): Boolean = try {
+        val f = archivoPendiente(c)
+        val dir = File(c.cacheDir, "actualizacion").apply { mkdirs() }
+        val copia = File(dir, "asunachat.apk")
+        f.copyTo(copia, overwrite = true)
+        val uri = FileProvider.getUriForFile(c, c.packageName + ".archivos", copia)
+        @Suppress("DEPRECATION")
+        val ver = Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        val vista = Api.actividadVisible()
+        if (vista != null) vista.startActivity(ver) else avisarLista(c, ver)
+        true
+    } catch (e: Exception) { anotar(c, "No se pudo abrir el instalador: ${e.message}"); false }
+
     /** 🔓 Sin el permiso "Instalar apps desconocidas" la app nunca puede actualizarse sola: se pide (cada 3 días como máximo). */
     private fun pedirPermisoUnaVez(act: Activity) {
         if (Build.VERSION.SDK_INT < 26 || act.packageManager.canRequestPackageInstalls()) return
@@ -422,7 +436,12 @@ class InstaladorReceiver : android.content.BroadcastReceiver() {
                 else Actualizador.avisarLista(c, confirmar)
             }
             android.content.pm.PackageInstaller.STATUS_SUCCESS -> Actualizador.anotar(c, "Instalada")
-            else -> { Actualizador.anotar(c, "Falló la instalación: " + (i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "")); if (i.getBooleanExtra("automatica", false)) Actualizador.avisarLista(c) else Toast.makeText(c, "No se pudo instalar: " + (i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""), Toast.LENGTH_LONG).show() }
+            else -> {
+                val msg = i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
+                // 🛡️ VERIFICATION_FAILURE: Play Protect no dejó instalar por la vía rápida (pasa en TCL y otros).
+                //    Se abre el instalador normal de Android, que sí deja "Instalar de todos modos".
+                if (msg.contains("VERIFICATION", true) && Actualizador.instalarConAndroid(c)) { Actualizador.anotar(c, "Play Protect bloqueó: se abre el instalador de Android"); return }
+                Actualizador.anotar(c, "Falló la instalación: $msg"); if (i.getBooleanExtra("automatica", false)) Actualizador.avisarLista(c) else Toast.makeText(c, "No se pudo instalar: " + (i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""), Toast.LENGTH_LONG).show() }
         }
     }
 }
