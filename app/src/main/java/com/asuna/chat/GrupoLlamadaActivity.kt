@@ -55,28 +55,38 @@ class GrupoLlamadaActivity : Activity() {
         Notificaciones.quitarLlamadaGrupo(this, chat)
         video = intent.getBooleanExtra("video",false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(Ui.PANEL2,Ui.FONDO,Ui.PANEL)); setPadding(Ui.dp(context,20),Ui.dp(context,28),Ui.dp(context,20),Ui.dp(context,16)) }
-        status = TextView(this).apply { text = "Conectando al grupo…"; textSize = 20f; setTextColor(-1); gravity = Gravity.CENTER }
-        root.addView(TextView(this).apply { text=if(video) "Videollamada grupal" else "Llamada grupal"; textSize=24f; setTextColor(Ui.TEXTO); gravity=Gravity.CENTER; setTypeface(null,android.graphics.Typeface.BOLD) })
-        root.addView(status)
-        people=TextView(this).apply { text="◉"; textSize=72f; gravity=Gravity.CENTER; setTextColor(Ui.TEXTO); setPadding(0,32,0,24) }
-        if(!video) root.addView(people)
-        quality=TextView(this).apply { text="Calidad de vídeo · HD / 4K  ›"; background=Ui.fondo(Ui.PANEL2,Ui.dp(context,16).toFloat()); gravity=Gravity.CENTER; setTextColor(Ui.GRIS); setPadding(0,8,0,16) }
-        
+        // 🎥 Diseño moderno: video a pantalla completa, título arriba y barra flotante delgada abajo
+        val root = android.widget.FrameLayout(this).apply { setBackgroundColor(0xFF0E0E12.toInt()) }
         grid = android.widget.FrameLayout(this)
-        root.addView(grid,LinearLayout.LayoutParams(-1,0,1f))
+        root.addView(grid, android.widget.FrameLayout.LayoutParams(-1,-1))
         grid.addOnLayoutChangeListener { _,l,t,r,b,ol,ot,orr,ob -> if(r-l!=orr-ol || b-t!=ob-ot) acomodar() }
-        val controls = LinearLayout(this).apply { gravity = Gravity.CENTER; background=Ui.fondo(Ui.PANEL,Ui.dp(context,24).toFloat()); setPadding(0,Ui.dp(context,12),0,Ui.dp(context,12)) }
-        fun button(label: String, icon: Int, tint: Int = Ui.PANEL2, action: (View)->Unit) {
-            val col = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER }
+        people=TextView(this).apply { text="👥"; textSize=64f; gravity=Gravity.CENTER; setTextColor(Ui.TEXTO) }
+        root.addView(people, android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.CENTER))
+        root.addView(View(this).apply { background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(0xAA000000.toInt(),0)) },
+            android.widget.FrameLayout.LayoutParams(-1,Ui.dp(this,140),Gravity.TOP))
+        val cabeza = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(Ui.dp(context,20),Ui.dp(context,44),Ui.dp(context,20),0) }
+        cabeza.addView(TextView(this).apply { text=intent.getStringExtra("nombre") ?: (if(video) "Videollamada grupal" else "Llamada grupal"); textSize=19f; setTextColor(-1); setTypeface(null,android.graphics.Typeface.BOLD) })
+        status = TextView(this).apply { text = "Conectando al grupo…"; textSize = 13f; setTextColor(0xDDFFFFFF.toInt()) }
+        cabeza.addView(status)
+        root.addView(cabeza, android.widget.FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
+        quality=TextView(this)
+        if(video) {
+            fun chip(t:String, hacer:()->Unit) = Ui.texto(this,t,12f,-1,true).apply { gravity=Gravity.CENTER; background=Ui.fondo(0x88000000.toInt(),Ui.dp(context,15).toFloat()).apply { setStroke(1,0x33FFFFFF) }
+                setPadding(Ui.dp(context,12),Ui.dp(context,6),Ui.dp(context,12),Ui.dp(context,6)); setOnClickListener { hacer() } }
+            val chips=LinearLayout(this)
+            quality=chip("✨ HD") { CalidadLlamada.elegir(this,captureHeight) { h -> cambiarCalidad(if(h==2160) 3840 else if(h==1080) 1920 else 1280,h) } }
+            chips.addView(quality); chips.addView(chip("🎨") { elegirFiltro() },LinearLayout.LayoutParams(-2,-2).apply { leftMargin=Ui.dp(this@GrupoLlamadaActivity,6) })
+            root.addView(chips, android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply { topMargin=Ui.dp(this@GrupoLlamadaActivity,46); rightMargin=Ui.dp(this@GrupoLlamadaActivity,14) })
+        }
+        val controls = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; background=Ui.fondo(0xCC1C1C20.toInt(),Ui.dp(context,30).toFloat()); elevation=Ui.dp(context,10).toFloat()
+            setPadding(Ui.dp(context,8),Ui.dp(context,7),Ui.dp(context,8),Ui.dp(context,7)) }
+        fun button(label: String, icon: Int, tint: Int = 0x33FFFFFF, tam: Int = 46, action: (View)->Unit) {
             val circle = android.widget.FrameLayout(this).apply {
-                background=Ui.fondo(tint,Ui.dp(context,28).toFloat())
-                addView(Ui.icono(context,icon,-1,24),android.widget.FrameLayout.LayoutParams(Ui.dp(context,24),Ui.dp(context,24),Gravity.CENTER))
+                contentDescription=label; background=Ui.fondo(tint,Ui.dp(context,tam/2).toFloat())
+                addView(Ui.icono(context,icon,-1,22),android.widget.FrameLayout.LayoutParams(Ui.dp(context,22),Ui.dp(context,22),Gravity.CENTER))
                 setOnClickListener { action(this) }
             }
-            col.addView(circle,LinearLayout.LayoutParams(Ui.dp(this,52),Ui.dp(this,52)))
-            col.addView(TextView(this).apply { text=label; textSize=11f; setTextColor(-1); gravity=Gravity.CENTER; setPadding(0,8,0,0) })
-            controls.addView(col,LinearLayout.LayoutParams(0,-2,1f))
+            controls.addView(circle,LinearLayout.LayoutParams(Ui.dp(this,tam),Ui.dp(this,tam)).apply { setMargins(Ui.dp(this@GrupoLlamadaActivity,5),0,Ui.dp(this@GrupoLlamadaActivity,5),0) })
         }
         button("Micrófono",R.drawable.ic_mic) { v -> audioTrack?.let { it.setEnabled(!it.enabled()); v.alpha=if(it.enabled()) 1f else 0.45f } }
         button("Altavoz",R.drawable.ic_sonido) { v -> audio.isSpeakerphoneOn=!audio.isSpeakerphoneOn; v.alpha=if(audio.isSpeakerphoneOn) 1f else 0.55f }
@@ -84,18 +94,9 @@ class GrupoLlamadaActivity : Activity() {
             button("Cámara",R.drawable.ic_video) { v -> videoTrack?.let { it.setEnabled(!it.enabled()); v.alpha=if(it.enabled()) 1f else 0.45f } }
             button("Girar",R.drawable.ic_girar) { camera?.switchCamera(null); frontal=!frontal; tiles[Api.miId]?.setMirror(frontal) }
         }
-        root.addView(controls)
-        if(video) {
-            val opciones=LinearLayout(this).apply { gravity=Gravity.CENTER }
-            quality.setTextColor(Ui.NEGRO); quality.background=Ui.fondo(Ui.ROSA,Ui.dp(this,16).toFloat()); quality.setPadding(0,0,0,0)
-            opciones.addView(quality,LinearLayout.LayoutParams(0,Ui.dp(this,44),1f))
-            opciones.addView(Ui.texto(this,"Filtros",14f,Ui.TEXTO,true).apply { gravity=Gravity.CENTER; setOnClickListener { elegirFiltro() } },LinearLayout.LayoutParams(0,Ui.dp(this,44),1f))
-            root.addView(opciones)
-        }
-        val hang=LinearLayout(this).apply { gravity=Gravity.CENTER; setPadding(0,8,0,16) }
-        hang.addView(Ui.icono(this,R.drawable.ic_llamada,-1,30).apply { background=Ui.fondo(Ui.ROJO,Ui.dp(this@GrupoLlamadaActivity,32).toFloat()); setPadding(18,18,18,18); contentDescription="Colgar"; setOnClickListener { finish() } },LinearLayout.LayoutParams(Ui.dp(this,64),Ui.dp(this,64)))
-        root.addView(hang); setContentView(root)
-        quality.setOnClickListener { if(video) CalidadLlamada.elegir(this,captureHeight) { h -> cambiarCalidad(if(h==2160) 3840 else if(h==1080) 1920 else 1280,h) } }
+        button("Colgar",R.drawable.ic_llamada,0xFFFF3B5C.toInt(),52) { finish() }
+        root.addView(controls, android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin=Ui.dp(this@GrupoLlamadaActivity,22) })
+        setContentView(root)
         Eventos.escuchar(listener)
         val permissions = (if(video) listOf(Manifest.permission.RECORD_AUDIO,Manifest.permission.CAMERA) else listOf(Manifest.permission.RECORD_AUDIO)).filter { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }
         if(permissions.isEmpty()) join() else requestPermissions(permissions.toTypedArray(),91)
@@ -146,7 +147,7 @@ class GrupoLlamadaActivity : Activity() {
         val name=en.deviceNames.firstOrNull { en.isFrontFacing(it)==frontal } ?: en.deviceNames.firstOrNull() ?: return
         val formats=en.getSupportedFormats(name).orEmpty()
         val format=formats.filter { it.width<=w && it.height<=h }.maxByOrNull { it.width*it.height } ?: return
-        try { cam.changeCaptureFormat(format.width,format.height,30); captureWidth=format.width; captureHeight=format.height; quality.text="Captura solicitada: "+format.width+" × "+format.height } catch(_:Exception) { quality.text="Calidad no disponible" }
+        try { cam.changeCaptureFormat(format.width,format.height,30); captureWidth=format.width; captureHeight=format.height; quality.text="✨ "+format.height+"p" } catch(_:Exception) { Ui.aviso(this,"Calidad no disponible") }
     }
     private fun elegirFiltro() {
         val d=android.app.Dialog(this)
@@ -184,41 +185,58 @@ class GrupoLlamadaActivity : Activity() {
         d.window?.setLayout(-1,-2); d.window?.setGravity(Gravity.BOTTOM); d.window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
     }
 
+    /** 2 personas: la otra a pantalla completa y yo en ventanita · 3: una grande arriba y dos abajo · 4+: cuadrícula. */
     private fun acomodar() {
         val w=grid.width; val h=grid.height
         if(w<=0 || h<=0) return
         val ids=tiles.keys.sortedWith(compareBy<Int> { it==Api.miId }.thenBy { it })
         val n=ids.size
         if(n==0) return
-        val rows=when(n){1->1;2->1;3,4->2;else->(n+1)/2}
-        val gap=Ui.dp(this,3)
+        val gap=Ui.dp(this,4); val arriba=Ui.dp(this,96); val abajo=Ui.dp(this,92)
+        val altoUtil=h-arriba-abajo
         ids.forEachIndexed { i,id ->
             val local= id==Api.miId
-            val p=if(n==2 && local) android.widget.FrameLayout.LayoutParams(minOf(w/3,Ui.dp(this,110)),minOf(h/3,Ui.dp(this,160)),Gravity.TOP or Gravity.END).apply { topMargin=gap*3; rightMargin=gap*3 }
-            else if(n<=2) android.widget.FrameLayout.LayoutParams(w,h)
-            else {
-                val row=i/2; val count=if(row==rows-1 && n%2==1) 1 else 2
-                val cellW=w/count; val cellH=h/rows
-                android.widget.FrameLayout.LayoutParams(maxOf(1,cellW-gap*2),maxOf(1,cellH-gap*2)).apply { leftMargin=(i%2)*cellW+gap; topMargin=row*cellH+gap }
+            val marco=marcos[id] ?: return@forEachIndexed
+            val p = when {
+                n==1 -> android.widget.FrameLayout.LayoutParams(w,h)
+                n==2 && !local -> android.widget.FrameLayout.LayoutParams(w,h)
+                n==2 -> android.widget.FrameLayout.LayoutParams(Ui.dp(this,104),Ui.dp(this,150)).apply { leftMargin=w-Ui.dp(this@GrupoLlamadaActivity,120); topMargin=Ui.dp(this@GrupoLlamadaActivity,104) }
+                n==3 && i==0 -> android.widget.FrameLayout.LayoutParams(w-gap*4,altoUtil/2-gap*2).apply { leftMargin=gap*2; topMargin=arriba+gap }
+                n==3 -> android.widget.FrameLayout.LayoutParams(w/2-gap*3,altoUtil/2-gap*2).apply { leftMargin=if(i==1) gap*2 else w/2+gap; topMargin=arriba+altoUtil/2+gap }
+                else -> { val filas=(n+1)/2; val fila=i/2; val celH=altoUtil/filas
+                    android.widget.FrameLayout.LayoutParams(w/2-gap*3,celH-gap*2).apply { leftMargin=if(i%2==0) gap*2 else w/2+gap; topMargin=arriba+fila*celH+gap } }
             }
-            tiles[id]?.apply { layoutParams=p; setZOrderMediaOverlay(n==2 && local); if(n==2 && local) bringToFront() }
+            val ventanita = n==2 && local
+            val redondo = n>=3 || ventanita
+            marco.layoutParams=p
+            marco.background=Ui.fondo(0xFF1A1A1F.toInt(),Ui.dp(this,if(redondo) 20 else 0).toFloat())
+            marco.foreground=if(ventanita) Ui.fondo(0,Ui.dp(this,20).toFloat()).apply { setStroke(Ui.dp(this@GrupoLlamadaActivity,2),0xCCFFFFFF.toInt()) } else null
+            marco.elevation=if(ventanita) Ui.dp(this,8).toFloat() else 0f
+            tiles[id]?.apply { setZOrderMediaOverlay(ventanita); setScalingType(if(n<=2) RendererCommon.ScalingType.SCALE_ASPECT_FILL else RendererCommon.ScalingType.SCALE_ASPECT_FILL) }
+            if(ventanita) marco.bringToFront()
         }
     }
+    private val marcos = mutableMapOf<Int, android.widget.FrameLayout>()
     private fun tile(id:Int,t:VideoTrack) {
         removeTile(id)
-        val v=SurfaceViewRenderer(this).apply { init(egl!!.eglBaseContext,null); setMirror(id==Api.miId); setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT) }
-        grid.addView(v,android.widget.FrameLayout.LayoutParams(-1,-1))
+        val v=SurfaceViewRenderer(this).apply { init(egl!!.eglBaseContext,null); setMirror(id==Api.miId); setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL) }
+        // Cada video va dentro de un marco redondeado con su nombre
+        val marco=android.widget.FrameLayout(this).apply { outlineProvider=android.view.ViewOutlineProvider.BACKGROUND; clipToOutline=true }
+        marco.addView(v,android.widget.FrameLayout.LayoutParams(-1,-1))
+        if(id==Api.miId) marco.addView(Ui.texto(this,"Tú",11f,-1,true).apply { background=Ui.fondo(0x88000000.toInt(),Ui.dp(context,9).toFloat()); setPadding(Ui.dp(context,8),Ui.dp(context,2),Ui.dp(context,8),Ui.dp(context,2)) },
+            android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.START).apply { setMargins(Ui.dp(this@GrupoLlamadaActivity,8),0,0,Ui.dp(this@GrupoLlamadaActivity,8)) })
+        marcos[id]=marco
+        grid.addView(marco,android.widget.FrameLayout.LayoutParams(-1,-1))
         people.visibility=View.GONE
         tiles[id]=v; tracks[id]=t; t.addSink(v); acomodar()
     }
-    private fun removeTile(id:Int) { tiles.remove(id)?.let { v -> tracks.remove(id)?.removeSink(v); grid.removeView(v); v.release(); acomodar() } }
+    private fun removeTile(id:Int) { tiles.remove(id)?.let { v -> tracks.remove(id)?.removeSink(v); marcos.remove(id)?.let { grid.removeView(it) }; v.release(); acomodar() } }
     private fun sync(r:JSONObject) {
         val a=r.optJSONArray("participantes") ?: return
         val ids=(0 until a.length()).map { a.optInt(it) }.toSet()
         if(started==0L) started=android.os.SystemClock.elapsedRealtime()
         val seconds=(android.os.SystemClock.elapsedRealtime()-started)/1000
         status.text=ids.size.toString()+" participantes · "+String.format(java.util.Locale.US,"%02d:%02d",seconds/60,seconds%60)
-        if(!video) people.text="●  ".repeat(minOf(ids.size,4)).trim()
         tiles.keys.filter { it !in ids }.forEach { removeTile(it) }
         rtc?.sync(Api.miId,ids)
     }
