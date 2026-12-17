@@ -82,6 +82,7 @@ dependencies {
     implementation("androidx.camera:camera-view:1.3.4")
     implementation("androidx.camera:camera-video:1.3.4")
     implementation("androidx.camera:camera-extensions:1.3.4")
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
 }
 
 // Usar el mismo proxy y almacén de certificados que Gradle para las imágenes de prueba.

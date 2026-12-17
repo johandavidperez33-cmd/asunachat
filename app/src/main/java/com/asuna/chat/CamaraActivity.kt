@@ -65,7 +65,8 @@ class CamaraActivity : ComponentActivity() {
     private lateinit var etiquetaFoto: TextView
     private lateinit var etiquetaVideo: TextView
     private lateinit var etiquetaRetrato: TextView
-    private var retrato = false          // 🌸 Modo retrato (fondo borroso), si el celular lo trae
+    private var retrato = false          // 🌸 Modo retrato (fondo borroso)
+    private var bokehNativo = false      // true = lo hace la cámara del celular; false = lo hace AsunaChat al tomar la foto
     private val reloj = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
@@ -359,11 +360,11 @@ class CamaraActivity : ComponentActivity() {
             captura = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).setTargetAspectRatio(prop).setFlashMode(flash)
                 .setJpegQuality(100).build()
             var sel = if (trasera) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
+            bokehNativo = false
             if (retrato && !modoVideo) try {
                 // 🌸 Retrato: usa el desenfoque de fondo del propio celular (no todos lo traen)
                 val ext = androidx.camera.extensions.ExtensionsManager.getInstanceAsync(this, prov).get()
-                if (ext.isExtensionAvailable(sel, androidx.camera.extensions.ExtensionMode.BOKEH)) sel = ext.getExtensionEnabledCameraSelector(sel, androidx.camera.extensions.ExtensionMode.BOKEH)
-                else Ui.aviso(this, "Este celular no trae modo retrato en esta cámara: la foto sale normal")
+                if (ext.isExtensionAvailable(sel, androidx.camera.extensions.ExtensionMode.BOKEH)) { sel = ext.getExtensionEnabledCameraSelector(sel, androidx.camera.extensions.ExtensionMode.BOKEH); bokehNativo = true }
             } catch (_: Exception) { }
             try {
                 prov.unbindAll()
@@ -403,6 +404,13 @@ class CamaraActivity : ComponentActivity() {
         val f = File(File(cacheDir, "adjuntos").apply { mkdirs() }, "foto_${System.currentTimeMillis()}.jpg")
         c.takePicture(ImageCapture.OutputFileOptions.Builder(f).build(), ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(o: ImageCapture.OutputFileResults) {
+                if (retrato && !bokehNativo) {
+                    Ui.aviso(this@CamaraActivity, "🌸 Aplicando retrato…")
+                    Thread { try { Retrato.aplicar(f) } catch (_: Exception) { }
+                        runOnUiThread { val uri = FileProvider.getUriForFile(this@CamaraActivity, "$packageName.archivos", f)
+                            setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish() } }.start()
+                    return
+                }
                 val uri = FileProvider.getUriForFile(this@CamaraActivity, "$packageName.archivos", f)
                 setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish()
             }
