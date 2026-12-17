@@ -1169,10 +1169,13 @@ class MainActivity : Activity() {
         val animaciones = mutableListOf<android.animation.ValueAnimator>()
         if (musica != null) {
             val filaCancion = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            val eq = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
-            for (i in 0 until 3) { val v = View(this).apply { background = Ui.fondo(Color.WHITE, dp(2).toFloat()); pivotY = dp(12).toFloat(); scaleY = 0.4f }
-                barras.add(v); eq.addView(v, LinearLayout.LayoutParams(dp(3), dp(12)).apply { rightMargin = dp(2) }) }
-            filaCancion.addView(eq, LinearLayout.LayoutParams(-2, dp(12)).apply { rightMargin = dp(6) })
+            // 💿 Disquito con la portada que gira mientras suena (en vez de barritas)
+            val disco = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                background = Ui.fondo(0xFF111111.toInt(), dp(9).toFloat()).apply { setStroke(dp(2), 0xFF111111.toInt()) }
+                outlineProvider = android.view.ViewOutlineProvider.BACKGROUND; clipToOutline = true }
+            Musica.portada(musica.optString("portada"), disco)
+            barras.add(disco)
+            filaCancion.addView(disco, LinearLayout.LayoutParams(dp(18), dp(18)).apply { rightMargin = dp(6) })
             filaCancion.addView(Ui.texto(this, musica.optString("titulo") + musica.optString("artista").takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty(),
                 12f, Color.WHITE, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
             burbuja.addView(filaCancion)
@@ -1187,9 +1190,9 @@ class MainActivity : Activity() {
         val tarjeta = musica?.let { TarjetaMusica(this, it).apply { getChildAt(0)?.visibility = View.GONE
             for (i in 1 until childCount) (getChildAt(i) as? TextView)?.let { t -> t.textSize = if (i == 1) 15f else 12f } } }
         tarjeta?.let { hoja.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }) }
-        fun moverBarras() { barras.forEachIndexed { i, v -> animaciones.add(android.animation.ValueAnimator.ofFloat(0.3f, 1f).apply {
-            duration = 380L + i * 120L; repeatMode = android.animation.ValueAnimator.REVERSE; repeatCount = android.animation.ValueAnimator.INFINITE
-            addUpdateListener { v.scaleY = it.animatedValue as Float }; start() }) } }
+        fun moverBarras() { barras.forEach { v -> animaciones.add(android.animation.ValueAnimator.ofFloat(0f, 360f).apply {
+            duration = 2400L; interpolator = android.view.animation.LinearInterpolator(); repeatCount = android.animation.ValueAnimator.INFINITE
+            addUpdateListener { v.rotation = it.animatedValue as Float }; start() }) } }
 
         if (mio) {
             // ✏️ Mi nota: solo editar el texto o la música
@@ -1219,10 +1222,10 @@ class MainActivity : Activity() {
             hoja.addView(filaRe, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             // Barra de responder con botón de enviar
             val caja = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = Ui.fondo(0xFF2C2C2E.toInt(), dp(22).toFloat()); setPadding(dp(14), dp(4), dp(4), dp(4)) }
+                background = Ui.fondo(0xFF2C2C2E.toInt(), dp(18).toFloat()); setPadding(dp(12), 0, dp(3), 0) }
             val respuesta = android.widget.EditText(this).apply {
-                hint = "Responder a ${nombre.substringBefore(' ')}…"; setHintTextColor(0xFF999999.toInt()); setTextColor(Color.WHITE); textSize = 14f
-                background = null; maxLines = 1; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                hint = "Responder a ${nombre.substringBefore(' ')}…"; setHintTextColor(0xFF999999.toInt()); setTextColor(Color.WHITE); textSize = 13f
+                background = null; maxLines = 1; setPadding(0, dp(6), 0, dp(6)); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
                 imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
             }
             fun responder() {
@@ -1234,8 +1237,8 @@ class MainActivity : Activity() {
             }
             respuesta.setOnEditorActionListener { _, _, _ -> responder(); true }
             caja.addView(respuesta, LinearLayout.LayoutParams(0, -2, 1f))
-            caja.addView(Ui.texto(this, "➤", 16f, Color.WHITE, true).apply { gravity = Gravity.CENTER
-                background = Ui.fondo(0xFFE5262B.toInt(), dp(17).toFloat()); setOnClickListener { responder() } }, LinearLayout.LayoutParams(dp(34), dp(34)))
+            caja.addView(Ui.texto(this, "➤", 13f, Color.WHITE, true).apply { gravity = Gravity.CENTER
+                background = Ui.fondo(0xFFE5262B.toInt(), dp(14).toFloat()); setOnClickListener { responder() } }, LinearLayout.LayoutParams(dp(28), dp(28)))
             hoja.addView(caja, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
             // Se registra la vista y se lee mi reacción
             enFondo({ try { Api.post(ruta) } catch (ex: Exception) { JSONObject().put("errorLocal", true) } }) { r ->
@@ -1248,7 +1251,9 @@ class MainActivity : Activity() {
         d.window?.apply {
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             setLayout((resources.displayMetrics.widthPixels * 0.88f).toInt(), android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
-            setGravity(Gravity.CENTER); setDimAmount(0.6f)
+            setGravity(Gravity.CENTER); setDimAmount(0.45f)
+            // 🌫️ Lo de atrás se pone borroso (Android 12 o más nuevo)
+            if (android.os.Build.VERSION.SDK_INT >= 31) { addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND); attributes = attributes.apply { blurBehindRadius = dp(18) } }
             setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
         }
         d.setOnDismissListener { tarjeta?.parar(); animaciones.forEach { it.cancel() } }
