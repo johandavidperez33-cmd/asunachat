@@ -1396,7 +1396,7 @@ open class ChatActivity : Activity() {
         if (req == 10 || req == 11 || req == 14 || req == 15) {
             // Vista previa con editor, como WhatsApp
             startActivityForResult(Intent(this, PreviaActivity::class.java).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                .putExtra("video", req == 11 || data?.getBooleanExtra("video", false) == true).putExtra("veces", if (req == 15) 1 else 0).putExtra("texto", campo.text.toString().trim()), 50)
+                .putExtra("4k", data?.getBooleanExtra("4k", false) == true).putExtra("video", req == 11 || data?.getBooleanExtra("video", false) == true).putExtra("veces", if (req == 15) 1 else 0).putExtra("texto", campo.text.toString().trim()), 50)
             overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
             return
         }

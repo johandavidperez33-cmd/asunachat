@@ -13,8 +13,7 @@ object Retrato {
     fun aplicar(f: File) {
         var foto = BitmapFactory.decodeFile(f.absolutePath) ?: return
         val giro = try { android.media.ExifInterface(f.absolutePath).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) } catch (_: Exception) { 1 }
-        val grados = when (giro) { 6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f }
-        if (grados != 0f) foto = Bitmap.createBitmap(foto, 0, 0, foto.width, foto.height, android.graphics.Matrix().apply { postRotate(grados) }, true)
+        foto = Ui.enderezar(foto, giro)
         val w = foto.width; val h = foto.height
         // 1) Máscara de la persona (sobre una copia pequeña, es más rápido)
         val e = minOf(1f, 720f / maxOf(w, h))
@@ -61,7 +60,7 @@ object Retrato {
             }
             salida.setPixels(fila, 0, w, 0, y, w, 1)
         }
-        f.outputStream().use { salida.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        f.outputStream().use { salida.compress(Bitmap.CompressFormat.JPEG, 97, it) }
     }
 
     /** Valor suave (bilineal) en la posición relativa fx, fy (0..1). */

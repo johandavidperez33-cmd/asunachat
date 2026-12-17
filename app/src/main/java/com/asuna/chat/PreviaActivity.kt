@@ -25,7 +25,7 @@ class PreviaActivity : Activity() {
     private lateinit var lienzo: Dibujo
     private lateinit var campo: android.widget.EditText
     private var veces = 0
-    private var calidad = 1          // 📸 0 Estándar · 1 HD · 2 4K
+    private var calidad = 1          // 📸 0 Estándar · 1 HD · 2 4K (retrato llega en 4K)
     private var calidadVideo = 0     // 🎬 0 Original · 1 1080p · 2 720p · 3 480p
     private val nombresCalidad = listOf("Estándar", "HD", "4K")
     private val nombresVideo = listOf("Original", "1080p", "720p", "480p")
@@ -190,7 +190,8 @@ class PreviaActivity : Activity() {
         }
         if (!esVideo) {
             // 📸 Calidad de la foto: Estándar · HD · 4K
-            arriba.addView(pildora("HD") { v -> calidad = (calidad + 1) % 3; v.text = nombresCalidad[calidad]
+            if (intent.getBooleanExtra("4k", false)) calidad = 2
+            arriba.addView(pildora(nombresCalidad[calidad]) { v -> calidad = (calidad + 1) % 3; v.text = nombresCalidad[calidad]
                 Ui.aviso(this, when (calidad) { 0 -> "Estándar (pesa menos)"; 1 -> "HD (alta calidad)"; else -> "4K (máxima calidad)" }) })
             val recBtn = herramienta("⛶") { }
             recBtn.setOnClickListener { recorte = (recorte + 1) % 4; aplicarRecorte(); Ui.aviso(this, "Recorte: " + nombresRecorte[recorte]) }
@@ -291,8 +292,7 @@ class PreviaActivity : Activity() {
         var m = 1; while (op.outWidth / m > 4096 * 2 || op.outHeight / m > 4096 * 2) m *= 2
         var b = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = m }) } ?: throw Api.Error(0, "No pude leer la foto")
         val giro = try { contentResolver.openInputStream(uri)?.use { android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) } ?: 1 } catch (_: Exception) { 1 }
-        val grados = when (giro) { 6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f }
-        if (grados != 0f) b = Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(grados) }, true)
+        b = Ui.enderezar(b, giro)
         val esc = minOf(1f, 4096f / maxOf(b.width, b.height))
         return if (esc < 1f) Bitmap.createScaledBitmap(b, (b.width * esc).toInt(), (b.height * esc).toInt(), true) else b
     }
