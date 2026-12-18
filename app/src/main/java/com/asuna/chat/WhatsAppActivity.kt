@@ -62,13 +62,20 @@ class WhatsAppActivity : Activity() {
     private fun nota(t: String, tam: Float = 14f, color: Int = Ui.GRIS) = Ui.texto(this, t, tam, color).apply { setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 6)) }
 
     /** Según el estado: falta instalar · vincular · esperando el código · lista de chats. */
-    private fun mostrar(): Unit = enFondo({ Api.get("/api/owner/whatsapp") }) { st ->
+    private fun mostrar(): Unit = enFondo({
+        // Servidor sin actualizar: la ruta no existe todavía (404) → aviso claro en vez de pantalla negra
+        try { Api.get("/api/owner/whatsapp") } catch (e: Api.Error) { if (e.codigo == 404) JSONObject().put("viejo", true) else throw e }
+    }) { st ->
         if (chatAbierto != null) return@enFondo
         val estado = st.optString("estado")
         val antes = esperandoCodigo
         esperandoCodigo = estado == "esperando_codigo"
         if (esperandoCodigo && !antes) principal.postDelayed(revisar, 4000)
         when {
+            st.optBoolean("viejo") -> poner(Ui.columna(this).apply {
+                addView(Ui.texto(context, "⚠️ El servidor de AsunaChat no está actualizado", 17f, Color.WHITE, true))
+                addView(nota("Esta sección necesita la versión nueva del servidor. En el servidor, como root, corre el instalador (instalar.sh) y vuelve a entrar aquí."))
+            })
             !st.optBoolean("instalado") -> poner(Ui.columna(this).apply {
                 addView(Ui.texto(context, "⚠️ Falta instalar WhatsApp en el servidor", 17f, Color.WHITE, true))
                 addView(nota("En el servidor, vuelve a correr instalar.sh (instala el paquete de WhatsApp) y entra otra vez aquí."))
