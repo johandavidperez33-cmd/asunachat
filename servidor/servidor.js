@@ -633,8 +633,8 @@ ruta('GET', '/api/buscar', ({ yo, url }) => {
     if (t.length < 2) return { usuarios: [], mensajes: [] };
     // 📱 …o su número de teléfono completo (con código de país)
     const exacto = pareceTelefono(t)
-        ? q('SELECT * FROM usuarios WHERE telefono = ? AND id != ?').get(t.replace(/\D/g, '').replace(/^00/, ''), yo.id)
-        : q('SELECT * FROM usuarios WHERE usuario = ? AND id != ?').get(t.replace(/^@/, ''), yo.id);
+        ? q('SELECT * FROM usuarios WHERE telefono = ? AND id != ? AND wa_jid IS NULL').get(t.replace(/\D/g, '').replace(/^00/, ''), yo.id)
+        : q('SELECT * FROM usuarios WHERE usuario = ? AND id != ? AND wa_jid IS NULL').get(t.replace(/^@/, ''), yo.id);
     // 🔎 También busca en los mensajes de mis chats (para el buscador de la app)
     const mensajes = q(`SELECT m.* FROM mensajes m JOIN miembros mi ON mi.chat_id = m.chat_id AND mi.usuario_id = ?
         WHERE m.borrado = 0 AND m.texto LIKE ? ORDER BY m.id DESC LIMIT 30`).all(yo.id, `%${t}%`).map(mensajeParaApp);
@@ -664,7 +664,7 @@ function sinBloqueo(a,b) {
 ruta('GET','/api/descubrir',({yo,url})=>{
     const t=String(url.searchParams.get('q')||'').trim().slice(0,60);
     const offset=Math.max(0,Math.min(100000,parseInt(url.searchParams.get('offset'),10)||0));
-    return {usuarios:q("SELECT id,nombre,usuario,foto FROM usuarios WHERE id!=? AND (nombre LIKE ? OR usuario LIKE ?) ORDER BY id LIMIT 50 OFFSET ?").all(yo.id,'%'+t+'%','%'+t+'%',offset).filter(u=>sinBloqueo(yo.id,u.id)).map(u=>{const contacto=contactoAutorizado(yo.id,u.id);return {id:u.id,nombre:u.nombre,usuario:u.usuario,contacto,foto:contacto?u.foto:null,avatar_protegido:!contacto&&u.foto?'/api/avatar-protegido/'+u.id:null};})};
+    return {usuarios:q("SELECT id,nombre,usuario,foto FROM usuarios WHERE id!=? AND wa_jid IS NULL AND (nombre LIKE ? OR usuario LIKE ?) ORDER BY id LIMIT 50 OFFSET ?").all(yo.id,'%'+t+'%','%'+t+'%',offset).filter(u=>sinBloqueo(yo.id,u.id)).map(u=>{const contacto=contactoAutorizado(yo.id,u.id);return {id:u.id,nombre:u.nombre,usuario:u.usuario,contacto,foto:contacto?u.foto:null,avatar_protegido:!contacto&&u.foto?'/api/avatar-protegido/'+u.id:null};})};
 });
 // 📇 Agenda del celular: la app manda el SHA-256 de los últimos 10 dígitos de cada número guardado
 // (nunca los números) y aquí se responde quiénes de esos tienen cuenta. Límite de consultas para que no se abuse.
@@ -877,6 +877,7 @@ ruta('GET', '/api/chats/(\\d+)/mensajes', ({ yo, params, url }) => {
 ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
     const chat = chatDe(params, yo);
     comprobarEnvio(chat, yo);
+    if (chat.wa_jid) whatsapp.antesDeEnviar(chat, yo);   // 📱 chat de WhatsApp: ¿está conectado?
     const t = String(cuerpo.texto ?? '').trim().slice(0, MAX_TEXTO);
     if (!t && !cuerpo.foto && !cuerpo.archivo && !cuerpo.foto_subida && !cuerpo.archivo_subida) falla(400, 'El mensaje está vacío');
     // 📤 Fotos y archivos que ya se subieron por /api/subir (sin base64: rápido y sin gastar memoria)
@@ -902,6 +903,7 @@ ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
     const respondeA = resp && q('SELECT id FROM mensajes WHERE id = ? AND chat_id = ?').get(resp, chat.id) ? resp : null;
     const m0 = guardarMensaje(chat.id, yo.id, t, foto, 0, respondeA, arch, cuerpo.sticker && foto ? 1 : 0, foto ? Math.min(2, Math.max(0, cuerpo.una_vez === true ? 1 : parseInt(cuerpo.una_vez, 10) || 0)) : 0);
     const m = m0;
+    if (chat.wa_jid) whatsapp.reenviar(chat, m);   // 📱 también sale por WhatsApp
     // Enviar también confirma la lectura de los mensajes anteriores.
     q('UPDATE miembros SET leido = ? WHERE chat_id = ? AND usuario_id = ?').run(m.id, chat.id, yo.id);
     avisarChat(chat.id, { tipo: 'leido', chat: chat.id, usuario: yo.id, hasta: m.id });
@@ -1352,7 +1354,7 @@ ruta('POST', '/api/reportar', ({ yo, cuerpo }) => {
 function soloOwner(yo) { if (!esCreador(yo.id)) falla(403, 'Solo el owner de AsunaChat puede hacer eso'); }
 // 📱 WhatsApp vinculado del Owner (como WhatsApp Web): ver servidor/whatsapp.js
 const whatsapp = require('./whatsapp');
-whatsapp.iniciar({ db, avisar, idDueno, DATOS, falla });
+whatsapp.iniciar({ db, avisar, avisarChat, idDueno, DATOS, FOTOS, ARCHIVOS, falla, cifrarClave, guardarFoto, guardarMensaje, mensajeParaApp, reaccionesDe, avisoSistema });
 whatsapp.rutas(ruta, soloOwner);
 /** Pruebas de un reporte: SOLO lo que la persona que reportó ya podía ver (mensajes de chats donde está). */
 function pruebas(r) {
@@ -1383,7 +1385,7 @@ ruta('GET', '/api/owner/resumen', ({ yo }) => {
     const dia = ahora() - DIA;
     return {
         fallos: q('SELECT COUNT(*) n FROM fallos WHERE creado > ?').get(ahora() - 7 * DIA).n,
-        usuarios: q('SELECT COUNT(*) n FROM usuarios').get().n,
+        usuarios: q('SELECT COUNT(*) n FROM usuarios WHERE wa_jid IS NULL').get().n,
         enLinea: q('SELECT id FROM usuarios').all().filter(u => enLinea(u.id)).length,
         nuevosHoy: q('SELECT COUNT(*) n FROM usuarios WHERE creado > ?').get(dia).n,
         grupos: q("SELECT COUNT(*) n FROM chats WHERE tipo = 'grupo'").get().n,
@@ -1491,6 +1493,7 @@ ruta('POST', '/api/chats/(\\d+)/leido', ({ yo, params }) => {
     const chat = chatDe(params, yo);
     const ultimo = q('SELECT MAX(id) id FROM mensajes WHERE chat_id = ?').get(chat.id).id || 0;
     const cambio = q('UPDATE miembros SET leido = ? WHERE chat_id = ? AND usuario_id = ? AND leido < ?').run(ultimo, chat.id, yo.id, ultimo);
+    if (chat.wa_jid) whatsapp.leido(chat);   // 📱 en WhatsApp también queda leído
     if (!cambio.changes) return { ok: true };
     avisarChat(chat.id, { tipo: 'leido', chat: chat.id, usuario: yo.id, hasta: ultimo });
     return { ok: true };
@@ -1642,6 +1645,7 @@ ruta('POST', '/api/mensajes/(\\d+)/editar', ({ yo, params, cuerpo }) => {
         .run(nuevo, Math.max(ahora(), (m.editado || 0) + 1), menciones(m.chat_id, yo.id, nuevo), m.id);
     const mensaje = mensajeParaApp(q('SELECT * FROM mensajes WHERE id=?').get(m.id));
     avisarChat(m.chat_id, { tipo: 'editado', chat: m.chat_id, mensaje });
+    whatsapp.editado(m, nuevo);   // 📱 también se edita en WhatsApp
     return { mensaje };
 });
 
@@ -1653,6 +1657,7 @@ ruta('POST', '/api/mensajes/(\\d+)/borrar', ({ yo, params }) => {
         if (!grupo || !esAdmin(m.chat_id, yo.id)) falla(403, 'Solo puedes borrar tus mensajes');
     }
     q('UPDATE mensajes SET borrado = 1, menciones = NULL, texto = NULL, foto = NULL, archivo = NULL WHERE id = ?').run(m.id);
+    whatsapp.borrado(m);   // 📱 también se borra en WhatsApp (si era mío)
     borrarFoto(m.foto);
     if (m.archivo) fs.rm(path.join(ARCHIVOS, m.archivo), { force: true }, () => {});
     avisarChat(m.chat_id, { tipo: 'borrado', chat: m.chat_id, id: m.id });
@@ -1684,6 +1689,7 @@ ruta('POST', '/api/mensajes/(\\d+)/reaccion', ({ yo, params, cuerpo }) => {
     else q('INSERT OR REPLACE INTO reacciones (mensaje_id, usuario_id, emoji) VALUES (?,?,?)').run(m.id, yo.id, emoji);
     const reacciones = reaccionesDe(m.id);
     avisarChat(m.chat_id, { tipo: 'reaccion', chat: m.chat_id, id: m.id, reacciones });
+    whatsapp.reaccion(m, q('SELECT emoji FROM reacciones WHERE mensaje_id = ? AND usuario_id = ?').get(m.id, yo.id)?.emoji || '');
     return { reacciones };
 });
 
