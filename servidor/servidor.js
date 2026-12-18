@@ -1350,6 +1350,10 @@ ruta('POST', '/api/reportar', ({ yo, cuerpo }) => {
 
 // ---------- 👑 Panel del owner (solo la cuenta del creador) ----------
 function soloOwner(yo) { if (!esCreador(yo.id)) falla(403, 'Solo el owner de AsunaChat puede hacer eso'); }
+// 📱 WhatsApp vinculado del Owner (como WhatsApp Web): ver servidor/whatsapp.js
+const whatsapp = require('./whatsapp');
+whatsapp.iniciar({ db, avisar, idDueno, DATOS, falla });
+whatsapp.rutas(ruta, soloOwner);
 /** Pruebas de un reporte: SOLO lo que la persona que reportó ya podía ver (mensajes de chats donde está). */
 function pruebas(r) {
     const conDe = (m) => mensajeParaApp(m);
