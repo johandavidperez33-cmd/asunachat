@@ -110,15 +110,50 @@ class WhatsAppActivity : Activity() {
         poner(ScrollView(this).apply { addView(c) })
     }
 
+    /** 👥 Los contactos de la agenda de WhatsApp: tocar uno abre (o crea) su chat en AsunaChat. */
+    private fun contactos(): Unit = enFondo({ Api.get("/api/owner/whatsapp/contactos").getJSONArray("contactos") }) { lista ->
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var d: android.app.Dialog? = null
+        fun pintar(filtro: String) {
+            col.removeAllViews()
+            var n = 0
+            for (i in 0 until lista.length()) {
+                val ct = lista.getJSONObject(i)
+                val nombre = ct.optString("nombre"); val numero = ct.optString("numero").takeIf { !ct.isNull("numero") } ?: ""
+                if (filtro.isNotEmpty() && !nombre.lowercase().contains(filtro) && !numero.contains(filtro)) continue
+                if (++n > 300) break
+                val f = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8)) }
+                f.addView(Ui.avatar(this, 40, nombre, null))
+                f.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, 0, 0)
+                    addView(Ui.texto(context, nombre, 15f, Color.WHITE, true).apply { maxLines = 1 })
+                    if (numero.isNotEmpty()) addView(Ui.texto(context, numero, 12.5f, Ui.GRIS))
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                f.setOnClickListener {
+                    enFondo({ Api.post("/api/owner/whatsapp/abrir", "jid" to ct.optString("jid")) }) { r ->
+                        d?.dismiss(); startActivity(android.content.Intent(this, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id"))) }
+                }
+                col.addView(f)
+            }
+            if (n == 0) col.addView(nota(if (lista.length() == 0) "Todavía no llegan tus contactos. WhatsApp los manda unos minutos después de vincular." else "No hay contactos con ese nombre."))
+        }
+        pintar("")
+        val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        c.addView(Ui.buscador(this, "Buscar contacto") { t -> pintar(t) })
+        c.addView(ScrollView(this).apply { addView(col) }, LinearLayout.LayoutParams(-1, Ui.dp(this, 380)))
+        d = Ui.dialogo(this, "👥 Contactos de WhatsApp", c, null, "Cerrar", subtitulo = "Toca uno para escribirle desde AsunaChat", alto = 480)
+    }
+
     /** ✅ Conectado: los chats de WhatsApp ya salen en la lista normal de AsunaChat. */
     private fun pantallaConectado(st: JSONObject) {
         val c = Ui.columna(this, 20)
         val conectado = st.optString("estado") == "conectado"
         c.addView(Ui.texto(this, if (conectado) "● Conectado" else "● Reconectando…", 15f, if (conectado) Ui.VERDE else Ui.GRIS, true))
         st.optString("numero").takeIf { !st.isNull("numero") && it.isNotEmpty() }?.let { c.addView(Ui.texto(this, it, 22f, Color.WHITE, true)) }
-        c.addView(nota("Tus chats de WhatsApp salen en tu lista de chats de AsunaChat, junto a los de siempre: ahí los lees y respondes (texto, fotos, notas de voz, videos, stickers y documentos). " +
+        c.addView(nota("Tus chats de WhatsApp salen en tu lista de chats de AsunaChat, junto a los de siempre: ahí los lees y respondes (texto, fotos, notas de voz, videos, stickers y documentos). Los estados de tus contactos salen en Estados, y ves quién está en línea o escribiendo. " +
             "Tus chats de AsunaChat siguen igual.\n\nChats de WhatsApp hasta ahora: ${st.optInt("chats")}", 14f, Ui.TEXTO),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 12) })
+        c.addView(Ui.boton(this, "👥 Mis contactos de WhatsApp (${st.optInt("contactos")})", false) { contactos() },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 16) })
         c.addView(Ui.boton(this, "Ir a mis chats") { startActivity(android.content.Intent(this, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)); finish() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 16) })
         c.addView(Ui.boton(this, "Desvincular WhatsApp", false) {
