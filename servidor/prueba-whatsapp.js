@@ -13,6 +13,7 @@ let falso = null;
 const enviados = [], leidos = [];
 const JPG = Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex');
 whatsapp._pruebas.cambiarMedia(async () => JPG);
+whatsapp._pruebas.sinPausas();
 whatsapp._pruebas.cambiarCarga(async () => ({
     Browsers: { windows: (b) => ['Windows', b, '10'] },
     DisconnectReason: { loggedOut: 401, restartRequired: 515 },
@@ -154,6 +155,9 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     assert.equal((await pedir('GET', 'owner/whatsapp', owner)).estado, 'sin_vincular');
     await pedir('POST', `chats/${laura.id}/mensajes`, owner, { texto: 'hola' }, 409);
     assert.equal((await pedir('GET', 'chats', owner)).chats.length, 2);
+    // 🛡️ Máx. 3 códigos por hora (ya se pidió 1)
+    for (let i = 0; i < 2; i++) { await pedir('POST', 'owner/whatsapp/vincular', owner, { numero: '573009998877' }); await pedir('POST', 'owner/whatsapp/desvincular', owner, {}); }
+    await pedir('POST', 'owner/whatsapp/vincular', owner, { numero: '573009998877' }, 429);
 
     // 💬 Los chats propios de AsunaChat siguen igual (y no pasan por WhatsApp)
     const antes = enviados.length;
