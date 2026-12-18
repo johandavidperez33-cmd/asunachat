@@ -10,7 +10,7 @@ const whatsapp = require('./whatsapp');
 
 // 🎭 Baileys de mentira
 let falso = null;
-const enviados = [], leidos = [];
+const enviados = [], leidos = [], presencias = [], suscritos = [];
 const JPG = Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex');
 whatsapp._pruebas.cambiarMedia(async () => JPG);
 whatsapp._pruebas.sinPausas();
@@ -24,7 +24,8 @@ whatsapp._pruebas.cambiarCarga(async () => ({
         falso = {
             opciones, ev, user: { id: '573009998877:5@s.whatsapp.net' },
             requestPairingCode: async (n) => { falso.numero = n; return 'ABCD1234'; },
-            sendPresenceUpdate: async () => { },
+            sendPresenceUpdate: async (t, j) => { presencias.push([t, j]); },
+            presenceSubscribe: async (j) => { suscritos.push(j); },
             sendMessage: async (jid, c, o = {}) => {
                 enviados.push({ jid, c, o });
                 const key = { remoteJid: jid, fromMe: true, id: o.messageId || 'X' + enviados.length };
@@ -150,11 +151,53 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     assert.equal(fin.find(m => m.id === r.mensaje.id).reacciones[0].emoji, '👍');
     assert.equal(fin[1].borrado, true);
 
+    // 🟢 En línea y escribiendo
+    assert.ok(suscritos.includes('573004445566@s.whatsapp.net'), 'al abrir el chat se pide su en línea');
+    falso.ev.emit('presence.update', { id: '573004445566@s.whatsapp.net', presences: { '573004445566@s.whatsapp.net': { lastKnownPresence: 'composing' } } });
+    assert.equal((await pedir('GET', 'chats', owner)).chats.find(c => c.id === laura.id).otro.enLinea, true, 'sale en línea');
+    await pedir('POST', `chats/${laura.id}/escribiendo`, owner, {});
+    assert.ok(presencias.some(([t, j]) => t === 'composing' && j === '573004445566@s.whatsapp.net'), 'mi "escribiendo…" sale en WhatsApp');
+    await pedir('POST', 'presencia', owner, { activa: true });
+    await pausa(10);
+    assert.ok(presencias.some(([t, j]) => t === 'available' && !j), 'con la app abierta salgo en línea');
+    await pedir('POST', 'presencia', owner, { activa: false });
+    await pausa(10);
+    assert.ok(presencias.some(([t, j]) => t === 'unavailable' && !j), 'al cerrar la app vuelvo a no disponible');
+
+    // 👥 Contactos de la agenda
+    falso.ev.emit('contacts.upsert', [{ id: '573004445566@s.whatsapp.net', name: 'Laura Prima' }, { id: '222@lid', phoneNumber: '573001231234@s.whatsapp.net', name: 'Tío Juan' }]);
+    const { contactos } = await pedir('GET', 'owner/whatsapp/contactos', owner);
+    assert.deepEqual(contactos.map(c => c.nombre), ['Laura Prima', 'Tío Juan']);
+    assert.equal((await pedir('GET', 'chats', owner)).chats.find(c => c.id === laura.id).nombre, 'Laura Prima', 'sale con el nombre de tu agenda');
+    const abierto = await pedir('POST', 'owner/whatsapp/abrir', owner, { jid: '573001231234@s.whatsapp.net' });
+    assert.equal((await pedir('GET', 'chats', owner)).chats.find(c => c.id === abierto.chat.id).nombre, 'Tío Juan');
+    await pedir('POST', 'owner/whatsapp/abrir', owner, { jid: '999@s.whatsapp.net' }, 404);
+    await pedir('GET', 'owner/whatsapp/contactos', otro, null, 403);
+
+    // 📸 Estados de WhatsApp: los ve solo el Owner
+    falso.ev.emit('messages.upsert', { type: 'notify', messages: [
+        { key: { remoteJid: 'status@broadcast', participant: '573007778899@s.whatsapp.net', id: 'E1', fromMe: false }, pushName: 'Pedro', message: { imageMessage: { caption: 'playa 🏖️' } }, messageTimestamp: ts },
+        { key: { remoteJid: 'status@broadcast', participant: '573005550000@s.whatsapp.net', id: 'E2', fromMe: false }, pushName: 'Ana', message: { extendedTextMessage: { text: 'feliz día', backgroundArgb: 0xFF7E57C2 } }, messageTimestamp: ts },
+    ] });
+    await pausa(60);
+    const est = (await pedir('GET', 'estados', owner)).estados ?? (await pedir('GET', 'estados', owner));
+    const lista = Array.isArray(est) ? est : est.estados || est.lista || [];
+    const nombres = lista.filter(x => !x.mio).map(x => x.usuario.nombre).sort();
+    assert.deepEqual(nombres, ['Ana', 'Pedro']);
+    const ana = lista.find(x => x.usuario.nombre === 'Ana').estados[0];
+    assert.equal(ana.texto, 'feliz día'); assert.equal(ana.color, '#7e57c2');
+    const deOtro = await pedir('GET', 'estados', otro);
+    assert.equal((Array.isArray(deOtro) ? deOtro : deOtro.estados || []).filter(x => !x.mio).length, 0, 'nadie más ve los estados de WhatsApp');
+    falso.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: 'status@broadcast', participant: '573005550000@s.whatsapp.net', id: 'E3' }, message: { protocolMessage: { type: 0, key: { id: 'E2' } } } }] });
+    await pausa(30);
+    const est2 = await pedir('GET', 'estados', owner);
+    assert.equal((est2.estados || []).filter(x => x.usuario.nombre === 'Ana').length, 0, 'si lo borra en WhatsApp, se borra aquí');
+
     // 🔌 Desvinculado: no deja mandar (y no guarda el mensaje); los chats quedan como historial
     await pedir('POST', 'owner/whatsapp/desvincular', owner, {});
     assert.equal((await pedir('GET', 'owner/whatsapp', owner)).estado, 'sin_vincular');
     await pedir('POST', `chats/${laura.id}/mensajes`, owner, { texto: 'hola' }, 409);
-    assert.equal((await pedir('GET', 'chats', owner)).chats.length, 2);
+    assert.equal((await pedir('GET', 'chats', owner)).chats.length, 3, 'los chats se quedan como historial');
     // 🛡️ Máx. 3 códigos por hora (ya se pidió 1)
     for (let i = 0; i < 2; i++) { await pedir('POST', 'owner/whatsapp/vincular', owner, { numero: '573009998877' }); await pedir('POST', 'owner/whatsapp/desvincular', owner, {}); }
     await pedir('POST', 'owner/whatsapp/vincular', owner, { numero: '573009998877' }, 429);

@@ -202,6 +202,7 @@ function cambiarPresencia(uid, activa) {
     const t = ahora();
     if (!activa) q('UPDATE usuarios SET ultima_vez = ? WHERE id = ?').run(t, uid);
     for (const contacto of contactosDe(uid)) avisar(contacto, { tipo: 'presencia', usuario: uid, enLinea: activa, ultimaVez: t });
+    if (uid === idDueno()) require('./whatsapp').presenciaOwner(activa);   // 📱 en WhatsApp también (solo con la app abierta)
 }
 setInterval(() => { for (const [uid, vence] of presenciaActiva) if (vence <= Date.now()) cambiarPresencia(uid, false); }, 3000).unref();
 // ✔️ El creador de AsunaChat (la primera cuenta que se creó, sin contar a Asuna IA): chulito azul y etiqueta "Creador"
@@ -274,6 +275,7 @@ function puedeVerInst(i, quien) {
 }
 function puedeVerEstados(dueno, quien) {
     if (dueno === quien) return true;
+    if (require('./whatsapp').esDeWhatsApp(dueno)) return quien === idDueno();   // 📱 estados de WhatsApp: solo el Owner
     const modo = q('SELECT priv_estados p FROM usuarios WHERE id = ?').get(dueno)?.p || 'todos';
     const enLista = !!q('SELECT 1 FROM priv_estados WHERE usuario_id = ? AND otro_id = ?').get(dueno, quien);
     if (modo === 'contactos') return !!q('SELECT 1 FROM contactos WHERE usuario_id = ? AND contacto_id = ?').get(dueno, quien);
@@ -859,6 +861,7 @@ ruta('GET', '/api/chats/(\\d+)/mensajes', ({ yo, params, url }) => {
     const chat = chatDe(params, yo);
     const antes = parseInt(url.searchParams.get('antes'), 10) || 0;
     const despues = parseInt(url.searchParams.get('despues'), 10) || 0;
+    if (chat.wa_jid && !antes) whatsapp.suscribir(chat);   // 📱 ver si esa persona está en línea
     let filas;
     if (despues) filas = q('SELECT * FROM mensajes WHERE chat_id = ? AND id > ? ORDER BY id LIMIT 200').all(chat.id, despues);
     else filas = q(`SELECT * FROM mensajes WHERE chat_id = ? ${antes ? 'AND id < ?' : ''} ORDER BY id DESC LIMIT 50`)
@@ -1354,7 +1357,7 @@ ruta('POST', '/api/reportar', ({ yo, cuerpo }) => {
 function soloOwner(yo) { if (!esCreador(yo.id)) falla(403, 'Solo el owner de AsunaChat puede hacer eso'); }
 // 📱 WhatsApp vinculado del Owner (como WhatsApp Web): ver servidor/whatsapp.js
 const whatsapp = require('./whatsapp');
-whatsapp.iniciar({ db, avisar, avisarChat, idDueno, DATOS, FOTOS, ARCHIVOS, falla, cifrarClave, guardarFoto, guardarMensaje, mensajeParaApp, reaccionesDe, avisoSistema });
+whatsapp.iniciar({ db, avisar, avisarChat, idDueno, cambiarPresencia, enLinea, DATOS, FOTOS, ARCHIVOS, falla, cifrarClave, guardarFoto, guardarMensaje, mensajeParaApp, reaccionesDe, avisoSistema });
 whatsapp.rutas(ruta, soloOwner);
 /** Pruebas de un reporte: SOLO lo que la persona que reportó ya podía ver (mensajes de chats donde está). */
 function pruebas(r) {
@@ -1619,6 +1622,7 @@ ruta('POST', '/api/chats/(\\d+)/salir', ({ yo, params }) => {
 // ✍️ "escribiendo…"
 ruta('POST', '/api/chats/(\\d+)/escribiendo', ({ yo, params }) => {
     const chat = chatDe(params, yo);
+    if (chat.wa_jid) whatsapp.escribiendo(chat);   // 📱 "escribiendo…" también en WhatsApp
     for (const { usuario_id } of q('SELECT usuario_id FROM miembros WHERE chat_id = ? AND usuario_id != ?').all(chat.id, yo.id))
         avisar(usuario_id, { tipo: 'escribiendo', chat: chat.id, usuario: yo.id, nombre: yo.nombre });
     return { ok: true };
@@ -1756,6 +1760,9 @@ ruta('POST', '/api/estados', ({ yo, cuerpo }) => {
 });
 ruta('GET', '/api/estados', ({ yo }) => {
     const desde = ahora() - DIA, gente = [yo.id, ...contactosDe(yo.id).filter(uid => puedeVerEstados(uid, yo.id))];
+    // 📱 Estados de WhatsApp de tus contactos (aunque no tengas chat con ellos)
+    if (esCreador(yo.id)) for (const { usuario_id } of q('SELECT DISTINCT e.usuario_id FROM estados e JOIN usuarios u ON u.id = e.usuario_id WHERE u.wa_jid IS NOT NULL AND e.creado > ?').all(desde))
+        if (!gente.includes(usuario_id)) gente.push(usuario_id);
     const lista = [];
     for (const uid of gente) {
         const est = q('SELECT * FROM estados WHERE usuario_id = ? AND creado > ? ' + (uid === yo.id ? '' : 'AND oculto = 0 ') + 'ORDER BY id').all(uid, desde);

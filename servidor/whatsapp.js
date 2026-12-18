@@ -65,7 +65,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS chats_wa ON chats(wa_jid) WHERE wa_jid IS NOT 
 CREATE TABLE IF NOT EXISTS wa_ids (
   jid TEXT NOT NULL, wa_id TEXT NOT NULL, mensaje_id INTEGER, clave TEXT, texto TEXT,
   yo INTEGER NOT NULL DEFAULT 0, leido INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (jid, wa_id));
-CREATE INDEX IF NOT EXISTS idx_wa_ids_mensaje ON wa_ids(mensaje_id);`);
+CREATE INDEX IF NOT EXISTS idx_wa_ids_mensaje ON wa_ids(mensaje_id);
+CREATE TABLE IF NOT EXISTS wa_contactos (jid TEXT PRIMARY KEY, nombre TEXT, numero TEXT);`);
     // Si ya estaba vinculado, se vuelve a conectar solo al arrancar el servidor
     if (fs.existsSync(path.join(carpeta(), 'creds.json'))) conectar().catch(e => console.log('[WhatsApp] No se pudo conectar:', e.message));
 }
@@ -115,6 +116,7 @@ async function conectar(numeroParaCodigo = null) {
         if (u.connection === 'open') {
             estado = 'conectado'; esperaReconexion = 5000; codigoActual = null;
             numeroPropio = String(s.user?.id || '').split(':')[0].split('@')[0] || null;
+            if (ctx.enLinea?.(ctx.idDueno())) presenciaOwner(true);
             avisarOwner({ tipo: 'whatsapp_estado', estado });
         }
         if (u.connection === 'close') {
@@ -136,6 +138,13 @@ async function conectar(numeroParaCodigo = null) {
             temporizador = setTimeout(() => { if (mia === generacion) conectar().catch(e => console.log('[WhatsApp] Reconexión falló:', e.message)); }, t);
         }
     });
+
+    // 👥 Contactos de la agenda del celular (los manda WhatsApp al vincular, como a WhatsApp Web)
+    const alContactos = (lista) => { if (mia === generacion) for (const c of lista || []) { try { guardarContacto(c); } catch { } } };
+    s.ev.on('contacts.upsert', alContactos);
+    s.ev.on('contacts.update', alContactos);
+    // 🟢 "en línea", "escribiendo…" y "grabando…" de los demás
+    s.ev.on('presence.update', (p) => { if (mia === generacion) { try { alPresencia(p); } catch { } } });
 
     // 📥 Mensajes en orden (uno detrás de otro, aunque bajar una foto tarde)
     let fila = Promise.resolve();
@@ -161,6 +170,8 @@ const conNumero = (j, alt) => normal(alt && String(alt).endsWith('@s.whatsapp.ne
 
 /** La cuenta "de WhatsApp" de una persona (se crea la primera vez). */
 function persona(jid, nombre) {
+    // El nombre con que lo tienes guardado en tu agenda gana al que la persona se puso en WhatsApp
+    nombre = q('SELECT nombre FROM wa_contactos WHERE jid = ? AND nombre IS NOT NULL').get(jid)?.nombre || nombre;
     const u = q('SELECT id, nombre FROM usuarios WHERE wa_jid = ?').get(jid);
     const num = numeroDe(jid);
     if (u) {
@@ -234,6 +245,9 @@ function desenvolver(msg) {
 
 async function alLlegar(m) {
     const key = m.key || {};
+    if (key.remoteJid === 'status@broadcast') return estadoDeWhatsApp(m);
+    if (key.remoteJidAlt && String(key.remoteJid).endsWith('@lid')) lidANumero.set(normal(key.remoteJid), normal(key.remoteJidAlt));
+    if (key.participantAlt && String(key.participant).endsWith('@lid')) lidANumero.set(normal(key.participant), normal(key.participantAlt));
     const jid = conNumero(key.remoteJid, key.remoteJidAlt);
     if (!esPersona(jid) && !esGrupo(jid)) return;      // sin estados, canales ni listas de difusión
     const c = desenvolver(m.message);
@@ -362,6 +376,96 @@ function convertir(datos, args, ext) {
     });
 }
 
+// ---------- 👥 Contactos ----------
+const lidANumero = new Map();   // persona@lid → número@s.whatsapp.net (lo que se va aprendiendo)
+function guardarContacto(c) {
+    const pn = c.phoneNumber && String(c.phoneNumber).includes('@') ? c.phoneNumber : (c.phoneNumber ? String(c.phoneNumber).replace(/\D/g, '') + '@s.whatsapp.net' : null);
+    if (pn && c.id && String(c.id).endsWith('@lid')) lidANumero.set(normal(c.id), normal(pn));
+    const jid = normal(pn || lidANumero.get(normal(c.id)) || c.id);
+    if (!esPersona(jid)) return;
+    const nombre = c.name ? String(c.name).slice(0, 60) : null;   // solo el nombre de TU agenda (no el que se pone cada quien)
+    if (!nombre) return;
+    q('INSERT INTO wa_contactos (jid, nombre, numero) VALUES (?,?,?) ON CONFLICT(jid) DO UPDATE SET nombre = excluded.nombre').run(jid, nombre, numeroDe(jid));
+    q('UPDATE usuarios SET nombre = ? WHERE wa_jid = ?').run(nombre, jid);
+}
+
+// ---------- 🟢 Presencia ----------
+const persAhora = (j) => { const n = normal(j); return q('SELECT id, nombre FROM usuarios WHERE wa_jid = ?').get(lidANumero.get(n) || n) || q('SELECT id, nombre FROM usuarios WHERE wa_jid = ?').get(n); };
+function alPresencia({ id, presences }) {
+    const chatJid = normal(lidANumero.get(normal(id)) || id);
+    const chat = q('SELECT id FROM chats WHERE wa_jid = ?').get(chatJid);
+    for (const [quien, p] of Object.entries(presences || {})) {
+        const u = persAhora(esGrupo(chatJid) ? quien : chatJid);
+        if (!u) continue;
+        const estadoP = p?.lastKnownPresence;
+        if (estadoP === 'unavailable') {
+            ctx.cambiarPresencia(u.id, false);
+            if (p.lastSeen) q('UPDATE usuarios SET ultima_vez = ? WHERE id = ?').run(Number(p.lastSeen) * 1000, u.id);
+        } else if (estadoP) ctx.cambiarPresencia(u.id, true);
+        if ((estadoP === 'composing' || estadoP === 'recording') && chat)
+            ctx.avisar(ctx.idDueno(), { tipo: 'escribiendo', chat: chat.id, usuario: u.id, nombre: (estadoP === 'recording' ? '🎤 ' : '') + u.nombre });
+    }
+}
+/** El Owner abrió o cerró AsunaChat: en WhatsApp sale "en línea" solo mientras la app está abierta (como WhatsApp Web).
+ *  Al cerrarla vuelve a "no disponible", así el celular vuelve a sonar con los mensajes. */
+function presenciaOwner(activa) {
+    if (estado !== 'conectado' || !sock) return;
+    const s = sock; Promise.resolve().then(() => s.sendPresenceUpdate(activa ? 'available' : 'unavailable')).catch(() => {});
+}
+const suscritos = new Map();   // jid → cuándo se pidió su "en línea" (máx. una vez cada 5 min)
+/** Al abrir un chat de WhatsApp en AsunaChat se pide ver si esa persona está en línea (como al abrir un chat en WhatsApp Web). */
+function suscribir(chat) {
+    if (estado !== 'conectado' || !sock || !esPersona(chat.wa_jid)) return;
+    if (Date.now() - (suscritos.get(chat.wa_jid) || 0) < 5 * 60_000) return;
+    suscritos.set(chat.wa_jid, Date.now());
+    Promise.resolve().then(() => sock.presenceSubscribe(chat.wa_jid)).catch(() => {});
+}
+const escribiendoHace = new Map();
+/** El Owner está escribiendo en AsunaChat: en WhatsApp sale "escribiendo…" (máx. cada 4 s). */
+function escribiendo(chat) {
+    if (estado !== 'conectado' || !sock) return;
+    if (Date.now() - (escribiendoHace.get(chat.wa_jid) || 0) < 4000) return;
+    escribiendoHace.set(chat.wa_jid, Date.now());
+    Promise.resolve().then(() => sock.sendPresenceUpdate('composing', chat.wa_jid)).catch(() => {});
+}
+
+// ---------- 📸 Estados de WhatsApp ----------
+/** Un estado que subió un contacto: sale en los estados de AsunaChat del Owner (solo él lo ve), dura 24 h. */
+async function estadoDeWhatsApp(m) {
+    const key = m.key || {};
+    if (key.fromMe) return;                       // los míos ya los tengo
+    const autor = conNumero(key.participant, key.participantAlt);
+    if (!esPersona(autor)) return;
+    const c = desenvolver(m.message);
+    if (c.protocolMessage?.type === 0) {          // lo borró
+        const fila = q("SELECT mensaje_id FROM wa_ids WHERE jid = 'status@broadcast' AND wa_id = ?").get(c.protocolMessage.key?.id);
+        if (fila?.mensaje_id) { q('DELETE FROM estados WHERE id = ?').run(fila.mensaje_id); avisarOwner({ tipo: 'estado' }); }
+        return;
+    }
+    if (!(c.imageMessage || c.videoMessage || c.extendedTextMessage || c.conversation)) return;
+    const reserva = q("INSERT OR IGNORE INTO wa_ids (jid, wa_id, clave, yo, leido) VALUES ('status@broadcast', ?, ?, 0, 1)").run(String(key.id), JSON.stringify(key));
+    if (!reserva.changes) return;
+    const uid = persona(autor, m.pushName);
+    let foto = null, video = null, texto = '', color = '#1A1A1A';
+    if (c.imageMessage || c.videoMessage) {
+        if (Number((c.imageMessage || c.videoMessage).fileLength) > MAX_MEDIA) return;
+        let datos; try { datos = await bajarMedia(m); } catch { return; }
+        texto = (c.imageMessage || c.videoMessage).caption || '';
+        if (c.imageMessage) { try { foto = ctx.guardarFoto(datos.toString('base64')); } catch { return; } }
+        else video = guardarArchivo(datos, 'estado.mp4', c.videoMessage.mimetype || 'video/mp4', 'video').url;
+    } else {
+        texto = c.conversation || c.extendedTextMessage.text || '';
+        const argb = c.extendedTextMessage?.backgroundArgb;
+        if (argb != null) color = '#' + (Number(argb) >>> 0).toString(16).padStart(8, '0').slice(2);
+    }
+    const creado = Number(m.messageTimestamp) ? Number(m.messageTimestamp) * 1000 : Date.now();
+    const r = q('INSERT INTO estados (usuario_id, foto, texto, color, creado, video) VALUES (?,?,?,?,?,?)').run(uid, foto, String(texto).slice(0, 700), color, creado, video);
+    q("UPDATE wa_ids SET mensaje_id = ? WHERE jid = 'status@broadcast' AND wa_id = ?").run(r.lastInsertRowid, String(key.id));
+    avisarOwner({ tipo: 'estado' });
+}
+/** ¿Es una cuenta de WhatsApp? (sus estados solo los ve el Owner) */
+const esDeWhatsApp = (uid) => !!q('SELECT 1 FROM usuarios WHERE id = ? AND wa_jid IS NOT NULL').get(uid);
+
 // ---------- 📤 Lo que el Owner escribe en un chat de WhatsApp dentro de AsunaChat ----------
 /** Antes de guardar el mensaje: ¿se puede mandar a WhatsApp ahora? (si no, ni se guarda). */
 function antesDeEnviar(chat, yo) {
@@ -458,7 +562,8 @@ function rutas(ruta, soloOwner) {
         if (!instalado) { try { baileys = await cargar(); instalado = true; } catch { } }
         if (codigoActual && venceCodigo < Date.now()) codigoActual = null;
         const chats = q('SELECT COUNT(*) n FROM chats WHERE wa_jid IS NOT NULL').get().n;
-        return { instalado, estado, numero: numeroPropio ? '+' + numeroPropio : null, codigo: estado === 'esperando_codigo' ? codigoActual : null, chats };
+        const contactos = q('SELECT COUNT(*) n FROM wa_contactos').get().n;
+        return { instalado, estado, numero: numeroPropio ? '+' + numeroPropio : null, codigo: estado === 'esperando_codigo' ? codigoActual : null, chats, contactos };
     });
 
     ruta('POST', '/api/owner/whatsapp/vincular', async ({ yo, cuerpo }) => {
@@ -479,6 +584,22 @@ function rutas(ruta, soloOwner) {
         return { codigo, minutos: 3 };
     });
 
+    // 👥 Mis contactos de WhatsApp (los de la agenda del celular) para empezar un chat
+    ruta('GET', '/api/owner/whatsapp/contactos', ({ yo }) => {
+        soloOwner(yo);
+        return { contactos: q('SELECT jid, nombre, numero FROM wa_contactos ORDER BY nombre COLLATE NOCASE LIMIT 3000').all()
+            .map(c => ({ jid: c.jid, nombre: c.nombre, numero: c.numero ? '+' + c.numero : null })) };
+    });
+    // 💬 Abrir (o crear) el chat de AsunaChat con un contacto de WhatsApp
+    ruta('POST', '/api/owner/whatsapp/abrir', ({ yo, cuerpo }) => {
+        soloOwner(yo);
+        const jid = String(cuerpo.jid || '');
+        if (!q('SELECT 1 FROM wa_contactos WHERE jid = ?').get(jid)) ctx.falla(404, 'Ese contacto no está en tu agenda de WhatsApp');
+        const chat = chatDe(jid, persona(jid, null));
+        q("INSERT OR IGNORE INTO miembros (chat_id, usuario_id, unido) VALUES (?,?,?)").run(chat.id, ctx.idDueno(), Date.now());
+        return { chat: { id: chat.id } };
+    });
+
     // 🔌 Desvincular: se cierra la sesión. Los chats ya guardados se quedan en AsunaChat (como historial).
     ruta('POST', '/api/owner/whatsapp/desvincular', async ({ yo }) => {
         soloOwner(yo);
@@ -493,6 +614,6 @@ function rutas(ruta, soloOwner) {
 }
 
 module.exports = {
-    iniciar, rutas, antesDeEnviar, reenviar, leido, reaccion, borrado, editado,
+    iniciar, rutas, antesDeEnviar, reenviar, leido, reaccion, borrado, editado, presenciaOwner, suscribir, escribiendo, esDeWhatsApp,
     _pruebas: { cambiarCarga: (f) => { cargar = f; baileys = null; }, cambiarMedia: (f) => { bajarMedia = f; }, sinPausas: () => { PAUSA_CONSULTAS = 0; }, estado: () => estado },
 };
