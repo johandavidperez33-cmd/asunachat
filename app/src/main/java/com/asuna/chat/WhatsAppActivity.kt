@@ -62,7 +62,7 @@ class WhatsAppActivity : Activity() {
     private fun nota(t: String, tam: Float = 14f, color: Int = Ui.GRIS) = Ui.texto(this, t, tam, color).apply { setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 6)) }
 
     /** Según el estado: falta instalar · vincular · esperando el código · lista de chats. */
-    private fun mostrar() = enFondo({ Api.get("/api/owner/whatsapp") }) { st ->
+    private fun mostrar(): Unit = enFondo({ Api.get("/api/owner/whatsapp") }) { st ->
         if (chatAbierto != null) return@enFondo
         val estado = st.optString("estado")
         val antes = esperandoCodigo
@@ -112,7 +112,7 @@ class WhatsAppActivity : Activity() {
         poner(ScrollView(this).apply { addView(c) })
     }
 
-    private fun listaChats(st: JSONObject) = enFondo({ Api.get("/api/owner/whatsapp/chats").getJSONArray("chats") }) { chats ->
+    private fun listaChats(st: JSONObject): Unit = enFondo({ Api.get("/api/owner/whatsapp/chats").getJSONArray("chats") }) { chats ->
         if (chatAbierto != null) return@enFondo
         val c = Ui.columna(this, 12)
         val estado = st.optString("estado")
