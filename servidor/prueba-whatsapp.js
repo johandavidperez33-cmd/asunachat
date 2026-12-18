@@ -11,6 +11,8 @@ const whatsapp = require('./whatsapp');
 // 🎭 Baileys de mentira
 let falso = null;
 const enviados = [], leidos = [];
+const JPG = Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex');
+whatsapp._pruebas.cambiarMedia(async () => JPG);
 whatsapp._pruebas.cambiarCarga(async () => ({
     Browsers: { windows: (b) => ['Windows', b, '10'] },
     DisconnectReason: { loggedOut: 401, restartRequired: 515 },
@@ -22,9 +24,16 @@ whatsapp._pruebas.cambiarCarga(async () => ({
             opciones, ev, user: { id: '573009998877:5@s.whatsapp.net' },
             requestPairingCode: async (n) => { falso.numero = n; return 'ABCD1234'; },
             sendPresenceUpdate: async () => { },
-            sendMessage: async (jid, c) => { enviados.push([jid, c.text]); return { key: { remoteJid: jid, fromMe: true, id: 'YO' + enviados.length }, message: { conversation: c.text }, messageTimestamp: Math.floor(Date.now() / 1000) }; },
+            sendMessage: async (jid, c, o = {}) => {
+                enviados.push({ jid, c, o });
+                const key = { remoteJid: jid, fromMe: true, id: o.messageId || 'X' + enviados.length };
+                // Como el de verdad: el mensaje propio también vuelve por el evento (no se debe repetir)
+                if (c.text && !c.edit) ev.emit('messages.upsert', { type: 'append', messages: [{ key, message: { conversation: c.text }, messageTimestamp: 1 }] });
+                return { key };
+            },
             readMessages: async (keys) => { leidos.push(...keys); },
             groupMetadata: async () => ({ subject: 'Familia' }),
+            profilePictureUrl: async () => null,
             logout: async () => { }, end() { },
         };
         setTimeout(() => ev.emit('connection.update', { qr: 'qr-falso' }), 10);
@@ -35,8 +44,9 @@ whatsapp._pruebas.cambiarCarga(async () => ({
 const { servidor } = require('./servidor');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const pausa = (ms) => new Promise(r => setTimeout(r, ms));
 
-test('vincular por código, recibir y responder mensajes de WhatsApp', async t => {
+test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat', async t => {
     await new Promise(r => servidor.listen(0, '127.0.0.1', r));
     t.after(() => { servidor.close(); fs.rmSync(process.env.DATOS, { recursive: true, force: true }); });
     const url = (r) => 'http://127.0.0.1:' + servidor.address().port + '/api/' + r;
@@ -54,11 +64,7 @@ test('vincular por código, recibir y responder mensajes de WhatsApp', async t =
     await pedir('GET', 'owner/whatsapp', otro, null, 403);
     await pedir('POST', 'owner/whatsapp/vincular', otro, { numero: '573009998877' }, 403);
 
-    let st = await pedir('GET', 'owner/whatsapp', owner);
-    assert.equal(st.instalado, true);
-    assert.equal(st.estado, 'sin_vincular');
-
-    // 🔢 Número malo y número bueno
+    // 🔢 Vincular con código
     await pedir('POST', 'owner/whatsapp/vincular', owner, { numero: '123' }, 400);
     const v = await pedir('POST', 'owner/whatsapp/vincular', owner, { numero: '+57 300 999 8877' });
     assert.equal(v.codigo, 'ABCD1234');
@@ -66,63 +72,92 @@ test('vincular por código, recibir y responder mensajes de WhatsApp', async t =
     assert.equal(falso.opciones.syncFullHistory, false, 'sin historial');
     assert.equal(falso.opciones.markOnlineOnConnect, false, 'no marca en línea');
     assert.deepEqual(falso.opciones.browser.slice(0, 2), ['Windows', 'Chrome'], 'se ve como WhatsApp Web');
-    st = await pedir('GET', 'owner/whatsapp', owner);
-    assert.equal(st.estado, 'esperando_codigo');
-    assert.equal(st.codigo, 'ABCD1234');
-
-    // ✅ La persona puso el código en su celular
+    assert.equal((await pedir('GET', 'owner/whatsapp', owner)).codigo, 'ABCD1234');
     falso.ev.emit('connection.update', { connection: 'open' });
-    st = await pedir('GET', 'owner/whatsapp', owner);
+    const st = await pedir('GET', 'owner/whatsapp', owner);
     assert.equal(st.estado, 'conectado');
     assert.equal(st.numero, '+573009998877');
 
-    // 📥 Llegan mensajes: privado (con lid + número), grupo, foto, estado (se ignora) y uno repetido
+    // 📥 Llegan mensajes: privado (con lid + número), foto, grupo, estado (se ignora) y uno repetido
     const ts = Math.floor(Date.now() / 1000);
     falso.ev.emit('messages.upsert', { type: 'notify', messages: [
         { key: { remoteJid: '111@lid', remoteJidAlt: '573004445566@s.whatsapp.net', id: 'A1', fromMe: false }, pushName: 'Laura', message: { conversation: 'Hola!' }, messageTimestamp: ts },
         { key: { remoteJid: '111@lid', remoteJidAlt: '573004445566@s.whatsapp.net', id: 'A1', fromMe: false }, pushName: 'Laura', message: { conversation: 'Hola!' }, messageTimestamp: ts },
-        { key: { remoteJid: '573004445566@s.whatsapp.net', id: 'A2', fromMe: false }, pushName: 'Laura', message: { imageMessage: { caption: 'mira' } }, messageTimestamp: ts + 1 },
+        { key: { remoteJid: '573004445566@s.whatsapp.net', id: 'A2', fromMe: false }, pushName: 'Laura', message: { imageMessage: { caption: 'mira', mimetype: 'image/jpeg' } }, messageTimestamp: ts + 1 },
         { key: { remoteJid: '1203@g.us', participant: '573007778899@s.whatsapp.net', id: 'G1', fromMe: false }, pushName: 'Pedro', message: { extendedTextMessage: { text: 'buenas' } }, messageTimestamp: ts + 2 },
         { key: { remoteJid: 'status@broadcast', id: 'S1', fromMe: false }, message: { conversation: 'mi estado' }, messageTimestamp: ts },
     ] });
-    await new Promise(r => setTimeout(r, 30));
-    const { chats } = await pedir('GET', 'owner/whatsapp/chats', owner);
+    await pausa(80);
+
+    // 💬 Salen en la lista NORMAL de chats del Owner
+    const { chats } = await pedir('GET', 'chats', owner);
     assert.equal(chats.length, 2, 'la misma persona no sale dos veces y los estados no entran');
-    const laura = chats.find(c => c.jid === '573004445566@s.whatsapp.net');
+    const laura = chats.find(c => c.tipo === 'privado');
     assert.equal(laura.nombre, 'Laura');
-    assert.equal(laura.noLeidos, 2);
-    assert.equal(laura.ultimo, '📷 Foto mira');
-    const grupo = chats.find(c => c.grupo);
+    assert.equal(laura.sinLeer, 2);
+    const grupo = chats.find(c => c.tipo === 'grupo');
     assert.equal(grupo.nombre, 'Familia');
-    assert.match(grupo.ultimo, /^Pedro: buenas/);
+    assert.equal(grupo.ultimo.de.nombre, 'Pedro');
+    const ms = (await pedir('GET', `chats/${laura.id}/mensajes`, owner)).mensajes;
+    assert.equal(ms[0].texto, 'Hola!');
+    assert.equal(ms[0].de.nombre, 'Laura');
+    assert.equal(ms[1].texto, 'mira');
+    assert.match(ms[1].foto, /\.jpg$/, 'la foto llega como foto de AsunaChat');
+
+    // 🔒 Las cuentas de WhatsApp no se ven en AsunaChat
+    assert.equal((await pedir('GET', 'buscar?q=wa573004445566', otro)).usuarios.length, 0);
+    assert.equal((await pedir('GET', 'descubrir?q=Laura', otro)).usuarios.length, 0);
+    assert.equal((await pedir('GET', 'chats', otro)).chats.length, 0, 'otra persona no ve los chats de WhatsApp');
+    await pedir('POST', `chats/${laura.id}/mensajes`, otro, { texto: 'hola' }, 404);
 
     // 👀 Abrir = leído (también en WhatsApp)
-    const jid = encodeURIComponent(laura.jid);
-    const conv = await pedir('GET', `owner/whatsapp/chats/${jid}/mensajes`, owner);
-    assert.deepEqual(conv.mensajes.map(m => m.texto), ['Hola!', '📷 Foto mira']);
-    await pedir('POST', `owner/whatsapp/chats/${jid}/leido`, owner, {});
+    await pedir('POST', `chats/${laura.id}/leido`, owner, {});
     assert.equal(leidos.length, 2);
-    assert.equal((await pedir('GET', 'owner/whatsapp/chats', owner)).chats.find(c => c.jid === laura.jid).noLeidos, 0);
 
-    // 📤 Responder
-    await pedir('POST', `owner/whatsapp/chats/${jid}/mensajes`, owner, { texto: '   ' }, 400);
-    const r = await pedir('POST', `owner/whatsapp/chats/${jid}/mensajes`, owner, { texto: 'Hola Laura' });
-    assert.equal(r.mensaje.texto, 'Hola Laura');
-    assert.equal(r.mensaje.yo, true);
-    assert.deepEqual(enviados.at(-1), [laura.jid, 'Hola Laura']);
-    // El mismo mensaje vuelve por el evento de WhatsApp: no se duplica
-    falso.ev.emit('messages.upsert', { type: 'append', messages: [{ key: { remoteJid: laura.jid, fromMe: true, id: 'YO1' }, message: { conversation: 'Hola Laura' }, messageTimestamp: ts + 5 }] });
-    assert.equal((await pedir('GET', `owner/whatsapp/chats/${jid}/mensajes`, owner)).mensajes.length, 3);
-    await pedir('POST', 'owner/whatsapp/chats/basura/mensajes', owner, { texto: 'x' }, 400);
+    // 📤 Responder desde el chat normal (citando)
+    const r = await pedir('POST', `chats/${laura.id}/mensajes`, owner, { texto: 'Hola Laura', responde_a: ms[0].id });
+    await pausa(1200);
+    const ultimo = enviados.at(-1);
+    assert.equal(ultimo.jid, '573004445566@s.whatsapp.net');
+    assert.equal(ultimo.c.text, 'Hola Laura');
+    assert.equal(ultimo.o.quoted.key.id, 'A1', 'la respuesta sale citada en WhatsApp');
+    await pausa(30);
+    assert.equal((await pedir('GET', `chats/${laura.id}/mensajes`, owner)).mensajes.length, 3, 'mi mensaje no se repite');
 
-    // 🗑️ Eliminado para todos
-    falso.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: laura.jid, id: 'A3', fromMe: false }, message: { protocolMessage: { type: 0, key: { id: 'A1' } } } }] });
-    assert.equal((await pedir('GET', `owner/whatsapp/chats/${jid}/mensajes`, owner)).mensajes[0].texto, '🚫 Se eliminó este mensaje');
+    // 😀 Reacción y ✏️ edición desde AsunaChat
+    await pedir('POST', `mensajes/${ms[0].id}/reaccion`, owner, { emoji: '❤️' });
+    assert.equal(enviados.at(-1).c.react.text, '❤️');
+    assert.equal(enviados.at(-1).c.react.key.id, 'A1');
+    await pedir('POST', `mensajes/${r.mensaje.id}/editar`, owner, { texto: 'Hola Laurita' });
+    assert.equal(enviados.at(-1).c.text, 'Hola Laurita');
+    assert.equal(enviados.at(-1).c.edit.id, ultimo.o.messageId);
 
-    // 🔌 Desvincular borra todo
+    // 📱 Lo que mando desde el celular también aparece (como mío)
+    falso.ev.emit('messages.upsert', { type: 'append', messages: [{ key: { remoteJid: '573004445566@s.whatsapp.net', fromMe: true, id: 'CEL1' }, message: { conversation: 'desde el cel' }, messageTimestamp: ts + 9 }] });
+    await pausa(30);
+    const tras = (await pedir('GET', `chats/${laura.id}/mensajes`, owner)).mensajes;
+    assert.equal(tras.at(-1).texto, 'desde el cel');
+    assert.equal(tras.at(-1).de.nombre, 'Dueño');
+
+    // 😀 Reacción y 🗑️ borrado que llegan de WhatsApp
+    falso.ev.emit('messages.upsert', { type: 'notify', messages: [
+        { key: { remoteJid: '573004445566@s.whatsapp.net', id: 'R1', fromMe: false }, pushName: 'Laura', message: { reactionMessage: { key: { id: ultimo.o.messageId }, text: '👍' } } },
+        { key: { remoteJid: '573004445566@s.whatsapp.net', id: 'D1', fromMe: false }, message: { protocolMessage: { type: 0, key: { id: 'A2' } } } },
+    ] });
+    await pausa(30);
+    const fin = (await pedir('GET', `chats/${laura.id}/mensajes`, owner)).mensajes;
+    assert.equal(fin.find(m => m.id === r.mensaje.id).reacciones[0].emoji, '👍');
+    assert.equal(fin[1].borrado, true);
+
+    // 🔌 Desvinculado: no deja mandar (y no guarda el mensaje); los chats quedan como historial
     await pedir('POST', 'owner/whatsapp/desvincular', owner, {});
-    st = await pedir('GET', 'owner/whatsapp', owner);
-    assert.equal(st.estado, 'sin_vincular');
-    assert.equal((await pedir('GET', 'owner/whatsapp/chats', owner)).chats.length, 0);
-    await pedir('POST', `owner/whatsapp/chats/${jid}/mensajes`, owner, { texto: 'hola' }, 409);
+    assert.equal((await pedir('GET', 'owner/whatsapp', owner)).estado, 'sin_vincular');
+    await pedir('POST', `chats/${laura.id}/mensajes`, owner, { texto: 'hola' }, 409);
+    assert.equal((await pedir('GET', 'chats', owner)).chats.length, 2);
+
+    // 💬 Los chats propios de AsunaChat siguen igual (y no pasan por WhatsApp)
+    const antes = enviados.length;
+    const g = await pedir('POST', 'grupos', otro, { nombre: 'Amigos' });
+    await pedir('POST', `chats/${g.chat.id}/mensajes`, otro, { texto: 'hola amigos' });
+    assert.equal(enviados.length, antes);
 });
