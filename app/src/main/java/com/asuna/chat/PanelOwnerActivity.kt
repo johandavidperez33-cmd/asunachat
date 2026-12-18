@@ -71,6 +71,8 @@ class PanelOwnerActivity : Activity() {
                     else enFondo({ Api.post("/api/owner/ia/foto") }) { Ui.aviso(this@PanelOwnerActivity, "Asuna IA volvió al robotín 🤖") }
                 }
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 8) })
+            col.addView(botonPanel("📱 Mi WhatsApp (como WhatsApp Web)") { startActivity(Intent(this@PanelOwnerActivity, WhatsAppActivity::class.java)) },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 8) })
             col.addView(botonPanel("🐞 Fallos de la app (${res.optInt("fallos")} en 7 días)") { fallos() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@PanelOwnerActivity, 8) })
 
             // 🚩 Reportes

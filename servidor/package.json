@@ -1,0 +1,8 @@
+{
+  "name": "asunachat-servidor",
+  "private": true,
+  "description": "Servidor de AsunaChat. Solo WhatsApp vinculado (whatsapp.js) usa un paquete extra: baileys.",
+  "dependencies": {
+    "baileys": "7.2.4"
+  }
+}

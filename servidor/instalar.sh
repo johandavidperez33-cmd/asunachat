@@ -22,6 +22,10 @@ echo "⬇️  Código…"
 if [ -d /opt/asunachat/.git ]; then git -C /opt/asunachat fetch -q origin "$RAMA" && git -C /opt/asunachat reset -q --hard FETCH_HEAD
 else git clone -q --depth 1 -b "$RAMA" "$REPO" /opt/asunachat; fi
 mkdir -p /var/lib/asunachat
+# 📱 WhatsApp vinculado (panel 👑 › Mi WhatsApp): único paquete extra del servidor (baileys)
+echo "📱 Paquete de WhatsApp…"
+command -v npm >/dev/null || apt-get install -y -qq npm >/dev/null
+(cd /opt/asunachat/servidor && npm install --omit=dev --no-audit --no-fund --loglevel=error) || echo "⚠️  No se pudo instalar WhatsApp vinculado (lo demás funciona igual)"
 
 cat > /etc/systemd/system/asunachat.service <<UNIDAD
 [Unit]

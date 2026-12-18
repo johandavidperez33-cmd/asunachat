@@ -3,3 +3,4 @@ build/
 .gradle/
 app/build/
 local.properties
+servidor/node_modules/
