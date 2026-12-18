@@ -14,8 +14,12 @@
 //
 // - Usa Baileys (paquete "baileys", en servidor/package.json). Si no está instalado, lo demás sigue igual.
 // - Se ve como "Chrome (Windows)", igual que un WhatsApp Web. NO trae el historial: solo lo nuevo.
-// - Para bajar el riesgo de bloqueo: no marca "en línea" (el celular sigue sonando), muestra "escribiendo…" con
-//   una pausa corta antes de mandar y deja como mucho 20 envíos por minuto. Baja el riesgo, no lo elimina.
+// - 🛡️ Para bajar el riesgo de bloqueo (baja el riesgo, no lo elimina):
+//   · Nada responde solo: cada mensaje lo escribe el Owner. Solo se escribe en chats que ya existen (sin escribir a desconocidos).
+//   · Se ve como WhatsApp Web (Chrome en Windows) con la versión de WhatsApp Web de hoy, y no marca "en línea".
+//   · "escribiendo…" o "grabando…" y una pausa corta antes de mandar; como mucho 20 envíos por minuto.
+//   · Sin historial. Fotos de perfil y nombres de grupo: una consulta a la vez, con pausa, y una sola vez.
+//   · Una sola sesión: reconexión suave (5 s, 10 s… hasta 5 min, con algo de azar) y máx. 3 códigos por hora.
 // ==========================================
 const fs = require('fs');
 const os = require('os');
@@ -31,7 +35,8 @@ let estado = 'sin_vincular'; // sin_vincular · esperando_codigo · conectando �
 let numeroPropio = null;
 let codigoActual = null;
 let venceCodigo = 0;
-let esperaReconexion = 2000;
+let esperaReconexion = 5000;
+const pedidosCodigo = [];   // 🛡️ horas de los últimos códigos pedidos (máx. 3 por hora)
 let temporizador = null;
 const envios = [];           // horas de los últimos envíos (freno de 20 por minuto)
 const POR_MINUTO = 20;
@@ -73,7 +78,11 @@ async function conectar(numeroParaCodigo = null) {
     try { sock?.end?.(undefined); } catch { }
     fs.mkdirSync(carpeta(), { recursive: true });
     const { state, saveCreds } = await useMultiFileAuthState(carpeta());
+    // 🛡️ La versión de WhatsApp Web de hoy (una versión vieja llama la atención). Si no se puede saber, la de Baileys.
+    let version;
+    try { const v = await Promise.race([baileys.fetchLatestWaWebVersion?.({}), espera(8000)]); if (v?.version) version = v.version; } catch { }
     const s = makeWASocket({
+        ...(version ? { version } : {}),
         auth: state,
         browser: Browsers.windows('Chrome'),       // 🖥️ se ve como WhatsApp Web en Chrome
         logger: silencio,
@@ -104,7 +113,7 @@ async function conectar(numeroParaCodigo = null) {
             } catch (e) { p.mal(e); }
         }
         if (u.connection === 'open') {
-            estado = 'conectado'; esperaReconexion = 2000; codigoActual = null;
+            estado = 'conectado'; esperaReconexion = 5000; codigoActual = null;
             numeroPropio = String(s.user?.id || '').split(':')[0].split('@')[0] || null;
             avisarOwner({ tipo: 'whatsapp_estado', estado });
         }
@@ -121,8 +130,9 @@ async function conectar(numeroParaCodigo = null) {
             estado = 'desconectado';
             avisarOwner({ tipo: 'whatsapp_estado', estado });
             clearTimeout(temporizador);
-            const t = motivo === DisconnectReason.restartRequired ? 500 : esperaReconexion;
-            esperaReconexion = Math.min(esperaReconexion * 2, 60_000);
+            // 🛡️ Reconexión suave: espera creciente (5 s, 10 s… hasta 5 min) y un poco al azar, como un navegador de verdad
+            const t = motivo === DisconnectReason.restartRequired ? 500 : esperaReconexion + crypto.randomInt(0, 3000);
+            esperaReconexion = Math.min(esperaReconexion * 2, 5 * 60_000);
             temporizador = setTimeout(() => { if (mia === generacion) conectar().catch(e => console.log('[WhatsApp] Reconexión falló:', e.message)); }, t);
         }
     });
@@ -184,7 +194,8 @@ function chatDe(jid, otroId) {
     return q('SELECT * FROM chats WHERE id = ?').get(id);
 }
 
-async function datosDelGrupo(jid, chatId) {
+function datosDelGrupo(jid, chatId) { enFila(() => datosDelGrupoAhora(jid, chatId)); }
+async function datosDelGrupoAhora(jid, chatId) {
     try {
         const g = await sock.groupMetadata(jid);
         if (g?.subject) q('UPDATE chats SET nombre = ?, descripcion = ? WHERE id = ?').run(g.subject.slice(0, 80), String(g.desc || '').slice(0, 500), chatId);
@@ -193,7 +204,13 @@ async function datosDelGrupo(jid, chatId) {
     fotoDePerfil(jid, (foto) => { q('UPDATE chats SET foto = ? WHERE id = ?').run(foto, chatId); ctx.avisar(ctx.idDueno(), { tipo: 'chat', chat: chatId }); });
 }
 
-async function fotoDePerfil(jid, poner) {
+// 🛡️ Consultas a WhatsApp (fotos de perfil, nombre de grupos) de a una y con pausa de 3 s: nunca muchas juntas
+let filaConsultas = Promise.resolve();
+let PAUSA_CONSULTAS = 3000;
+const enFila = (f) => (filaConsultas = filaConsultas.then(async () => { try { await f(); } catch { } await espera(PAUSA_CONSULTAS); }));
+
+function fotoDePerfil(jid, poner) { enFila(() => fotoDePerfilAhora(jid, poner)); }
+async function fotoDePerfilAhora(jid, poner) {
     try {
         const url = await sock?.profilePictureUrl?.(jid, 'image');
         if (!url) return;
@@ -449,6 +466,10 @@ function rutas(ruta, soloOwner) {
         const numero = String(cuerpo.numero ?? '').replace(/\D/g, '');
         if (numero.length < 8 || numero.length > 15) ctx.falla(400, 'Escribe el número completo con el código del país (ej: 573001234567)');
         if (estado === 'conectado') ctx.falla(409, 'Ya hay un WhatsApp vinculado. Desvincúlalo primero.');
+        // 🛡️ Pedir muchos códigos seguidos es de lo que más llama la atención de WhatsApp
+        while (pedidosCodigo.length && Date.now() - pedidosCodigo[0] > 60 * 60_000) pedidosCodigo.shift();
+        if (pedidosCodigo.length >= 3) ctx.falla(429, 'Ya pediste 3 códigos en la última hora. Espera un rato para no arriesgar el número.');
+        pedidosCodigo.push(Date.now());
         try { baileys = baileys || await cargar(); } catch { ctx.falla(503, 'Falta instalar WhatsApp en el servidor (vuelve a correr instalar.sh)'); }
         clearTimeout(temporizador);
         borrarSesion();   // vincular empieza de cero (sin historial)
@@ -473,5 +494,5 @@ function rutas(ruta, soloOwner) {
 
 module.exports = {
     iniciar, rutas, antesDeEnviar, reenviar, leido, reaccion, borrado, editado,
-    _pruebas: { cambiarCarga: (f) => { cargar = f; baileys = null; }, cambiarMedia: (f) => { bajarMedia = f; }, estado: () => estado },
+    _pruebas: { cambiarCarga: (f) => { cargar = f; baileys = null; }, cambiarMedia: (f) => { bajarMedia = f; }, sinPausas: () => { PAUSA_CONSULTAS = 0; }, estado: () => estado },
 };
