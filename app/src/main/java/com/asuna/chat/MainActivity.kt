@@ -414,11 +414,15 @@ class MainActivity : Activity() {
         // Reunir eventos sin aplazar la actualización con cada nuevo mensaje.
         if (!listaActiva || recargaProgramada) return
         recargaProgramada = true
-        pausaRecarga.postDelayed(recargaChats, 80)
+        // 🐢 Con WhatsApp vinculado llegan muchísimos avisos (grupos, en línea…): la lista se rehace como mucho
+        // cada 1,5 s, así la pantalla no se queda ocupada y los botones responden al tocarlos
+        val espera = (1500L - (System.currentTimeMillis() - ultimaCargaChats)).coerceIn(80L, 1500L)
+        pausaRecarga.postDelayed(recargaChats, espera)
     }
+    private var ultimaCargaChats = 0L
     private fun cargarChatsYa() {
         if (cargandoChats) { otraVezChats = true; return }   // ya va una en camino: al terminar se hace otra
-        cargandoChats = true
+        cargandoChats = true; ultimaCargaChats = System.currentTimeMillis()
         enFondo({ try { Api.get("/api/chats").getJSONArray("chats") } finally { runOnUiThread { cargandoChats = false; if (otraVezChats) { otraVezChats = false; cargarChats() } } } }, ::servidorCaido) {
             if (!listaActiva || isFinishing || isDestroyed) return@enFondo
             servidorVolvio()
@@ -426,8 +430,9 @@ class MainActivity : Activity() {
             if (datos != ultimosChats.toString()) {
                 cache.edit().putString("chats", datos).apply()
                 ultimosChats = it
-                if (pestana == 0 || pestana == 3) pintarLista()
-                if (pestana == 0) pintarHistorias()
+                // 👆 Si tienes el dedo en la pantalla, se espera a que lo sueltes (así el toque no se pierde)
+                if (tocando) pintarAlSoltar = true
+                else { if (pestana == 0 || pestana == 3) pintarLista(); if (pestana == 0) pintarHistorias() }
             }
         }
     }
@@ -496,7 +501,17 @@ class MainActivity : Activity() {
     private var lateralY = 0f
     private var lateralActivo = false
     private var lateralBloqueado = false
+    private var tocando = false
+    private var pintarAlSoltar = false
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> tocando = true
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                tocando = false
+                if (pintarAlSoltar) { pintarAlSoltar = false
+                    pausaRecarga.postDelayed({ if (!tocando && !isFinishing) { if (pestana == 0 || pestana == 3) pintarLista(); if (pestana == 0) pintarHistorias() } }, 350) }
+            }
+        }
         when (ev.actionMasked) {
             android.view.MotionEvent.ACTION_DOWN -> {
                 lateralX = ev.rawX; lateralY = ev.rawY; lateralActivo = false
