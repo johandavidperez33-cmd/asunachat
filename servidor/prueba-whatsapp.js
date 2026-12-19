@@ -252,6 +252,11 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     assert.deepEqual(whatsapp.nombrarMenciones('@92638753640543 @66447724278002 esté?'),
         { texto: '@Mary @66447724278002 esté?', etiquetas: ['@Mary'] });
     assert.deepEqual(whatsapp.nombrarMenciones('correo a@92638753640543'), { texto: 'correo a@92638753640543', etiquetas: [] });
+    // 👤 Nombre "." o "!": se ve el número, como en WhatsApp
+    assert.equal(whatsapp.nombreLegible('.', '573001112233@s.whatsapp.net'), '+573001112233 ~.');
+    assert.equal(whatsapp.nombreLegible('!', '1234@lid'), 'Contacto de WhatsApp ~!');
+    assert.equal(whatsapp.nombreLegible('💗', '573001112233@s.whatsapp.net'), '💗');
+    assert.equal(whatsapp.nombreLegible('Mada 💗', '573001112233@s.whatsapp.net'), 'Mada 💗');
     // Al etiquetar desde la app sale "@wa573204215813": se ve "@Mary" y a WhatsApp va la mención real
     assert.deepEqual(whatsapp.nombrarMenciones('hola @wa573204215813'), { texto: 'hola @Mary', etiquetas: ['@Mary'] });
     assert.deepEqual(whatsapp.mencionesSalientes('hola @wa573204215813 y @nadie'),
