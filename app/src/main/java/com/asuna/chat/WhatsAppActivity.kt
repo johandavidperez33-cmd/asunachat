@@ -24,7 +24,7 @@ class WhatsAppActivity : Activity() {
     private var esperandoCodigo = false
     private val principal = Handler(Looper.getMainLooper())
     private val revisar = object : Runnable {
-        override fun run() { if (esperandoCodigo && !isFinishing) { mostrar(); principal.postDelayed(this, 4000) } }
+        override fun run() { if (esperandoCodigo && !isFinishing) { mostrar(); principal.postDelayed(this, 2000) } }
     }
     private val oyente: (JSONObject) -> Unit = { e ->
         when (e.optString("tipo")) {
@@ -61,7 +61,7 @@ class WhatsAppActivity : Activity() {
         val estado = st.optString("estado")
         val antes = esperandoCodigo
         esperandoCodigo = estado == "esperando_codigo"
-        if (esperandoCodigo && !antes) principal.postDelayed(revisar, 4000)
+        if (esperandoCodigo && !antes) principal.postDelayed(revisar, 2000)
         when {
             st.optBoolean("viejo") -> poner(Ui.columna(this).apply {
                 addView(Ui.texto(context, "⚠️ El servidor de AsunaChat no está actualizado", 17f, Color.WHITE, true))
@@ -88,7 +88,7 @@ class WhatsAppActivity : Activity() {
             val n = numero.text.toString().filter { it.isDigit() }
             if (n.length < 8) { Ui.aviso(this, "Escribe el número completo con el código del país"); return@boton }
             Ui.aviso(this, "Pidiendo el código a WhatsApp…")
-            enFondo({ Api.post("/api/owner/whatsapp/vincular", "numero" to n) }) { r -> esperandoCodigo = true; principal.postDelayed(revisar, 4000); pantallaCodigo(r.optString("codigo")) }
+            enFondo({ Api.post("/api/owner/whatsapp/vincular", "numero" to n) }) { r -> esperandoCodigo = true; principal.postDelayed(revisar, 2000); pantallaCodigo(r.optString("codigo")) }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 12) })
         c.addView(nota("⚠️ WhatsApp no permite oficialmente estas conexiones. Se conecta como un WhatsApp Web y con cuidado (sin envíos masivos), pero el riesgo de bloqueo no es cero.", 12f),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 16) })
