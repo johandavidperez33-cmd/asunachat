@@ -362,10 +362,14 @@ object Imagenes {
     private val principal = android.os.Handler(android.os.Looper.getMainLooper())
     private val esperando = mutableMapOf<String, MutableList<(Bitmap?) -> Unit>>()
     private var carpeta: java.io.File? = null
+    private var carpetaVieja: java.io.File? = null   // caché de antes (se va pasando a la carpeta nueva)
 
     /** Carpeta donde quedan las fotos ya bajadas (no se vuelven a descargar). */
-    fun iniciar(c: android.content.Context) { if (carpeta == null) carpeta = java.io.File(c.cacheDir, "fotos").apply { mkdirs() } }
-    private fun archivo(foto: String) = carpeta?.let { java.io.File(it, foto.replace(Regex("[^A-Za-z0-9._-]"), "_")) }
+    fun iniciar(c: android.content.Context) { if (carpeta == null) { carpetaVieja = java.io.File(c.cacheDir, "fotos"); carpeta = Multimedia.carpeta(c, "fotos") } }
+    private fun archivo(foto: String) = carpeta?.let { dir ->
+        val nombre = foto.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        java.io.File(dir, nombre).also { f -> if (!f.exists()) carpetaVieja?.let { Multimedia.mover(java.io.File(it, nombre), f) } }
+    }
     fun descargada(foto: String) = archivo(foto)?.exists() == true
     fun destino(foto: String) = archivo(foto)
 

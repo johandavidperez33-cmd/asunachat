@@ -98,7 +98,7 @@ object Eventos {
         val a = m.optJSONObject("archivo") ?: return
         val nombre = a.optString("url")
         if (nombre.isBlank() || nombre == "." || nombre == ".." || nombre.contains('/') || nombre.contains(92.toChar())) return
-        val destino = java.io.File(java.io.File(contexto.cacheDir, "adjuntos").apply { mkdirs() }, nombre)
+        val destino = Multimedia.archivo(contexto, "adjuntos", nombre)   // 💾 queda guardado en el celular
         if (destino.exists() || !pendientes.add(nombre)) return
         val usuario = Api.miId
         descargas.execute {

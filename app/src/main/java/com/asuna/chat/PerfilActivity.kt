@@ -73,6 +73,17 @@ class PerfilActivity : Activity() {
         }
         cache(false)
         col.addView(Ui.boton(this,"Vaciar caché multimedia",false) { cache(true) })
+        // 💾 Fotos, videos y audios de los chats guardados en el celular (el servidor borra los de más de 90 días)
+        val chats=Ui.texto(this,"Multimedia de los chats",13f,Ui.GRIS)
+        col.addView(chats); Ui.margen(chats,this,arriba=16)
+        fun medir()=enFondo({ Multimedia.tamano(applicationContext) }) { b -> chats.text="Multimedia de los chats · "+android.text.format.Formatter.formatFileSize(this,b) }
+        medir()
+        col.addView(Ui.texto(this,"Se guarda en tu celular con la calidad original. El servidor la borra a los 90 días: si la borras aquí y ya pasó ese tiempo, no se puede volver a bajar.",12f,Ui.GRIS))
+        col.addView(Ui.boton(this,"Borrar multimedia de los chats",false) {
+            Ui.confirmar(this,"Borrar multimedia","Se borran del celular las fotos, videos, audios y documentos de los chats. Los mensajes se quedan.","Borrar") {
+                enFondo({ Multimedia.borrar(applicationContext) }) { medir(); Ui.aviso(this,"Multimedia borrada") }
+            }
+        })
         }
         if (categoria == "MI CUENTA") {
         seccion("MI CUENTA")
