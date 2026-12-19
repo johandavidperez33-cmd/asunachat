@@ -573,8 +573,12 @@ async function subirEstado(e) {
 
 /** ✓✓ WhatsApp avisa que un mensaje mío le llegó (gris) o lo leyó (azul): se marca igual en AsunaChat. */
 function alRecibo(key, quienJid, nivel) {
-    const jid = conNumero(key.remoteJid, key.remoteJidAlt);
-    const mid = q('SELECT mensaje_id FROM wa_ids WHERE jid = ? AND wa_id = ? AND yo = 1').get(jid, String(key.id))?.mensaje_id;
+    let jid = conNumero(key.remoteJid, key.remoteJidAlt);
+    let mid = q('SELECT mensaje_id FROM wa_ids WHERE jid = ? AND wa_id = ? AND yo = 1').get(jid, String(key.id))?.mensaje_id;
+    if (!mid) {   // el recibo vino con el @lid y aún no se sabe su número: el id del mensaje basta para encontrarlo
+        const f = q('SELECT jid, mensaje_id FROM wa_ids WHERE wa_id = ? AND yo = 1 AND mensaje_id IS NOT NULL').get(String(key.id));
+        if (f) { jid = f.jid; mid = f.mensaje_id; }
+    }
     const chat = mid && q('SELECT id FROM chats WHERE wa_jid = ?').get(jid);
     if (!chat) return;
     const u = persAhora(esGrupo(jid) ? quienJid : jid);
