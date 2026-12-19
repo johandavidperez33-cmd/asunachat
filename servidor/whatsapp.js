@@ -497,7 +497,10 @@ async function contenidoDe(m, c) {
         const m4a = await convertir(datos, ['-c:a', 'aac', '-b:a', '64k', '-f', 'ipod'], 'm4a');
         if (m4a) { datos = m4a; mime = 'audio/mp4'; nombre = tipo === 'voz' ? 'voz.m4a' : 'audio.m4a'; }
     }
-    return { texto: leyenda, arch: guardarArchivo(datos, nombre, mime, tipo) };
+    const arch = guardarArchivo(datos, nombre, mime, tipo);
+    // 🎞️ El video llega con su portada (un cuadro), como en WhatsApp
+    if (tipo === 'video' && ctx.portadaVideo) { const foto = await ctx.portadaVideo(arch.url); if (foto) return { texto: leyenda, arch, foto }; }
+    return { texto: leyenda, arch };
 }
 
 function guardarArchivo(datos, nombre, mime, tipo) {

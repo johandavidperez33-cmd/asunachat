@@ -254,6 +254,19 @@ function telefonoValido(v) {
 const pareceTelefono = (v) => /^\+?[\d\s\-().]{8,20}$/.test(String(v ?? '').trim());
 
 // 🖼️ Guarda una foto que llega en base64 (JPG o PNG, máx. 3 MB) y devuelve su nombre
+/** 🎞️ Portada de un video (un cuadro, como WhatsApp) con ffmpeg. Devuelve el nombre de la foto o null. */
+function portadaVideo(archUrl) {
+    const origen = path.join(ARCHIVOS, path.basename(String(archUrl || '')));
+    const sacar = (desde) => new Promise((ok) => {
+        try {
+            require('child_process').execFile('ffmpeg', ['-v', 'error', ...(desde ? ['-ss', desde] : []), '-i', origen, '-frames:v', '1', '-vf', "scale='min(960,iw)':-2", '-q:v', '4', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1'],
+                { encoding: 'buffer', maxBuffer: 8 * 1024 * 1024, timeout: 20000 }, (e, salida) => ok(!e && salida?.length > 100 ? salida : null));
+        } catch { ok(null); }
+    });
+    if (!fs.existsSync(origen)) return Promise.resolve(null);
+    return sacar('0.5').then(b => b || sacar(null)).then(b => { try { return b ? guardarFoto(b.toString('base64')) : null; } catch { return null; } });
+}
+
 function guardarFoto(b64) {
     const datos = Buffer.from(String(b64), 'base64');
     if (!datos.length || datos.length > MAX_FOTO) falla(400, 'La foto es muy pesada (máximo 12 MB)');
@@ -880,7 +893,7 @@ ruta('GET', '/api/chats/(\\d+)/mensajes', ({ yo, params, url }) => {
     return { mensajes: filas.map(mensajeParaApp) };
 });
 
-ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
+ruta('POST', '/api/chats/(\\d+)/mensajes', async ({ yo, params, cuerpo }) => {
     const chat = chatDe(params, yo);
     comprobarEnvio(chat, yo);
     if (chat.wa_jid) whatsapp.antesDeEnviar(chat, yo);   // 📱 chat de WhatsApp: ¿está conectado?
@@ -889,7 +902,7 @@ ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
     // 📤 Fotos y archivos que ya se subieron por /api/subir (sin base64: rápido y sin gastar memoria)
     const fotoSub = cuerpo.foto_subida ? tomarSubida(cuerpo.foto_subida, yo, 'foto') : null;
     const archSub = cuerpo.archivo_subida ? tomarSubida(cuerpo.archivo_subida, yo, 'archivo') : null;
-    const foto = fotoSub ? fotoSub.url : (cuerpo.foto ? guardarFoto(cuerpo.foto) : null);
+    let foto = fotoSub ? fotoSub.url : (cuerpo.foto ? guardarFoto(cuerpo.foto) : null);
     // 📎 Video, audio o documento
     let arch = null;
     if (archSub) {
@@ -905,6 +918,8 @@ ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
         arch = { url: aleatorio(18) + '.' + ext, nombre, mime: String(cuerpo.mime || '').slice(0, 100), tipo, tam: datos.length };
         fs.writeFileSync(path.join(ARCHIVOS, arch.url), datos);
     }
+    // 🎞️ Video sin portada (el celular no la pudo sacar): la saca el servidor, así se ve como en WhatsApp
+    if (!foto && arch?.tipo === 'video') foto = await portadaVideo(arch.url);
     const resp = parseInt(cuerpo.responde_a, 10) || 0;
     const respondeA = resp && q('SELECT id FROM mensajes WHERE id = ? AND chat_id = ?').get(resp, chat.id) ? resp : null;
     const m0 = guardarMensaje(chat.id, yo.id, t, foto, 0, respondeA, arch, cuerpo.sticker && foto ? 1 : 0, (foto || arch?.tipo === 'video') ? Math.min(2, Math.max(0, cuerpo.una_vez === true ? 1 : parseInt(cuerpo.una_vez, 10) || 0)) : 0);
@@ -1360,7 +1375,7 @@ ruta('POST', '/api/reportar', ({ yo, cuerpo }) => {
 function soloOwner(yo) { if (!esCreador(yo.id)) falla(403, 'Solo el owner de AsunaChat puede hacer eso'); }
 // 📱 WhatsApp vinculado del Owner (como WhatsApp Web): ver servidor/whatsapp.js
 const whatsapp = require('./whatsapp');
-whatsapp.iniciar({ guardarBorrado, db, avisar, avisarChat, idDueno, cambiarPresencia, enLinea, DATOS, FOTOS, ARCHIVOS, falla, cifrarClave, guardarFoto, guardarMensaje, mensajeParaApp, reaccionesDe, avisoSistema });
+whatsapp.iniciar({ guardarBorrado, db, avisar, avisarChat, idDueno, cambiarPresencia, enLinea, DATOS, FOTOS, ARCHIVOS, falla, cifrarClave, guardarFoto, portadaVideo, guardarMensaje, mensajeParaApp, reaccionesDe, avisoSistema });
 whatsapp.rutas(ruta, soloOwner);
 /** Pruebas de un reporte: SOLO lo que la persona que reportó ya podía ver (mensajes de chats donde está). */
 function pruebas(r) {

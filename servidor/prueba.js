@@ -319,6 +319,17 @@ servidor.listen(0, async () => {
         const mv = await api('POST', `/api/chats/${p.chat.id}/mensajes`, { foto_subida: sf.subida, archivo_subida: sv.subida, tipo: 'video' }, a.token);
         revisar(mv.mensaje?.foto && mv.mensaje?.archivo?.tipo === 'video' && mv.mensaje.archivo.tam === 300000, 'mensaje con video subido directo');
         revisar((await api('POST', `/api/chats/${p.chat.id}/mensajes`, { foto_subida: sf.subida }, a.token)).codigo === 400, 'una subida no se usa dos veces');
+        // 🎞️ Video sin portada: el servidor le saca una (si hay ffmpeg)
+        if (!require('child_process').spawnSync('ffmpeg', ['-version']).error) {
+            const tmp = path.join(require('os').tmpdir(), 'portada-prueba.mp4');
+            const hecho = require('child_process').spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=10', '-t', '1', '-pix_fmt', 'yuv420p', tmp]);
+            if (!hecho.status) {
+                const sv2 = await sube('archivo', fs.readFileSync(tmp), a.token, '&nombre=video.mp4&mime=video/mp4');
+                const mv2 = await api('POST', `/api/chats/${p.chat.id}/mensajes`, { archivo_subida: sv2.subida, tipo: 'video' }, a.token);
+                revisar(mv2.mensaje?.foto && mv2.mensaje?.archivo?.tipo === 'video', 'video sin portada: el servidor le pone una');
+                fs.rmSync(tmp, { force: true });
+            }
+        }
         revisar((await sube('foto', Buffer.from('no es foto'), a.token)).error, 'subida de foto falsa se rechaza');
         revisar((await sube('foto', png, null)).error, 'subir sin sesión se rechaza');
         {
