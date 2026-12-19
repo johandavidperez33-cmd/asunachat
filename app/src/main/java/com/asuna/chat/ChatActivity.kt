@@ -1396,6 +1396,8 @@ open class ChatActivity : Activity() {
             return
         }
         val tipo = mapOf(10 to "image/*", 11 to "video/*", 12 to "audio/*", 13 to "*/*", 15 to "image/*")[codigo]!!
+        // 🎥 Videos: se pueden escoger varios a la vez
+        if (codigo == 11) try { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("video/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), codigo); return } catch (_: Exception) {}
         // 1️⃣ "1 vez": foto o video
         if (codigo == 15) try { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")), codigo); return } catch (_: Exception) {}
         // Fotos y videos: la galería del celular
@@ -1428,7 +1430,15 @@ open class ChatActivity : Activity() {
             }
             return
         }
-        val uri = data?.data ?: (if (req == 14) fotoCamara else null) ?: return
+        // 🎥 Varios videos escogidos: salen todos seguidos (el texto va con el primero)
+        val varios = data?.clipData?.takeIf { req == 11 && it.itemCount > 1 }
+        if (varios != null) {
+            val texto = campo.text.toString().trim().also { campo.setText("") }
+            for (i in 0 until minOf(varios.itemCount, 30)) enviarArchivo(varios.getItemAt(i).uri, 11, if (i == 0) texto else "")
+            Ui.aviso(this, "🎥 Enviando ${minOf(varios.itemCount, 30)} videos…")
+            return
+        }
+        val uri = data?.data ?: data?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri ?: (if (req == 14) fotoCamara else null) ?: return
         if (req !in 10..15) return
         if (req == 10 || req == 11 || req == 14 || req == 15) {
             // Vista previa con editor, como WhatsApp
