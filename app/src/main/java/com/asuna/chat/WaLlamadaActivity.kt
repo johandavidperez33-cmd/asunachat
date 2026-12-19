@@ -254,6 +254,8 @@ class WaLlamadaActivity : Activity() {
         Api.enFondoSimple({ Api.post("/api/owner/whatsapp/llamada/llamar", "chat" to chat, "video" to video) },
             { err -> runOnUiThread { Ui.aviso(this, err); finish() } }) { r -> runOnUiThread { id = r.optString("id"); empezarAudio(); enLlamada() } }
         enLlamada()
+        // Sin respuesta en 60 s: se cuelga sola (y no queda nada pegado)
+        reloj.postDelayed({ if (inicio == 0L && !isFinishing) colgar() }, 60_000)
     }
 
     private fun colgar() {
@@ -269,7 +271,7 @@ class WaLlamadaActivity : Activity() {
             "wa_llamada_estado" -> when (e.optString("estado")) {
                 "ringing", "offering", "waiting" -> if (inicio == 0L) estado.text = "Timbrando…"
                 "connecting" -> if (inicio == 0L) estado.text = "Conectando…"
-                "active" -> if (inicio == 0L) { inicio = System.currentTimeMillis(); contar() }
+                "active" -> if (inicio == 0L) { inicio = System.currentTimeMillis(); ServicioLlamada.conectada(this); contar() }
                 "ended" -> terminar("Llamada terminada")
             }
         }
@@ -299,7 +301,7 @@ class WaLlamadaActivity : Activity() {
         audio.mode = AudioManager.MODE_IN_COMMUNICATION
         if (video) { empezarVideo(); altavoz = true; @Suppress("DEPRECATION") audio.isSpeakerphoneOn = true }
         // 🎤 Que el micrófono (y la cámara) sigan aunque salgas de la app; notificación arriba para volver
-        ServicioLlamada.empezar(this, intent.getStringExtra("nombre") ?: "WhatsApp", video) { colgar() }
+        ServicioLlamada.empezar(this, intent.getStringExtra("nombre") ?: "WhatsApp", video, conectada = false) { colgar() }
         val ruta = Api.servidor + "/api/wa-audio/" + java.net.URLEncoder.encode(id, "UTF-8")
         // 🎤 Micrófono → servidor
         mic = Thread {
