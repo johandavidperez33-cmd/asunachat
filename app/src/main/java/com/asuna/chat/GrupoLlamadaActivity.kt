@@ -110,6 +110,7 @@ class GrupoLlamadaActivity : Activity() {
             if(closed) { Api.enFondoSimple { Api.post("/api/grupollamada/salir","chat" to chat,"id" to r.optString("id")) }; return@post }
             // 📹 Si yo pedí video, mi cámara se prende aunque la llamada empezara solo con audio
             sala=r.optString("id"); video=video || r.optBoolean("video")
+            ServicioLlamada.empezar(this@GrupoLlamadaActivity, intent.getStringExtra("nombre") ?: "Llamada grupal", video) { finish() }   // 🎤 sigue aunque salgas de la app
             try { prepare(r); pending.filter { it.optString("sala")==sala }.forEach { e -> e.optJSONObject("datos")?.let { rtc?.signal(e.optInt("de"),it) } }; pending.clear(); sync(r); poll() }
             catch(e:Exception) { status.text="No se pudieron iniciar los medios"; finish() }
         } }
@@ -266,7 +267,7 @@ class GrupoLlamadaActivity : Activity() {
         } }
     }
     override fun onDestroy() {
-        closed=true; h.removeCallbacksAndMessages(null); Eventos.dejar(listener)
+        closed=true; ServicioLlamada.terminar(this); h.removeCallbacksAndMessages(null); Eventos.dejar(listener)
         if(sala.isNotEmpty()) Api.enFondoSimple { Api.post("/api/grupollamada/salir","chat" to chat,"id" to sala) }
         tiles.keys.toList().forEach { removeTile(it) }; rtc?.close()
         try { camera?.stopCapture() } catch(_:Exception) {}
