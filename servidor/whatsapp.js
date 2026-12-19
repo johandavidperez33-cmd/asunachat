@@ -284,10 +284,11 @@ function persona(jid, nombre) {
     // El nombre con que lo tienes guardado en tu agenda gana al que la persona se puso en WhatsApp
     nombre = q('SELECT nombre FROM wa_contactos WHERE jid = ? AND nombre IS NOT NULL').get(jid)?.nombre || nombre;
     if (nombre !== undefined && nombre !== null) nombre = nombreLegible(nombre, jid);
-    const u = q('SELECT id, nombre FROM usuarios WHERE wa_jid = ?').get(jid);
+    const u = q('SELECT id, nombre, foto FROM usuarios WHERE wa_jid = ?').get(jid);
     const num = numeroDe(jid);
     if (u) {
         if (nombre && nombre !== u.nombre) q('UPDATE usuarios SET nombre = ? WHERE id = ?').run(String(nombre).slice(0, 60), u.id);
+        refrescarFoto(jid, u);
         return u.id;
     }
     let usuario = 'wa' + (num || crypto.createHash('sha1').update(jid).digest('hex').slice(0, 14));
@@ -334,13 +335,28 @@ const enFila = (f) => (filaConsultas = filaConsultas.then(async () => { try { aw
 
 function fotoDePerfil(jid, poner) { enFila(() => fotoDePerfilAhora(jid, poner)); }
 async function fotoDePerfilAhora(jid, poner) {
-    try {
-        const url = await sock?.profilePictureUrl?.(jid, 'image');
-        if (!url) return;
-        const r = await fetch(url, { signal: AbortSignal.timeout(15000) });
-        if (!r.ok) return;
-        poner(ctx.guardarFoto(Buffer.from(await r.arrayBuffer()).toString('base64')));
-    } catch { /* sin foto o privada */ }
+    // Con el número y con el lid, y si la grande no se deja, la pequeña (antes solo se probaba una vez y una forma)
+    const jids = [...new Set([lidANumero.get(normal(jid)), normal(jid)].filter(Boolean))];
+    for (const j of jids) for (const tipo of ['image', 'preview']) {
+        try {
+            const url = await sock?.profilePictureUrl?.(j, tipo);
+            if (!url) continue;
+            const r = await fetch(url, { signal: AbortSignal.timeout(15000) });
+            if (!r.ok) continue;
+            return poner(ctx.guardarFoto(Buffer.from(await r.arrayBuffer()).toString('base64')));
+        } catch { /* sin foto, privada o falló: se prueba lo siguiente */ }
+    }
+}
+// 🖼️ Foto de perfil de quien escribe: se vuelve a pedir si no tiene, si el archivo se perdió o una vez al día
+// (antes se pedía solo la primera vez: si fallaba, esa persona quedaba sin foto para siempre)
+const fotosPedidas = new Map();
+function refrescarFoto(jid, u) {
+    if (!sock) return;
+    const ok = !!u.foto && (() => { try { return fs.existsSync(path.join(ctx.FOTOS, u.foto)); } catch { return true; } })();
+    const espera = ok ? 24 * 3600e3 : 30 * 60e3;
+    if (Date.now() - (fotosPedidas.get(jid) || 0) < espera) return;
+    fotosPedidas.set(jid, Date.now());
+    fotoDePerfil(jid, (foto) => { if (foto && foto !== u.foto) q('UPDATE usuarios SET foto = ? WHERE id = ?').run(foto, u.id); });
 }
 
 // ---------- 📥 Lo que llega de WhatsApp (o lo que el Owner manda desde su celular) ----------

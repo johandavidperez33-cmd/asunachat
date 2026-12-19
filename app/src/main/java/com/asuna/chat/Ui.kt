@@ -280,18 +280,45 @@ object Ui {
         // optString() devuelve "null" (texto) cuando el dato viene vacío: eso no es una foto
         val foto = foto0?.takeIf { it.isNotEmpty() && it != "null" }
         if (foto != null) {
+            // Debajo de la foto va la inicial: si la foto no carga, no queda un círculo vacío
             val iv = ImageView(c).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true
-                background = fondo(PANEL2, px / 2f); layoutParams = LinearLayout.LayoutParams(px, px)
+                background = DibujoInicial(inicial(nombre), colorDe(nombre)); layoutParams = LinearLayout.LayoutParams(px, px)
+                outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
             }
             Imagenes.poner(iv, foto, tam * 3)
             return iv
         }
         return TextView(c).apply {
-            text = nombre.trim().take(1).uppercase().ifEmpty { "?" }; textSize = tam / 2.4f; gravity = Gravity.CENTER
+            text = inicial(nombre); textSize = tam / 2.4f; gravity = Gravity.CENTER
             setTextColor(Color.WHITE); setTypeface(typeface, Typeface.BOLD)
             background = fondo(colorDe(nombre), px / 2f); layoutParams = LinearLayout.LayoutParams(px, px)
         }
+    }
+    /** La inicial del nombre: la primera letra o número ("~ Fabian" -> "F"); si no hay, el primer carácter (un emoji entero). */
+    fun inicial(nombre: String): String {
+        val t = nombre.trim()
+        val letra = t.firstOrNull { it.isLetterOrDigit() }
+        if (letra != null) return letra.uppercase()
+        if (t.isEmpty()) return "?"
+        return t.substring(0, t.offsetByCodePoints(0, 1))
+    }
+    /** Círculo de color con la inicial (fondo del avatar mientras carga la foto, o si no tiene). */
+    class DibujoInicial(private val letra: String, color: Int) : android.graphics.drawable.Drawable() {
+        private val fondo = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+        private val tinta = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = Color.WHITE; textAlign = android.graphics.Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+        }
+        override fun draw(canvas: android.graphics.Canvas) {
+            val b = bounds; val r = minOf(b.width(), b.height()) / 2f
+            canvas.drawCircle(b.exactCenterX(), b.exactCenterY(), r, fondo)
+            tinta.textSize = r * 0.95f
+            canvas.drawText(letra, b.exactCenterX(), b.exactCenterY() - (tinta.descent() + tinta.ascent()) / 2, tinta)
+        }
+        override fun getOutline(outline: android.graphics.Outline) { outline.setOval(bounds) }
+        override fun setAlpha(alpha: Int) { fondo.alpha = alpha; tinta.alpha = alpha }
+        override fun setColorFilter(cf: android.graphics.ColorFilter?) { fondo.colorFilter = cf }
+        @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
     }
     // Avatar protegido: SurfaceView segura, sin guardar la imagen en la caché habitual.
     fun avatarProtegido(c: Context, tam: Int, nombre: String, ruta: String): View {
