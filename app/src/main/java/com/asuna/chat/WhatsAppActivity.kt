@@ -154,6 +154,12 @@ class WhatsAppActivity : Activity() {
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 12) })
         c.addView(Ui.boton(this, "👥 Mis contactos de WhatsApp (${st.optInt("contactos")})", false) { contactos() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 16) })
+        // 📸 Mis estados de AsunaChat también como estados de WhatsApp (los ven tus contactos)
+        val estados = st.optBoolean("estadosAWhatsApp")
+        c.addView(Ui.boton(this, if (estados) "📸 Mis estados también salen en WhatsApp: SÍ" else "📸 Mis estados también salen en WhatsApp: NO", false) {
+            enFondo({ Api.post("/api/owner/whatsapp/estados", "activo" to !estados) }) { r ->
+                Ui.aviso(this, if (r.optBoolean("estadosAWhatsApp")) "📸 Tus próximos estados también salen en WhatsApp" else "Tus estados quedan solo en AsunaChat"); mostrar() }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 10) })
         c.addView(Ui.boton(this, "Ir a mis chats") { startActivity(android.content.Intent(this, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)); finish() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 16) })
         c.addView(Ui.boton(this, "Desvincular WhatsApp", false) {

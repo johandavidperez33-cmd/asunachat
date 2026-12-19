@@ -245,6 +245,19 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     const vista = (await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.at(-1);
     assert.equal(vista.unaVez, true, 'llega como "ver una vez"');
 
+    // 📸 Mis estados también en WhatsApp (solo si lo prendo)
+    const antesE = enviados.length;
+    await pedir('POST', 'estados', owner, { texto: 'hola mundo' });
+    await pausa(60);
+    assert.equal(enviados.length, antesE, 'apagado: no sale a WhatsApp');
+    assert.equal((await pedir('POST', 'owner/whatsapp/estados', owner, { activo: true })).estadosAWhatsApp, true);
+    await pedir('POST', 'owner/whatsapp/estados', otro, { activo: true }, 403);
+    await pedir('POST', 'estados', owner, { texto: 'ya en WhatsApp', color: '#336699' });
+    for (let i = 0; i < 40 && !enviados.some(e => e.jid === 'status@broadcast'); i++) await pausa(50);
+    const miEstado = enviados.find(e => e.jid === 'status@broadcast');
+    assert.equal(miEstado?.c.text, 'ya en WhatsApp');
+    assert.ok(miEstado.o.statusJidList.length > 0, 'con la lista de quién lo ve');
+
     // 🔌 Desvinculado: no deja mandar (y no guarda el mensaje); los chats quedan como historial
     await pedir('POST', 'owner/whatsapp/desvincular', owner, {});
     assert.equal((await pedir('GET', 'owner/whatsapp', owner)).estado, 'sin_vincular');

@@ -66,7 +66,8 @@ CREATE TABLE IF NOT EXISTS wa_ids (
   jid TEXT NOT NULL, wa_id TEXT NOT NULL, mensaje_id INTEGER, clave TEXT, texto TEXT,
   yo INTEGER NOT NULL DEFAULT 0, leido INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (jid, wa_id));
 CREATE INDEX IF NOT EXISTS idx_wa_ids_mensaje ON wa_ids(mensaje_id);
-CREATE TABLE IF NOT EXISTS wa_contactos (jid TEXT PRIMARY KEY, nombre TEXT, numero TEXT);`);
+CREATE TABLE IF NOT EXISTS wa_contactos (jid TEXT PRIMARY KEY, nombre TEXT, numero TEXT);
+CREATE TABLE IF NOT EXISTS wa_ajustes (clave TEXT PRIMARY KEY, valor TEXT);`);
     // Si ya estaba vinculado, se vuelve a conectar solo al arrancar el servidor
     if (fs.existsSync(path.join(carpeta(), 'creds.json'))) conectar().catch(e => console.log('[WhatsApp] No se pudo conectar:', e.message));
 }
@@ -364,6 +365,29 @@ async function alLlegar(m) {
     }
 }
 
+// ---------- 📸 Mis estados también en WhatsApp ----------
+const estadosAWhatsApp = () => q("SELECT valor FROM wa_ajustes WHERE clave = 'estados'").get()?.valor === '1';
+let ultimoEstado = 0;
+/** El owner subió un estado en AsunaChat: si lo pidió, sale también como estado de WhatsApp (lo ven tus contactos). */
+async function subirEstado(e) {
+    if (!estadosAWhatsApp() || estado !== 'conectado' || !sock) return;
+    if (Date.now() - ultimoEstado < 20_000) await espera(20_000);   // 🛡️ sin ráfagas
+    ultimoEstado = Date.now();
+    // Quién lo ve: tus contactos de la agenda (y si no hay, la gente de tus chats privados)
+    let lista = q("SELECT jid FROM wa_contactos WHERE jid LIKE '%@s.whatsapp.net' AND nombre IS NOT NULL").all().map(r => r.jid);
+    if (!lista.length) lista = q("SELECT wa_jid jid FROM chats WHERE wa_jid LIKE '%@s.whatsapp.net'").all().map(r => r.jid);
+    if (!lista.length) return;
+    if (sock.user?.id) lista.push(normal(sock.user.id));   // (para que también te salga a ti en tu celular)
+    const texto = e.texto || '';
+    let contenido;
+    if (e.video) contenido = { video: fs.readFileSync(path.join(ctx.ARCHIVOS, e.video)), caption: texto || undefined };
+    else if (e.foto) contenido = { image: fs.readFileSync(path.join(ctx.FOTOS, e.foto)), caption: texto || undefined };
+    else if (texto) contenido = { text: texto, backgroundColor: e.color || '#1A1A1A', font: 1 };
+    else return;
+    try { await sock.sendMessage('status@broadcast', contenido, { statusJidList: [...new Set(lista)], broadcast: true }); }
+    catch (err) { console.log('[WhatsApp] Estado no subido:', err.message); }
+}
+
 /** ✓✓ WhatsApp avisa que un mensaje mío le llegó (gris) o lo leyó (azul): se marca igual en AsunaChat. */
 function alRecibo(key, quienJid, nivel) {
     const jid = conNumero(key.remoteJid, key.remoteJidAlt);
@@ -654,7 +678,14 @@ function rutas(ruta, soloOwner) {
         if (codigoActual && venceCodigo < Date.now()) codigoActual = null;
         const chats = q('SELECT COUNT(*) n FROM chats WHERE wa_jid IS NOT NULL').get().n;
         const contactos = q('SELECT COUNT(*) n FROM wa_contactos').get().n;
-        return { instalado, estado, numero: numeroPropio ? '+' + numeroPropio : null, codigo: estado === 'esperando_codigo' ? codigoActual : null, chats, contactos };
+        return { instalado, estado, numero: numeroPropio ? '+' + numeroPropio : null, codigo: estado === 'esperando_codigo' ? codigoActual : null, chats, contactos, estadosAWhatsApp: estadosAWhatsApp() };
+    });
+
+    // 📸 Prender o apagar "mis estados de AsunaChat también salen en WhatsApp"
+    ruta('POST', '/api/owner/whatsapp/estados', ({ yo, cuerpo }) => {
+        soloOwner(yo);
+        q('INSERT OR REPLACE INTO wa_ajustes (clave, valor) VALUES (?, ?)').run('estados', cuerpo.activo ? '1' : '0');
+        return { estadosAWhatsApp: estadosAWhatsApp() };
     });
 
     ruta('POST', '/api/owner/whatsapp/vincular', async ({ yo, cuerpo }) => {
@@ -705,6 +736,6 @@ function rutas(ruta, soloOwner) {
 }
 
 module.exports = {
-    iniciar, rutas, antesDeEnviar, reenviar, leido, reaccion, borrado, editado, presenciaOwner, suscribir, escribiendo, esDeWhatsApp,
+    iniciar, rutas, subirEstado, antesDeEnviar, reenviar, leido, reaccion, borrado, editado, presenciaOwner, suscribir, escribiendo, esDeWhatsApp,
     _pruebas: { cambiarCarga: (f) => { cargar = f; baileys = null; }, cambiarMedia: (f) => { bajarMedia = f; }, sinPausas: () => { PAUSA_CONSULTAS = 0; }, estado: () => estado },
 };
