@@ -240,11 +240,25 @@ function nombreDeMencion(num) {
     }
     return lidANumero.has(lid) ? '+' + numeroDe(pn) : null;   // sin nombre guardado: su número (si se sabe)
 }
+// Usuario de AsunaChat de una persona de WhatsApp ("wa5213318591888") -> su fila
+const deUsuarioWa = (usuario) => q('SELECT nombre, wa_jid FROM usuarios WHERE usuario = ? AND wa_jid IS NOT NULL').get(String(usuario).toLowerCase());
+// ✉️ Al mandar a WhatsApp: "@wa5213318591888" se vuelve una mención real ("@5213318591888" + su JID)
+function mencionesSalientes(texto) {
+    const mentions = [];
+    if (!texto || !/@wa[0-9a-z]/i.test(texto)) return { texto, mentions };
+    const nuevo = String(texto).replace(/(^|[^\p{L}\p{N}_@])@(wa[0-9a-z]+)(?![\p{L}\p{N}_])/giu, (todo, antes, usuario) => {
+        const u = deUsuarioWa(usuario);
+        if (!u?.wa_jid) return todo;
+        if (!mentions.includes(u.wa_jid)) mentions.push(u.wa_jid);
+        return antes + '@' + u.wa_jid.split('@')[0].split(':')[0];
+    });
+    return { texto: nuevo, mentions };
+}
 function nombrarMenciones(texto) {
     const etiquetas = [];
-    if (!texto || !/@\d{6,}/.test(texto)) return { texto, etiquetas };
-    const nuevo = String(texto).replace(/(^|[^\p{L}\p{N}_@])@(\d{6,20})(?!\d)/gu, (todo, antes, num) => {
-        const n = nombreDeMencion(num);
+    if (!texto || !/@(\d{6,}|wa[0-9a-z])/i.test(texto)) return { texto, etiquetas };
+    const nuevo = String(texto).replace(/(^|[^\p{L}\p{N}_@])@(\d{6,20}|wa[0-9a-z]+)(?![\p{L}\p{N}_])/giu, (todo, antes, num) => {
+        const n = /^wa/i.test(num) ? deUsuarioWa(num)?.nombre : nombreDeMencion(num);
         if (!n) return todo;
         const e = '@' + String(n).trim();
         if (!etiquetas.includes(e)) etiquetas.push(e);
@@ -774,7 +788,7 @@ function reenviar(chat, m) {
 }
 
 async function enviarAWhatsApp(chat, m) {
-    const jid = chat.wa_jid, texto = m.texto || '';
+    const jid = chat.wa_jid, salida = mencionesSalientes(m.texto || ''), texto = salida.texto;
     let contenido;
     const unaVez = m.unaVez ? true : undefined;   // 1️⃣ foto/video "ver una vez" sale igual en WhatsApp
     if (m.foto && m.archivo?.tipo !== 'video') {   // (un video trae su miniatura en foto: se manda el video, no la miniatura)
@@ -791,6 +805,7 @@ async function enviarAWhatsApp(chat, m) {
         else if (m.archivo.tipo === 'video') contenido = { video: datos, caption: texto || undefined, mimetype: mime, viewOnce: unaVez };
         else contenido = { document: datos, fileName: m.archivo.nombre, mimetype: mime, caption: texto || undefined };
     } else contenido = { text: texto };
+    if (salida.mentions.length && (contenido.text !== undefined || contenido.caption)) contenido.mentions = salida.mentions;   // 🏷️ etiqueta real
 
     const opciones = {};
     const citado = m.responde?.id && q('SELECT clave, texto FROM wa_ids WHERE mensaje_id = ?').get(m.responde.id);
@@ -933,6 +948,7 @@ function rutas(ruta, soloOwner) {
 }
 
 module.exports = {
+    mencionesSalientes,
     iniciar, rutas, subirEstado, audioLlamada, antesDeEnviar, reenviar, leido, reaccion, borrado, editado, presenciaOwner, suscribir, escribiendo, esDeWhatsApp, nombrarMenciones,
     _pruebas: { cambiarCarga: (f) => { cargar = f; baileys = null; }, cambiarMedia: (f) => { bajarMedia = f; }, sinPausas: () => { PAUSA_CONSULTAS = 0; }, cambiarVoip: (f) => { cargarVoip = f; voip = null; }, estado: () => estado },
 };

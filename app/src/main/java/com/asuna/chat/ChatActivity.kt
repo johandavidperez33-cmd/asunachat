@@ -27,6 +27,13 @@ open class ChatActivity : Activity() {
     private lateinit var arroba: TextView
 
     private var sugerenciasMencion: ScrollView? = null
+    private val etiquetasCampo = mutableMapOf<String, String>()   // "@Nombre" que se ve en el campo -> "@usuario" que se envía
+    private fun conUsuarios(texto: String): String {
+        var t = texto
+        for ((visible, real) in etiquetasCampo.entries.sortedByDescending { it.key.length }) t = t.replace(visible, real)
+        etiquetasCampo.clear()
+        return t
+    }
     private fun mencionar() {
         val pos = campo.selectionStart.coerceIn(0, campo.length())
         val previo = campo.text.take(pos)
@@ -67,7 +74,10 @@ open class ChatActivity : Activity() {
                 setOnClickListener {
                     val desde = pos - consulta.length - 1
                     if (desde >= 0 && pos <= campo.length()) {
-                        val nuevo = "@$usuario "
+                        // Como WhatsApp: en el campo se ve "@Nombre"; al enviar se cambia por "@usuario"
+                        val visible = if (usuario == "todos") "todos" else nombre.trim().ifEmpty { usuario }
+                        etiquetasCampo["@$visible"] = "@$usuario"
+                        val nuevo = "@$visible "
                         campo.text.replace(desde, pos, nuevo)
                         campo.setSelection(desde + nuevo.length)
                     }
@@ -795,6 +805,9 @@ open class ChatActivity : Activity() {
                             val alto = (ancho.toDouble() * bm.height / bm.width.coerceAtLeast(1)).toInt().coerceIn(1, Ui.dp(this, 420))
                             val anchoReal = minOf(ancho, (alto.toDouble() * bm.width / bm.height.coerceAtLeast(1)).toInt().coerceAtLeast(1))
                             marco.layoutParams = marco.layoutParams.apply { width = anchoReal; height = alto }
+                            // La burbuja se ajusta a la foto: sin franja gris a los lados (como WhatsApp)
+                            panel.layoutParams?.let { lp -> if (lp.width != anchoReal) { lp.width = anchoReal; panel.layoutParams = lp } }
+                            img.scaleType = ImageView.ScaleType.CENTER_CROP
                             img.setImageBitmap(bm)
                             boton.visibility = View.GONE
                         }
@@ -1262,7 +1275,8 @@ open class ChatActivity : Activity() {
         }
     }
 
-    private fun enviar(texto: String, foto: String?, archivo: Adjunto? = null, veces: Int = 0) {
+    private fun enviar(textoCampo: String, foto: String?, archivo: Adjunto? = null, veces: Int = 0) {
+        val texto = conUsuarios(textoCampo)
         if (texto.isEmpty() && foto == null && archivo == null) return
         if (foto == null && archivo == null) campo.setText("")
         val resp = respondeA
@@ -1497,7 +1511,7 @@ open class ChatActivity : Activity() {
         // 🎥 Varios videos escogidos: salen todos seguidos (el texto va con el primero)
         val varios = data?.clipData?.takeIf { req == 11 && it.itemCount > 1 }
         if (varios != null) {
-            val texto = campo.text.toString().trim().also { campo.setText("") }
+            val texto = conUsuarios(campo.text.toString().trim()).also { campo.setText("") }
             for (i in 0 until minOf(varios.itemCount, 30)) enviarArchivo(varios.getItemAt(i).uri, 11, if (i == 0) texto else "")
             Ui.aviso(this, "🎥 Enviando ${minOf(varios.itemCount, 30)} videos…")
             return
@@ -1511,7 +1525,7 @@ open class ChatActivity : Activity() {
             overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
             return
         }
-        enviarArchivo(uri, req, campo.text.toString().trim().also { campo.setText("") })
+        enviarArchivo(uri, req, conUsuarios(campo.text.toString().trim()).also { campo.setText("") })
     }
 
     /**
