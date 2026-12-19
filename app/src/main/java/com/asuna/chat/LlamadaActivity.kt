@@ -412,7 +412,7 @@ class LlamadaActivity : Activity() {
         when (e.optString("tipo")) {
             "senal" -> senal(e.optJSONObject("datos") ?: return)
             "llamada_contestada" -> { pararTimbre(); estado.text = "Conectando…" }
-            "llamada_fin" -> { estado.text = if (conectada) "Llamada finalizada" else if (entrante) "Llamada perdida" else "Rechazada"; terminada = true; h.postDelayed({ cerrar() }, 1200) }
+            "llamada_fin" -> { estado.text = if (conectada) "Llamada finalizada" else if (entrante) "Llamada perdida" else "Rechazada"; terminada = true; ServicioLlamada.terminar(this); h.postDelayed({ cerrar() }, 1200) }
         }
     }
 
@@ -509,6 +509,7 @@ class LlamadaActivity : Activity() {
 
     private fun alConectar() {
         conectada = true; pararTimbre(); activarVentanita(); inicio = System.currentTimeMillis()
+        ServicioLlamada.empezar(this, otro.optString("nombre"), video) { colgar() }   // 🎤 sigue aunque salgas de la app
         estado.text = if (video) "" else "En llamada"
         h.post(object : Runnable { override fun run() {
             if (terminada) return
@@ -530,6 +531,7 @@ class LlamadaActivity : Activity() {
             Api.enFondoSimple { Api.post("/api/llamadas/$id/fin", "duracion" to dur) }
         }
         terminada = true
+        ServicioLlamada.terminar(this)
         if (estado.text.isNullOrEmpty() || conectada) estado.text = "Llamada finalizada"
         h.postDelayed({ cerrar() }, 700)
     }
@@ -539,6 +541,7 @@ class LlamadaActivity : Activity() {
     override fun onDestroy() {
         if (!terminada && llamada != 0) { val id = llamada; Api.enFondoSimple { Api.post("/api/llamadas/$id/fin", "duracion" to 0) } }
         terminada = true
+        ServicioLlamada.terminar(this)
         h.removeCallbacksAndMessages(null)
         Eventos.dejar(oyente); pararTimbre()
         if (llamada != 0) Llamadas.quitarAviso(this, llamada)

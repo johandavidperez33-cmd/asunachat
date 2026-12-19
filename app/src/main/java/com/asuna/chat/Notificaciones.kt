@@ -174,13 +174,13 @@ object Notificaciones {
         nm(c).activeNotifications.filter { it.id==RESUMEN || it.id==chat || it.id==300000+chat ||
             (chat==0 && it.notification.channelId in listOf(CANAL_MENSAJES,CANAL_GRUPOS)) }.forEach { nm(c).cancel(it.tag,it.id) }
     }
-    /** 📞 Te están llamando por WhatsApp: aviso con "Rechazar" (contestar se hace en el celular). */
+    /** 📞📹 Te están llamando por WhatsApp: aviso con "Rechazar" y "Contestar" (voz o video). */
     fun llamadaWhatsApp(c: Context, e: org.json.JSONObject) {
         canales(c)
         val chat = e.optInt("chat")
         val contestable = e.optBoolean("puedeContestar")   // 📞 llamada de voz: se puede contestar aquí
         val pantalla = Intent(c, WaLlamadaActivity::class.java).putExtra("id", e.optString("id")).putExtra("chat", chat).putExtra("nombre", e.optString("nombre"))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("video", e.optBoolean("video")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val abrir = if (contestable) PendingIntent.getActivity(c, 741000 + chat, pantalla, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             else PendingIntent.getActivity(c, 740000 + chat, Intent(c, ChatActivity::class.java).putExtra("chat", chat), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val rechazar = PendingIntent.getBroadcast(c, 740000 + chat, Intent(c, AccionNotificacion::class.java).setAction(AccionNotificacion.RECHAZAR_WA).putExtra("wa", e.optString("id")),

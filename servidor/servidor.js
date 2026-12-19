@@ -2189,6 +2189,13 @@ const servidor = http.createServer(async (req, res) => {
             if (!yo || yo.id !== idDueno()) return responder(res, 403, { error: 'Solo el owner' });
             return whatsapp.audioLlamada(req, res, waAudio[1]);
         }
+        // 📹 Video en vivo de una videollamada de WhatsApp (solo el owner)
+        const waVideo = url.pathname.match(/^\/api\/wa-video\/([A-Za-z0-9_.:-]{1,80})$/);
+        if (waVideo && (req.method === 'GET' || req.method === 'POST')) {
+            const yo = usuarioDelToken(token);
+            if (!yo || yo.id !== idDueno()) return responder(res, 403, { error: 'Solo el owner' });
+            return whatsapp.videoLlamada(req, res, waVideo[1]);
+        }
         if (req.method === 'POST' && url.pathname === '/api/subir') {
             const yo = usuarioDelToken(token);
             if (!yo) return responder(res, 401, { error: 'Sesión vencida, vuelve a entrar' });

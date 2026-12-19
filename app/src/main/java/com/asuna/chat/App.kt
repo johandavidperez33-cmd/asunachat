@@ -26,8 +26,8 @@ object App {
         a.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(a: Activity, b: Bundle?) {}
             override fun onActivityStarted(a: Activity) {}
-            override fun onActivityResumed(a: Activity) { AudioGlobal.alMostrar(a) }
-            override fun onActivityPaused(a: Activity) { AudioGlobal.alOcultar(a) }
+            override fun onActivityResumed(a: Activity) { AudioGlobal.alMostrar(a); ServicioLlamada.alMostrar(a) }
+            override fun onActivityPaused(a: Activity) { AudioGlobal.alOcultar(a); ServicioLlamada.alOcultar(a) }
             override fun onActivityStopped(a: Activity) {}
             override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
             override fun onActivityDestroyed(a: Activity) {}
