@@ -146,6 +146,9 @@ async function conectar(numeroParaCodigo = null) {
     s.ev.on('contacts.update', alContactos);
     // 🟢 "en línea", "escribiendo…" y "grabando…" de los demás
     s.ev.on('presence.update', (p) => { if (mia === generacion) { try { alPresencia(p); } catch { } } });
+    // ✓✓ Le llegó / lo leyó (privados: messages.update · grupos: message-receipt.update)
+    s.ev.on('messages.update', (us) => { if (mia === generacion) for (const x of us || []) { try { const st = x?.update?.status; if (x?.key?.fromMe && st >= 3) alRecibo(x.key, null, st >= 4 ? 'leido' : 'entregado'); } catch { } } });
+    s.ev.on('message-receipt.update', (us) => { if (mia === generacion) for (const x of us || []) { try { if (x?.key?.fromMe && x.receipt?.userJid) alRecibo(x.key, x.receipt.userJid, x.receipt.readTimestamp || x.receipt.playedTimestamp ? 'leido' : 'entregado'); } catch { } } });
     s.ev.on('lid-mapping.update', (m) => { if (mia === generacion) for (const x of [].concat(m || [])) { try { if (x?.lid && x?.pn) aprenderLid(x.lid, x.pn); } catch { } } });
 
     // 📥 Mensajes en orden (uno detrás de otro, aunque bajar una foto tarde)
@@ -350,10 +353,31 @@ async function alLlegar(m) {
     const respondeA = citado ? q('SELECT mensaje_id FROM wa_ids WHERE jid = ? AND wa_id = ?').get(jid, citado)?.mensaje_id || null : null;
     const msj = ctx.guardarMensaje(chat.id, uid, contenido.texto || '', contenido.foto || null, 0, respondeA, contenido.arch || null, contenido.sticker ? 1 : 0);
     q('UPDATE wa_ids SET mensaje_id = ?, texto = ? WHERE jid = ? AND wa_id = ?').run(msj.id, contenido.texto || null, jid, String(key.id));
+    if (!yo) {   // 🕒 Si escribió, estuvo conectado a esa hora: su "últ. vez" no puede ser más vieja que su mensaje
+        const t = Number(m.messageTimestamp) * 1000 || Date.now();
+        const cambio = q('UPDATE usuarios SET ultima_vez = ? WHERE id = ? AND IFNULL(ultima_vez, 0) < ?').run(t, uid, t);
+        if (cambio.changes && !ctx.enLinea(uid)) ctx.avisar(ctx.idDueno(), { tipo: 'presencia', usuario: uid, enLinea: false, ultimaVez: t });
+    }
     if (yo) {   // lo mandé desde el celular: para AsunaChat también queda leído
         q('UPDATE miembros SET leido = ? WHERE chat_id = ? AND usuario_id = ?').run(msj.id, chat.id, uid);
         q('UPDATE wa_ids SET leido = 1 WHERE jid = ?').run(jid);
     }
+}
+
+/** ✓✓ WhatsApp avisa que un mensaje mío le llegó (gris) o lo leyó (azul): se marca igual en AsunaChat. */
+function alRecibo(key, quienJid, nivel) {
+    const jid = conNumero(key.remoteJid, key.remoteJidAlt);
+    const mid = q('SELECT mensaje_id FROM wa_ids WHERE jid = ? AND wa_id = ? AND yo = 1').get(jid, String(key.id))?.mensaje_id;
+    const chat = mid && q('SELECT id FROM chats WHERE wa_jid = ?').get(jid);
+    if (!chat) return;
+    const u = persAhora(esGrupo(jid) ? quienJid : jid);
+    if (!u) return;
+    const c1 = q('UPDATE miembros SET entregado = ? WHERE chat_id = ? AND usuario_id = ? AND entregado < ?').run(mid, chat.id, u.id, mid);
+    if (nivel === 'leido') {
+        const c2 = q('UPDATE miembros SET leido = ? WHERE chat_id = ? AND usuario_id = ? AND leido < ?').run(mid, chat.id, u.id, mid);
+        if (c2.changes) return ctx.avisarChat(chat.id, { tipo: 'leido', chat: chat.id, usuario: u.id, hasta: mid });
+    }
+    if (c1.changes) ctx.avisarChat(chat.id, { tipo: 'entregado', chat: chat.id });
 }
 
 /** Texto de los tipos que no son archivo. null = no se muestra. */
@@ -386,6 +410,11 @@ async function contenidoDe(m, c) {
         try { return { texto: leyenda, foto: ctx.guardarFoto(datos.toString('base64')), sticker: !!c.stickerMessage }; }
         catch { return { texto: etiqueta + (leyenda ? '\n' + leyenda : '') }; }
     }
+    // 🎞️ GIF (WhatsApp los manda como video mudo en bucle): se pasa a WebP animado, así se mueve solo en el chat
+    if (c.videoMessage?.gifPlayback) {
+        const webp = await convertirVideo(datos, ['-vf', 'fps=15,scale=320:-2:flags=lanczos', '-loop', '0', '-c:v', 'libwebp_anim', '-quality', '70', '-an'], 'webp');
+        if (webp) { try { return { texto: leyenda, foto: ctx.guardarFoto(webp.toString('base64')) }; } catch { } }
+    }
     let mime = medio.mimetype || 'application/octet-stream';
     let tipo = c.videoMessage ? 'video' : c.audioMessage ? (c.audioMessage.ptt ? 'voz' : 'audio') : 'documento';
     let nombre = c.documentMessage?.fileName || (tipo === 'video' ? 'video.mp4' : 'audio.ogg');
@@ -406,12 +435,15 @@ function guardarArchivo(datos, nombre, mime, tipo) {
 }
 
 /** Convierte audio con ffmpeg (archivo temporal de entrada y salida). null si falla. */
-function convertir(datos, args, ext) {
+function convertir(datos, args, ext) { return ffmpeg(datos, ['-vn', '-ac', '1', ...args], ext); }
+/** Igual, para video (GIF → WebP animado). */
+function convertirVideo(datos, args, ext) { return ffmpeg(datos, args, ext); }
+function ffmpeg(datos, args, ext) {
     const base = path.join(os.tmpdir(), 'wa-' + crypto.randomBytes(8).toString('hex'));
     const entrada = base + '.in', salida = base + '.' + ext;
     return new Promise((ok) => {
         try { fs.writeFileSync(entrada, datos); } catch { return ok(null); }
-        execFile('ffmpeg', ['-v', 'error', '-y', '-i', entrada, '-vn', '-ac', '1', ...args, salida], { timeout: 60000 }, (e) => {
+        execFile('ffmpeg', ['-v', 'error', '-y', '-i', entrada, ...args, salida], { timeout: 60000 }, (e) => {
             let r = null;
             try { if (!e) r = fs.readFileSync(salida); } catch { }
             fs.rm(entrada, { force: true }, () => {}); fs.rm(salida, { force: true }, () => {});
@@ -447,7 +479,7 @@ function alPresencia({ id, presences }) {
         if (estadoP === 'unavailable') {
             enLineaWA.delete(u.id);
             ctx.cambiarPresencia(u.id, false);
-            if (p.lastSeen) q('UPDATE usuarios SET ultima_vez = ? WHERE id = ?').run(Number(p.lastSeen) * 1000, u.id);
+            if (Number(p.lastSeen) > 0) q('UPDATE usuarios SET ultima_vez = ? WHERE id = ?').run(Number(p.lastSeen) * 1000, u.id);
         } else if (estadoP) {
             // WhatsApp avisa cuando la persona se va: hasta entonces sigue "en línea" (máx. 10 min sin noticias)
             enLineaWA.add(u.id);
