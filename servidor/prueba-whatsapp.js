@@ -5,12 +5,14 @@ const os = require('os');
 const path = require('path');
 process.env.DATOS = fs.mkdtempSync(path.join(os.tmpdir(), 'asunachat-wa-'));
 process.env.PUERTO = '0';
+process.env.WA_ESPERA_ACK = '400';   // 📬 sin confirmación de WhatsApp en 0,4 s = conexión muerta (en la vida real, 20 s)
 const { EventEmitter } = require('events');
 const whatsapp = require('./whatsapp');
 
 // 🎭 Baileys de mentira
 let falso = null;
 const enviados = [], leidos = [], presencias = [], suscritos = [], rechazadas = [];
+let sinAck = 0;   // cuántos envíos no confirma WhatsApp (conexión muerta)
 const JPG = Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex');
 whatsapp._pruebas.cambiarMedia(async () => JPG);
 whatsapp._pruebas.sinPausas();
@@ -40,14 +42,17 @@ whatsapp._pruebas.cambiarCarga(async () => ({
     useMultiFileAuthState: async () => ({ state: { creds: {} }, saveCreds() { } }),
     makeWASocket: (opciones) => {
         const ev = new EventEmitter();
+        const ws = Object.assign(new EventEmitter(), { isOpen: true });
         falso = {
-            opciones, ev, user: { id: '573009998877:5@s.whatsapp.net' },
+            opciones, ev, ws, user: { id: '573009998877:5@s.whatsapp.net' },
             requestPairingCode: async (n) => { falso.numero = n; return 'ABCD1234'; },
             sendPresenceUpdate: async (t, j) => { presencias.push([t, j]); },
             presenceSubscribe: async (j) => { suscritos.push(j); },
             sendMessage: async (jid, c, o = {}) => {
                 enviados.push({ jid, c, o });
                 const key = { remoteJid: jid, fromMe: true, id: o.messageId || 'X' + enviados.length };
+                // 📬 Como el de verdad: el servidor de WhatsApp confirma (ack). sinAck = la conexión estaba muerta
+                if (sinAck > 0) sinAck--; else setTimeout(() => ws.emit('CB:ack,class:message', { attrs: { id: key.id, class: 'message' } }), 5);
                 // Como el de verdad: el mensaje propio también vuelve por el evento (no se debe repetir)
                 if (c.text && !c.edit) ev.emit('messages.upsert', { type: 'append', messages: [{ key, message: { conversation: c.text }, messageTimestamp: 1 }] });
                 return { key };
@@ -146,6 +151,20 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     assert.equal(ultimo.o.quoted.key.id, 'A1', 'la respuesta sale citada en WhatsApp');
     await pausa(30);
     assert.equal((await pedir('GET', `chats/${laura.id}/mensajes`, owner)).mensajes.length, 3, 'mi mensaje no se repite');
+
+    // 📬 Conexión muerta: WhatsApp no confirma el primer envío. Se reconecta y se vuelve a mandar con el MISMO id
+    sinAck = 1;
+    const yaVan = enviados.length;
+    const muerto = await pedir('POST', `chats/${laura.id}/mensajes`, owner, { texto: 'sin señal' });
+    assert.equal(muerto.mensaje.envio, 'enviando', '🕓 hasta que WhatsApp confirme');
+    falso.ev.emit('connection.update', { connection: 'open' });   // (la reconexión abre otra vez)
+    for (let i = 0; i < 200 && enviados.length < yaVan + 2; i++) { await pausa(100); if (falso.ev.listenerCount('connection.update')) falso.ev.emit('connection.update', { connection: 'open' }); }
+    const intentos = enviados.slice(yaVan).filter(x => x.c.text === 'sin señal');
+    assert.equal(intentos.length, 2, 'se volvió a mandar');
+    assert.equal(intentos[0].o.messageId, intentos[1].o.messageId, 'con el mismo id: WhatsApp no lo duplica');
+    await pausa(100);
+    const confirmado = (await pedir('GET', `chats/${laura.id}/mensajes`, owner)).mensajes.find(x => x.id === muerto.mensaje.id);
+    assert.equal(confirmado.envio, null, 'confirmado: ya no sale el reloj');
 
     // 😀 Reacción y ✏️ edición desde AsunaChat
     await pedir('POST', `mensajes/${ms[0].id}/reaccion`, owner, { emoji: '❤️' });

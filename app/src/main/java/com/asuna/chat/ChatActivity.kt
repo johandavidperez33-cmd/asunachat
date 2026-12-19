@@ -951,6 +951,14 @@ open class ChatActivity : Activity() {
     }
 
     /** ✓ enviado, ✓✓ azul = leído por todos. */
+    /** 🔁 Volver a mandar a WhatsApp un mensaje que no salió (⚠️). */
+    private fun reintentarWhatsApp(id: Int) {
+        mensajes[id]?.put("envio", "enviando"); pintarChecks(id)
+        enFondo({ Api.post("/api/owner/whatsapp/reintentar", "id" to id) }, alCaer = {
+            mensajes[id]?.put("envio", "error"); pintarChecks(id); Ui.aviso(this, "Sin conexión, intenta otra vez")
+        }) { }
+    }
+
     private fun pintarChecks(solo: Int? = null) {
         val hasta = chat.optInt("leidoPorTodos")
         // ✓ enviado · ✓✓ gris = ya le llegó · ✓✓ azul = ya lo leyó
@@ -964,7 +972,11 @@ open class ChatActivity : Activity() {
             val leido = id <= hasta
             // Como WhatsApp: la hora en gris y los chulitos pegaditos, de color solo si ya se leyó
             val gris = if (pie.currentTextColor == Color.WHITE) Color.WHITE else (estiloMio.texto and 0x00FFFFFF) or 0x99000000.toInt()
-            val marca = if (leido || id <= llego) ch.leido else ch.enviado
+            // 📤 WhatsApp: 🕓 hasta que WhatsApp confirme · ⚠️ no salió (toca para reintentar)
+            val envio = m.optString("envio").takeIf { !m.isNull("envio") && it.isNotEmpty() }
+            val marca = when (envio) { "enviando" -> "🕓"; "error" -> "⚠️"; else -> if (leido || id <= llego) ch.leido else ch.enviado }
+            if (envio == "error") pie.setOnClickListener { reintentarWhatsApp(id) }
+            else if (pie.hasOnClickListeners()) { pie.setOnClickListener(null); pie.isClickable = false }
             pie.text = android.text.SpannableStringBuilder(estrella(m) + Ui.hora12(m.optLong("creado")) + "\u2002").also { sb ->
                 val i = sb.length; sb.append(marca)
                 sb.setSpan(android.text.style.ForegroundColorSpan(if (leido) ch.color else gris), i, sb.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -2229,6 +2241,11 @@ open class ChatActivity : Activity() {
                 if (Eventos.chatAbierto == chatId && m.optJSONObject("de")?.optInt("id") != Api.miId) marcarLeido()
             }
             "adjunto_listo" -> if (e.optInt("chat") == chatId) rehacer(e.optInt("id"))
+            // 📤 WhatsApp confirmó (o no) un mensaje mío: se cambia 🕓 por ✓, o por ⚠️
+            "wa_envio" -> if (e.optInt("chat") == chatId) mensajes[e.optInt("id")]?.let { m ->
+                m.put("envio", if (e.optString("envio") == "enviado") JSONObject.NULL else e.optString("envio"))
+                pintarChecks(e.optInt("id"))
+            }
             "leido", "entregado" -> if (e.optInt("chat") == chatId && e.optInt("usuario") != Api.miId) {
                 if (!checksPendientes) { checksPendientes = true; scroll.postDelayed(refrescarChecks, 100L) }
             }
