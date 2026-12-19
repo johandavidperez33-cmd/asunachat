@@ -351,7 +351,7 @@ async function alLlegar(m) {
     if (grupo && !yo) q("INSERT OR IGNORE INTO miembros (chat_id, usuario_id, unido) VALUES (?,?,?)").run(chat.id, uid, Date.now());
     const citado = (c.extendedTextMessage || c.imageMessage || c.videoMessage || c.audioMessage || c.documentMessage || c.stickerMessage)?.contextInfo?.stanzaId;
     const respondeA = citado ? q('SELECT mensaje_id FROM wa_ids WHERE jid = ? AND wa_id = ?').get(jid, citado)?.mensaje_id || null : null;
-    const msj = ctx.guardarMensaje(chat.id, uid, contenido.texto || '', contenido.foto || null, 0, respondeA, contenido.arch || null, contenido.sticker ? 1 : 0);
+    const msj = ctx.guardarMensaje(chat.id, uid, contenido.texto || '', contenido.foto || null, 0, respondeA, contenido.arch || null, contenido.sticker ? 1 : 0, contenido.unaVez && contenido.foto ? 1 : 0);
     q('UPDATE wa_ids SET mensaje_id = ?, texto = ? WHERE jid = ? AND wa_id = ?').run(msj.id, contenido.texto || null, jid, String(key.id));
     if (!yo) {   // 🕒 Si escribió, estuvo conectado a esa hora: su "últ. vez" no puede ser más vieja que su mensaje
         const t = Number(m.messageTimestamp) * 1000 || Date.now();
@@ -403,11 +403,14 @@ async function contenidoDe(m, c) {
     if (!medio) return null;
     const etiqueta = c.imageMessage ? '📷 Foto' : c.stickerMessage ? '🌟 Sticker' : c.videoMessage ? '🎥 Video' : c.audioMessage ? (c.audioMessage.ptt ? '🎤 Nota de voz' : '🎵 Audio') : '📄 ' + (c.documentMessage.fileName || 'Documento');
     const leyenda = medio.caption || '';
+    // 1️⃣ "Ver una vez": WhatsApp no le da la foto a los dispositivos vinculados, solo al celular
+    const unaVez = !!(medio.viewOnce || m.message?.viewOnceMessage || m.message?.viewOnceMessageV2 || m.message?.viewOnceMessageV2Extension);
+    if (unaVez && !c.imageMessage) return { texto: `1️⃣ ${etiqueta} de una vez (ábrelo en tu celular)` };
     if (Number(medio.fileLength) > MAX_MEDIA) return { texto: `${etiqueta} (muy pesado para AsunaChat, míralo en WhatsApp)${leyenda ? '\n' + leyenda : ''}` };
     let datos;
-    try { datos = await bajarMedia(m); } catch { return { texto: `${etiqueta} (no se pudo bajar)${leyenda ? '\n' + leyenda : ''}` }; }
+    try { datos = await bajarMedia(m); } catch { return { texto: unaVez ? '1️⃣ 📷 Foto de una vez (ábrela en tu celular)' : `${etiqueta} (no se pudo bajar)${leyenda ? '\n' + leyenda : ''}` }; }
     if (c.imageMessage || c.stickerMessage) {
-        try { return { texto: leyenda, foto: ctx.guardarFoto(datos.toString('base64')), sticker: !!c.stickerMessage }; }
+        try { return { texto: leyenda, foto: ctx.guardarFoto(datos.toString('base64')), sticker: !!c.stickerMessage, unaVez }; }
         catch { return { texto: etiqueta + (leyenda ? '\n' + leyenda : '') }; }
     }
     // 🎞️ GIF (WhatsApp los manda como video mudo en bucle): se pasa a WebP animado, así se mueve solo en el chat
@@ -575,9 +578,10 @@ function reenviar(chat, m) {
 async function enviarAWhatsApp(chat, m) {
     const jid = chat.wa_jid, texto = m.texto || '';
     let contenido;
-    if (m.foto) {
+    const unaVez = m.unaVez ? true : undefined;   // 1️⃣ foto/video "ver una vez" sale igual en WhatsApp
+    if (m.foto && m.archivo?.tipo !== 'video') {   // (un video trae su miniatura en foto: se manda el video, no la miniatura)
         const datos = fs.readFileSync(path.join(ctx.FOTOS, m.foto));
-        contenido = m.sticker ? { sticker: datos } : { image: datos, caption: texto || undefined };
+        contenido = m.sticker ? { sticker: datos } : { image: datos, caption: texto || undefined, viewOnce: unaVez };
     } else if (m.archivo) {
         let datos = fs.readFileSync(path.join(ctx.ARCHIVOS, m.archivo.url));
         const mime = m.archivo.mime || 'application/octet-stream';
@@ -586,7 +590,7 @@ async function enviarAWhatsApp(chat, m) {
             const ogg = await convertir(datos, ['-c:a', 'libopus', '-b:a', '32k', '-f', 'ogg'], 'ogg');
             contenido = ogg ? { audio: ogg, ptt: true, mimetype: 'audio/ogg; codecs=opus' } : { audio: datos, ptt: true, mimetype: mime };
         } else if (m.archivo.tipo === 'audio') contenido = { audio: datos, mimetype: mime };
-        else if (m.archivo.tipo === 'video') contenido = { video: datos, caption: texto || undefined, mimetype: mime };
+        else if (m.archivo.tipo === 'video') contenido = { video: datos, caption: texto || undefined, mimetype: mime, viewOnce: unaVez };
         else contenido = { document: datos, fileName: m.archivo.nombre, mimetype: mime, caption: texto || undefined };
     } else contenido = { text: texto };
 

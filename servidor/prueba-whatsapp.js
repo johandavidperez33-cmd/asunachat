@@ -234,6 +234,17 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     falso.ev.emit('messages.update', [{ key: { remoteJid: '777@lid', id: waId, fromMe: true }, update: { status: 4 } }]);
     assert.equal((await marcas()).leidoPorTodos, mio.id, '✓✓ azul: lo leyó (aunque llegue con lid)');
 
+    // 1️⃣ Foto de una vez: sale así a WhatsApp y llega así de WhatsApp
+    const yaIban2 = enviados.length;
+    await pedir('POST', `chats/${mary[0].id}/mensajes`, owner, { foto: JPG.toString('base64'), una_vez: 1 });
+    for (let i = 0; i < 100 && enviados.length === yaIban2; i++) await pausa(50);
+    assert.equal(enviados.at(-1).c.viewOnce, true, 'sale como "ver una vez"');
+    assert.ok(enviados.at(-1).c.image, 'sale como foto');
+    falso.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '573204215813@s.whatsapp.net', id: 'V1', fromMe: false }, message: { viewOnceMessageV2: { message: { imageMessage: { viewOnce: true, mimetype: 'image/jpeg' } } } }, messageTimestamp: ts + 800 }] });
+    await pausa(60);
+    const vista = (await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.at(-1);
+    assert.equal(vista.unaVez, true, 'llega como "ver una vez"');
+
     // 🔌 Desvinculado: no deja mandar (y no guarda el mensaje); los chats quedan como historial
     await pedir('POST', 'owner/whatsapp/desvincular', owner, {});
     assert.equal((await pedir('GET', 'owner/whatsapp', owner)).estado, 'sin_vincular');
