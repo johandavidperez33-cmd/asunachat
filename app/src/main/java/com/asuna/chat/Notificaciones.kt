@@ -178,14 +178,20 @@ object Notificaciones {
     fun llamadaWhatsApp(c: Context, e: org.json.JSONObject) {
         canales(c)
         val chat = e.optInt("chat")
-        val abrir = PendingIntent.getActivity(c, 740000 + chat, Intent(c, ChatActivity::class.java).putExtra("chat", chat), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val contestable = e.optBoolean("puedeContestar")   // 📞 llamada de voz: se puede contestar aquí
+        val pantalla = Intent(c, WaLlamadaActivity::class.java).putExtra("id", e.optString("id")).putExtra("chat", chat).putExtra("nombre", e.optString("nombre"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val abrir = if (contestable) PendingIntent.getActivity(c, 741000 + chat, pantalla, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            else PendingIntent.getActivity(c, 740000 + chat, Intent(c, ChatActivity::class.java).putExtra("chat", chat), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val rechazar = PendingIntent.getBroadcast(c, 740000 + chat, Intent(c, AccionNotificacion::class.java).setAction(AccionNotificacion.RECHAZAR_WA).putExtra("wa", e.optString("id")),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(c, CANAL_LLAMADAS).setSmallIcon(R.drawable.ic_chat)
             .setContentTitle((if (e.optBoolean("video")) "📹 Videollamada" else "📞 Llamada") + " de WhatsApp")
-            .setContentText(e.optString("nombre") + " te está llamando · contesta en tu celular")
+            .setContentText(e.optString("nombre") + (if (contestable) " te está llamando" else " te está llamando · contesta en tu celular"))
             .setCategory(Notification.CATEGORY_CALL).setContentIntent(abrir).setAutoCancel(true)
-            .addAction(Notification.Action.Builder(null, "Rechazar", rechazar).build()).build()
+            .apply { if (contestable) setFullScreenIntent(abrir, true) }
+            .addAction(Notification.Action.Builder(null, "Rechazar", rechazar).build())
+            .apply { if (contestable) addAction(Notification.Action.Builder(null, "Contestar", abrir).build()) }.build()
         try { nm(c).notify(LLAMADA_WA, n) } catch (_: SecurityException) {}
     }
     fun finLlamadaWhatsApp(c: Context) { nm(c).cancel(LLAMADA_WA) }

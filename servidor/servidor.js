@@ -425,7 +425,7 @@ function chatParaApp(chat, uid) {
     return { id: chat.id, tipo: chat.tipo, nombre, foto: chat.tipo === 'privado' ? otro?.foto || null : chat.foto || null,
         otro, miembros: n, rol: yo ? (esAdmin(chat.id, uid) ? 'admin' : yo.rol) : null, ultimo, sinLeer, leidoPorTodos, entregadoPorTodos,
         racha: grupo ? rachaGrupo(chat.id) : null,
-        descripcion: grupo ? chat.descripcion || '' : '', ajustes, solicitudes };
+        descripcion: grupo ? chat.descripcion || '' : '', ajustes, solicitudes, whatsapp: !!chat.wa_jid };
 }
 
 class Problema extends Error { constructor(codigo, msg) { super(msg); this.codigo = codigo; } }

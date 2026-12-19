@@ -625,6 +625,7 @@
         <receiver android:name=".AccionNotificacion" android:exported="false" />
         <activity android:name=".IconosActivity" />
         <activity android:name=".PanelOwnerActivity" android:theme="@style/TemaNegro" />
+        <activity android:name=".WaLlamadaActivity" android:exported="false" android:theme="@style/TemaNegro" android:screenOrientation="portrait" android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTop" />
         <activity android:name=".WhatsAppActivity" android:theme="@style/TemaNegro" android:windowSoftInputMode="adjustResize" />
         <service android:name=".ServicioMusica" android:exported="false" android:foregroundServiceType="mediaPlayback">
             <intent-filter>

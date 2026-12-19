@@ -221,6 +221,7 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     await pausa(20);
     todos = (await pedir('GET', 'chats', owner)).chats;
     const mary = todos.filter(c => c.nombre === 'Mary');
+    assert.equal(mary[0]?.whatsapp, true, 'el chat dice que es de WhatsApp (para el botón de llamar)');
     assert.equal(mary.length, 1, 'ahora sale una sola');
     assert.deepEqual((await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.map(m => m.texto), ['hols', 'otra vez']);
     falso.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '777@lid', id: 'L3', fromMe: false }, pushName: 'Mary', message: { conversation: 'y ya' }, messageTimestamp: ts + 22 }] });
