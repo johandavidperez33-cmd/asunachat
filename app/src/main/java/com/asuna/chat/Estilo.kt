@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable
 /** Personalización del chat: burbujas, fondo, chulitos y letra. Se guarda en el celular. */
 object Estilo {
     /** forma: 0 clásica · 1 pastilla · 2 cuadrada · 3 hoja · 4 nube.  tipo: 0 sólido · 1 degradado · 2 contorno · 3 vidrio */
+    /** tipo 5 = degradado lateral (de izquierda a derecha). */
     /** tipo 4 = punteado. deco = adorno (emoji) en la esquina; deco2 = otro adorno en la esquina contraria. */
     class Burbuja(val nombre: String, val cat: String, val c1: Int, val c2: Int, val tipo: Int, val forma: Int, val deco: String = "", val deco2: String = "", val borde: Int = 0) {
         val texto: Int get() = if (tipo == 2 || tipo == 3 || tipo == 4) Color.WHITE else if (claro(c1) && claro(c2)) 0xFF111111.toInt() else Color.WHITE
@@ -75,6 +76,8 @@ object Estilo {
             l.add(Burbuja(n, "Kawaii", c(a), c(b), if (i % 3 == 2) 0 else 1, listOf(1, 4, 0, 3)[i % 4], d.first, d.second))
             l.add(Burbuja("$n punteado", "Kawaii", c(a), c(b), 4, listOf(4, 1, 3, 0)[i % 4], d.first, ""))
         }
+        // ⚫ Las de entrada (degradado lateral negro y gris): al final para no mover las que ya eligió la gente
+        l.add(lateralMia); l.add(lateralOtro)
         l
     }
 
@@ -101,6 +104,7 @@ object Estilo {
             }
             when (b.tipo) {
                 1 -> relleno.shader = android.graphics.LinearGradient(0f, 0f, w, h, b.c1, b.c2, android.graphics.Shader.TileMode.CLAMP)
+                5 -> relleno.shader = android.graphics.LinearGradient(0f, 0f, w, 0f, b.c1, b.c2, android.graphics.Shader.TileMode.CLAMP)
                 2 -> relleno.color = 0x14FFFFFF
                 3 -> relleno.shader = android.graphics.LinearGradient(0f, 0f, w, h, (b.c1 and 0x00FFFFFF) or 0x66000000, (b.c2 and 0x00FFFFFF) or 0x33000000, android.graphics.Shader.TileMode.CLAMP)
                 4 -> relleno.color = (b.c1 and 0x00FFFFFF) or 0x33000000
@@ -131,6 +135,7 @@ object Estilo {
             cornerRadii = radios
             when (b.tipo) {
                 1 -> { orientation = GradientDrawable.Orientation.TL_BR; colors = intArrayOf(b.c1, b.c2) }
+                5 -> { orientation = GradientDrawable.Orientation.LEFT_RIGHT; colors = intArrayOf(b.c1, b.c2) }
                 2 -> { setColor(0x14FFFFFF); setStroke(Ui.dp(ctx, 2), b.c1) }
                 4 -> { setColor((b.c1 and 0x00FFFFFF) or 0x33000000); setStroke(Ui.dp(ctx, 2), b.c2, Ui.dp(ctx, 6).toFloat(), Ui.dp(ctx, 4).toFloat()) }
                 3 -> { orientation = GradientDrawable.Orientation.TL_BR; colors = intArrayOf((b.c1 and 0x00FFFFFF) or 0x66000000, (b.c2 and 0x00FFFFFF) or 0x33000000); setStroke(Ui.dp(ctx, 1), 0x55FFFFFF) }
@@ -181,11 +186,13 @@ object Estilo {
     // ---- Lo elegido ----
     private fun p(ctx: Context) = ctx.getSharedPreferences("asunachat", Context.MODE_PRIVATE)
     fun mia(ctx: Context) = if(p(ctx).contains("color.ROSA_OSCURO")) Burbuja("Personalizada","Paleta",Ui.ROSA_OSCURO,Ui.ROSA_OSCURO,0,0) else if (!p(ctx).contains("burbujaMia")) verdeClasica else burbujas.getOrElse(p(ctx).getInt("burbujaMia", 0)) { burbujas[0] }
-    /** 💚 La de entrada si no has escogido otra: verde oscuro como WhatsApp. */
-    private val verdeClasica by lazy { Burbuja("Verde clásica", "Neutro", c("#005C4B"), c("#005C4B"), 0, 0) }
-    fun otro(ctx: Context) = burbujas.getOrElse(p(ctx).getInt("burbujaOtro", -1)) { Burbuja("Gris", "Neutro", c("#202C33"), c("#202C33"), 0, 0) }   // como WhatsApp
+    /** ⚫ Las de entrada si no has escogido otras: degradado lateral, la mía de gris oscuro a gris y la de los demás de gris a negro. */
+    private val lateralMia by lazy { Burbuja("Lateral gris", "Neutro", c("#262626"), c("#4A4A4A"), 5, 0) }
+    private val lateralOtro by lazy { Burbuja("Lateral negro", "Neutro", c("#222222"), c("#121212"), 5, 0) }
+    private val verdeClasica get() = lateralMia
+    fun otro(ctx: Context) = burbujas.getOrElse(p(ctx).getInt("burbujaOtro", -1)) { lateralOtro }
     fun fondo(ctx: Context) = p(ctx).getInt("fondo", 0)
-    fun chulito(ctx: Context) = chulitos.getOrElse(p(ctx).getInt("chulito", 0)) { chulitos[0] }
+    fun chulito(ctx: Context) = chulitos.getOrElse(p(ctx).getInt("chulito", 1)) { chulitos[1] }   // de entrada: blancos (van con las burbujas grises)
     fun fuente(ctx: Context): Typeface = Typeface.create(fuentes.getOrElse(p(ctx).getInt("fuente", 0)) { fuentes[0] }.second, Typeface.NORMAL)
     fun tamano(ctx: Context) = tamanos.getOrElse(p(ctx).getInt("tamano", 1)) { tamanos[1] }.second
     fun guardar(ctx: Context, clave: String, v: Int) = p(ctx).edit().putInt(clave, v).apply()

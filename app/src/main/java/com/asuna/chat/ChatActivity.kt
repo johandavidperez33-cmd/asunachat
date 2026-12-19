@@ -88,6 +88,9 @@ open class ChatActivity : Activity() {
     private lateinit var campo: android.widget.EditText
     private lateinit var barraResp: LinearLayout
     private lateinit var textoResp: TextView
+    private lateinit var nombreResp: TextView
+    private lateinit var fotoResp: ImageView
+    private val COLOR_CITA = 0xFFB28DFF.toInt()   // raya y nombre de la respuesta (lila, como WhatsApp)
     private val vistas = mutableMapOf<Int, View>()   // id del mensaje → su burbuja
     private val mensajes = mutableMapOf<Int, JSONObject>()
     private var primero = 0
@@ -157,13 +160,24 @@ open class ChatActivity : Activity() {
         Estilo.ponerFondo(scroll)
         col.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // Barra de "respondiendo a…"
-        barraResp = Ui.fila(this).apply {
-            background = Ui.fondo(Ui.PANEL2, 0f); setPadding(Ui.dp(context, 14), Ui.dp(context, 8), Ui.dp(context, 10), Ui.dp(context, 8)); visibility = View.GONE
+        // Barra de "respondiendo a…" como WhatsApp: tarjeta con raya de color, nombre, el mensaje y ✕
+        barraResp = Ui.fila(this).apply { setPadding(Ui.dp(context, 8), Ui.dp(context, 6), Ui.dp(context, 8), 0); visibility = View.GONE }
+        val tarjetaResp = Ui.fila(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; clipToOutline = true
+            background = Ui.fondo(0xFF1A1A1A.toInt(), Ui.dp(context, 12).toFloat())
         }
-        textoResp = Ui.texto(this, "", 13f, Ui.ROSA).apply { maxLines = 2 }
-        barraResp.addView(textoResp, LinearLayout.LayoutParams(0, -2, 1f))
-        barraResp.addView(Ui.texto(this, "✕", 18f, Ui.GRIS).apply { setPadding(Ui.dp(context, 10), 0, 0, 0); setOnClickListener { responder(null) } })
+        tarjetaResp.addView(View(this).apply { background = Ui.fondo(COLOR_CITA, 0f) }, LinearLayout.LayoutParams(Ui.dp(this, 4), -1))
+        val colResp = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 10), Ui.dp(context, 8), Ui.dp(context, 6), Ui.dp(context, 8)) }
+        nombreResp = Ui.texto(this, "", 14f, COLOR_CITA, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        textoResp = Ui.texto(this, "", 14f, 0xFFB0B0B0.toInt()).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
+        colResp.addView(nombreResp); colResp.addView(textoResp)
+        tarjetaResp.addView(colResp, LinearLayout.LayoutParams(0, -2, 1f))
+        fotoResp = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
+        tarjetaResp.addView(fotoResp, LinearLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 52)))
+        tarjetaResp.addView(Ui.icono(this, R.drawable.ic_cerrar, Ui.GRIS, 18).apply {
+            setPadding(Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 10), Ui.dp(context, 10)); contentDescription = "Cancelar respuesta"
+            setOnClickListener { responder(null) } }, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.TOP })
+        barraResp.addView(tarjetaResp, LinearLayout.LayoutParams(-1, -2))
         col.addView(barraResp)
 
         // Escribir
@@ -653,9 +667,16 @@ open class ChatActivity : Activity() {
             text = Ui.conInsignia(context, de.optString("nombre"), de, 13f).let { n -> if (de.optBoolean("creador")) android.text.SpannableStringBuilder(n).append(" · 👑 Creador") else n } })
         if (Menciones.paraMi(m)) caja.addView(Ui.texto(this, "@ Te mencionaron", 13f, tinta, true))
         if (!m.optBoolean("borrado")) m.optJSONObject("responde")?.let { r ->
-            caja.addView(Ui.texto(this, r.optString("nombre") + "\n" + r.optString("texto"), 13f, tinta).apply {
-                maxLines = 3; background = Ui.fondo(if (mio) 0x14000000 else 0x22FFFFFF, Ui.dp(context, 8).toFloat())
-                setPadding(Ui.dp(context, 8), Ui.dp(context, 4), Ui.dp(context, 8), Ui.dp(context, 4))
+            // Cita como WhatsApp: raya de color a la izquierda, nombre ("Tú" si es mío) y el mensaje
+            caja.addView(Ui.fila(this).apply {
+                gravity = Gravity.CENTER_VERTICAL; clipToOutline = true
+                background = Ui.fondo(if (tinta == Color.WHITE || Color.red(tinta) > 160) 0x26000000 else 0x14000000, Ui.dp(context, 8).toFloat())
+                addView(View(context).apply { setBackgroundColor(COLOR_CITA) }, LinearLayout.LayoutParams(Ui.dp(context, 4), -1))
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 8), Ui.dp(context, 4), Ui.dp(context, 8), Ui.dp(context, 5))
+                    addView(Ui.texto(context, if (r.optInt("usuario") == Api.miId) "Tú" else r.optString("nombre"), 13f, COLOR_CITA, true).apply { maxLines = 1 })
+                    addView(Ui.texto(context, r.optString("texto"), 13.5f, (tinta and 0x00FFFFFF) or 0xCC000000.toInt()).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+                }, LinearLayout.LayoutParams(-2, -2))
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(context, 4) }
             })
         }
@@ -1202,7 +1223,15 @@ open class ChatActivity : Activity() {
     private fun responder(m: JSONObject?) {
         respondeA = m?.optInt("id") ?: 0
         barraResp.visibility = if (m == null) View.GONE else View.VISIBLE
-        if (m != null) { textoResp.text = "↩️ " + (m.optJSONObject("de")?.optString("nombre") ?: "") + ": " + MainActivity.resumen(m); campo.requestFocus() }
+        if (m != null) {
+            val de = m.optJSONObject("de")
+            nombreResp.text = if (de?.optInt("id") == Api.miId) "Tú" else (de?.optString("nombre") ?: "")
+            textoResp.text = MainActivity.resumen(m)
+            val f = m.optString("foto").takeIf { !m.isNull("foto") && it.isNotEmpty() && !m.optBoolean("unaVez") }
+            fotoResp.visibility = if (f != null) View.VISIBLE else View.GONE
+            if (f != null) { fotoResp.setImageDrawable(null); Imagenes.poner(fotoResp, f, 160) }
+            campo.requestFocus()
+        }
     }
 
     /** 🛡️ Owner: lo que decía un mensaje eliminado (lo guarda el servidor 30 días). */
