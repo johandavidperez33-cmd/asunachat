@@ -763,11 +763,19 @@ ruta('POST', '/api/privado', ({ yo, cuerpo }) => {
     }
     if (!otro) falla(404, 'No existe ese usuario');
     if (otro.id === yo.id) falla(400, 'No puedes abrir un chat contigo mismo');
-    if (!sinBloqueo(yo.id,otro.id) || !contactoAutorizado(yo.id,otro.id)) falla(403,'Primero debes enviar una solicitud de mensaje');
+    // 👥 Desde un grupo que los dos comparten se puede escribir por privado sin solicitud (como en WhatsApp)
+    const desdeGrupo = cuerpo.grupo_id != null;
+    // 📱 Persona de WhatsApp: solo su dueño (el Owner o su cuenta de prueba) le escribe, y el chat sale por WhatsApp
+    const dueWa = otro.wa_jid ? whatsapp.duenoDe(otro.id) : null;
+    if (otro.wa_jid && dueWa !== yo.id) falla(403, 'Esa persona solo está en WhatsApp');
+    if (!sinBloqueo(yo.id,otro.id)) falla(403,'No puedes escribirle: hay un bloqueo');
+    if (!desdeGrupo && !dueWa && !contactoAutorizado(yo.id,otro.id)) falla(403,'Primero debes enviar una solicitud de mensaje');
     const clave = [yo.id, otro.id].sort((a, b) => a - b).join('-');
     let chat = q('SELECT * FROM chats WHERE clave_privado = ?').get(clave);
     if (!chat) {
-        const r = q('INSERT INTO chats (tipo, clave_privado, creado_por, creado) VALUES (?,?,?,?)').run('privado', clave, yo.id, ahora());
+        const r = dueWa
+            ? q('INSERT INTO chats (tipo, clave_privado, creado_por, creado, wa_jid, wa_dueno) VALUES (?,?,?,?,?,?)').run('privado', clave, yo.id, ahora(), otro.wa_jid, otro.wa_dueno ?? null)
+            : q('INSERT INTO chats (tipo, clave_privado, creado_por, creado) VALUES (?,?,?,?)').run('privado', clave, yo.id, ahora());
         for (const uid of [yo.id, otro.id]) q('INSERT INTO miembros (chat_id, usuario_id, unido) VALUES (?,?,?)').run(r.lastInsertRowid, uid, ahora());
         chat = q('SELECT * FROM chats WHERE id = ?').get(r.lastInsertRowid);
     }
@@ -937,7 +945,7 @@ ruta('POST', '/api/chats/(\\d+)/mensajes', async ({ yo, params, cuerpo }) => {
     if (!foto && arch?.tipo === 'video') foto = await portadaVideo(arch.url);
     const resp = parseInt(cuerpo.responde_a, 10) || 0;
     const respondeA = resp && q('SELECT id FROM mensajes WHERE id = ? AND chat_id = ?').get(resp, chat.id) ? resp : null;
-    const m0 = guardarMensaje(chat.id, yo.id, t, foto, 0, respondeA, arch, cuerpo.sticker && foto ? 1 : 0, (foto || arch?.tipo === 'video') ? Math.min(2, Math.max(0, cuerpo.una_vez === true ? 1 : parseInt(cuerpo.una_vez, 10) || 0)) : 0);
+    const m0 = guardarMensaje(chat.id, yo.id, t, foto, 0, respondeA, arch, cuerpo.sticker && foto ? 1 : 0, (foto || ['video', 'audio', 'voz'].includes(arch?.tipo)) ? Math.min(2, Math.max(0, cuerpo.una_vez === true ? 1 : parseInt(cuerpo.una_vez, 10) || 0)) : 0);
     const m = m0;
     if (chat.wa_jid) whatsapp.reenviar(chat, m);   // 📱 también sale por WhatsApp
     // Enviar también confirma la lectura de los mensajes anteriores.

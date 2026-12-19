@@ -790,6 +790,10 @@ async function contenidoDe(m, c) {
     const t = textoDe(c);
     if (t != null) return { texto: t };
     const medio = c.imageMessage || c.stickerMessage || c.videoMessage || c.audioMessage || c.documentMessage;
+    // 1️⃣ "Ver/oír una vez" que WhatsApp manda vacío al dispositivo vinculado (pasa mucho con las notas de voz):
+    //    antes no se guardaba nada y el mensaje no salía en AsunaChat; ahora queda el aviso
+    if (!medio && (m.message?.viewOnceMessage || m.message?.viewOnceMessageV2 || m.message?.viewOnceMessageV2Extension))
+        return { texto: `1️⃣ ${m.message?.viewOnceMessageV2Extension ? '🎤 Nota de voz' : 'Mensaje'} de una vez (ábrelo en tu celular)` };
     if (!medio) return null;
     const etiqueta = c.imageMessage ? '📷 Foto' : c.stickerMessage ? '🌟 Sticker' : c.videoMessage ? '🎥 Video' : c.audioMessage ? (c.audioMessage.ptt ? '🎤 Nota de voz' : '🎵 Audio') : '📄 ' + (c.documentMessage.fileName || 'Documento');
     const leyenda = medio.caption || '';

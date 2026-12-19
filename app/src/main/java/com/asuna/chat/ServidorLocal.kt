@@ -423,7 +423,7 @@ object ServidorLocal {
                         }
                         val m = mensaje(id, uid, t, if (b.has("foto")) guardarFoto(b.getString("foto")) else null, respondeA = b.optInt("responde_a"), archivo = arch, sticker = b.optBoolean("sticker") && b.has("foto"),
                             // ① / ② se guarda ANTES de avisar a la app (antes llegaba como foto normal)
-                            veces = if (b.has("foto")) (if (b.optBoolean("una_vez")) 1 else b.optInt("una_vez")).coerceIn(0, 2) else 0)
+                            veces = if (b.has("foto") || arch?.optString("tipo") in listOf("video", "audio", "voz")) (if (b.optBoolean("una_vez")) 1 else b.optInt("una_vez")).coerceIn(0, 2) else 0)
                         miembro(id, uid)?.put("leido", m.optInt("id"))
                         responderDemo(id, m)
                         JSONObject().put("mensaje", mensajeApp(m))

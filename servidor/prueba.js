@@ -180,6 +180,8 @@ servidor.listen(0, async () => {
             revisar(f.mensaje && f.mensaje.unaVez === true && f.mensaje.veces === 1, 'foto de una vez');
             const f2 = await api('POST', `/api/chats/${g.chat.id}/mensajes`, { foto: png, una_vez: 2 }, a.token);
             revisar(f2.mensaje && f2.mensaje.veces === 2, 'foto de dos veces');
+            const voz = await api('POST', `/api/chats/${g.chat.id}/mensajes`, { archivo: Buffer.from('audio').toString('base64'), nombre: 'voz_3.m4a', mime: 'audio/mp4', tipo: 'voz', una_vez: 1 }, a.token);
+            revisar(voz.mensaje && voz.mensaje.unaVez === true && voz.mensaje.archivo?.tipo === 'voz', 'nota de voz de una vez');
             revisar((await api('GET', `/api/chats/${g.chat.id}`, null, b.token)).invitacion, 'miembro ve el enlace del grupo');
         }
         // 🚫 Bloqueo
@@ -520,6 +522,19 @@ servidor.listen(0, async () => {
             const privado = await api('POST', '/api/privado', { usuario: 'beto', grupo_id: grupo, usuario_id: uid }, a.token);
             revisar(privado.chat?.id === p.chat.id, 'abrir el privado existente desde un grupo');
             revisar((await api('POST', '/api/privado', { usuario: 'beto', grupo_id: grupo, usuario_id: uid }, c.token)).codigo === 403, 'el grupo debe ser compartido');
+            // 👥 Escribir por privado desde el grupo sin solicitud previa
+            // (Eva se registra desde otra IP local: la de la prueba ya gastó sus intentos de registro)
+            const eva = await new Promise((listo, mal) => {
+                const r = require('http').request(base + '/api/registro', { method: 'POST', localAddress: '127.0.0.2', headers: { 'Content-Type': 'application/json' } }, (res) => {
+                    let t = ''; res.on('data', d => t += d); res.on('end', () => listo(JSON.parse(t))); });
+                r.on('error', mal); r.end(JSON.stringify({ usuario: 'eva', nombre: 'Eva', clave: 'secreta5', telefono: '573007777123', correo: 'eva@prueba.com' }));
+            });
+            await api('POST', `/api/chats/${grupo}/agregar`, { usuario: 'eva' }, a.token);
+            revisar((await api('POST', '/api/privado', { usuario: 'eva' }, b.token)).codigo === 403, 'fuera del grupo sigue pidiendo solicitud');
+            const deGrupo = await api('POST', '/api/privado', { usuario: 'eva', grupo_id: grupo, usuario_id: eva.yo.id }, b.token);
+            revisar(deGrupo.chat?.otro?.id === eva.yo.id, 'privado desde el grupo sin solicitud');
+            revisar((await api('POST', `/api/chats/${deGrupo.chat.id}/mensajes`, { texto: 'hola desde el grupo' }, b.token)).mensaje, 'escribir al privado abierto desde el grupo');
+            await api('POST', `/api/chats/${grupo}/expulsar`, { usuario_id: eva.yo.id }, a.token);
             const enviar = async (texto, token) => (await api('POST', `/api/chats/${grupo}/mensajes`, { texto }, token)).mensaje;
             const m = await enviar('Hola @Beto, @beto y @caro', a.token);
             revisar(m.menciones.length === 1 && m.menciones[0] === uid, 'menciones únicas solo del grupo');
