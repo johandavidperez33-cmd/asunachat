@@ -1531,7 +1531,7 @@ open class ChatActivity : Activity() {
     /** Primer cuadro del video (para verlo como en WhatsApp). */
     private fun miniaturaVideo(uri: android.net.Uri): String? = try {
         val r = android.media.MediaMetadataRetriever(); r.setDataSource(this, uri)
-        val bmp = r.getFrameAtTime(500_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC); r.release()
+        val bmp = (r.getFrameAtTime(500_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: r.getFrameAtTime()); r.release()   // (video corto: el primer cuadro)
         bmp?.let { b ->
             val esc = minOf(1f, 960f / maxOf(b.width, b.height))
             val f = if (esc < 1f) android.graphics.Bitmap.createScaledBitmap(b, (b.width * esc).toInt(), (b.height * esc).toInt(), true) else b
