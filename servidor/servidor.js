@@ -56,6 +56,9 @@ CREATE TABLE IF NOT EXISTS llamadas (
   creado INTEGER NOT NULL, estado TEXT NOT NULL DEFAULT 'sonando', duracion INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS reportes (
   id INTEGER PRIMARY KEY, de INTEGER NOT NULL, tipo TEXT NOT NULL, objetivo INTEGER NOT NULL, motivo TEXT, creado INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS borrados (
+  mensaje_id INTEGER PRIMARY KEY, texto TEXT, foto TEXT, archivo TEXT, archivo_nombre TEXT, archivo_tipo TEXT, archivo_mime TEXT,
+  borrado_por INTEGER, borrado_en INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS bloqueos (
   usuario_id INTEGER NOT NULL, bloqueado_id INTEGER NOT NULL, PRIMARY KEY (usuario_id, bloqueado_id));
 CREATE INDEX IF NOT EXISTS idx_miembros_usuario ON miembros(usuario_id);
@@ -1458,6 +1461,31 @@ ruta('POST', '/api/owner/eliminar-cuenta', ({ yo, cuerpo }) => {
     for (const r of conexiones.get(id) || []) { try { r.end(); } catch { } }
     return { ok: true };
 });
+// 🛡️ Mensajes eliminados en chats de AsunaChat: el owner los puede revisar 30 días (por si hay reportes).
+//    Los de WhatsApp no se guardan. Pasados 30 días se borran del todo (texto y archivos).
+const DIAS_BORRADOS = 30;
+function guardarBorrado(m, quien) {
+    if (q('SELECT wa_jid FROM chats WHERE id = ?').get(m.chat_id)?.wa_jid) return false;
+    if (!m.texto && !m.foto && !m.archivo) return false;
+    q('INSERT OR REPLACE INTO borrados (mensaje_id, texto, foto, archivo, archivo_nombre, archivo_tipo, archivo_mime, borrado_por, borrado_en) VALUES (?,?,?,?,?,?,?,?,?)')
+        .run(m.id, m.texto || null, m.foto || null, m.archivo || null, m.archivo_nombre || null, m.archivo_tipo || null, m.archivo_mime || null, quien, ahora());
+    return true;
+}
+function limpiarBorrados() {
+    for (const b of q('SELECT * FROM borrados WHERE borrado_en < ?').all(ahora() - DIAS_BORRADOS * 86400000)) {
+        borrarFoto(b.foto);
+        if (b.archivo) fs.rm(path.join(ARCHIVOS, b.archivo), { force: true }, () => {});
+        q('DELETE FROM borrados WHERE mensaje_id = ?').run(b.mensaje_id);
+    }
+}
+setInterval(() => { try { limpiarBorrados(); } catch (e) { console.error('Borrados:', e.message); } }, 3600000).unref();
+ruta('GET', '/api/owner/borrado/(\\d+)', ({ yo, params }) => {
+    soloOwner(yo);
+    const b = q('SELECT b.*, u.nombre por FROM borrados b LEFT JOIN usuarios u ON u.id = b.borrado_por WHERE b.mensaje_id = ?').get(parseInt(params[1], 10) || 0);
+    if (!b) falla(404, 'Ese mensaje no se guardó (era de WhatsApp, de antes de esta función o de hace más de 30 días)');
+    return { texto: b.texto || '', foto: b.foto || null, borradoPor: b.por || '', borradoEn: b.borrado_en,
+        archivo: b.archivo ? { url: b.archivo, nombre: b.archivo_nombre || 'archivo', tipo: b.archivo_tipo || 'documento', mime: b.archivo_mime || '' } : null };
+});
 ruta('POST', '/api/owner/borrar-mensaje', ({ yo, cuerpo }) => {
     soloOwner(yo);
     const m = q('SELECT * FROM mensajes WHERE id = ?').get(parseInt(cuerpo.id, 10) || 0);
@@ -1662,8 +1690,10 @@ ruta('POST', '/api/mensajes/(\\d+)/borrar', ({ yo, params }) => {
     }
     q('UPDATE mensajes SET borrado = 1, menciones = NULL, texto = NULL, foto = NULL, archivo = NULL WHERE id = ?').run(m.id);
     whatsapp.borrado(m);   // 📱 también se borra en WhatsApp (si era mío)
-    borrarFoto(m.foto);
-    if (m.archivo) fs.rm(path.join(ARCHIVOS, m.archivo), { force: true }, () => {});
+    if (!guardarBorrado(m, yo.id)) {
+        borrarFoto(m.foto);
+        if (m.archivo) fs.rm(path.join(ARCHIVOS, m.archivo), { force: true }, () => {});
+    }
     avisarChat(m.chat_id, { tipo: 'borrado', chat: m.chat_id, id: m.id });
     return { ok: true };
 });
