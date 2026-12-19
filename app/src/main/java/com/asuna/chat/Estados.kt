@@ -285,8 +285,8 @@ class EstadoActivity : Activity() {
         // 📱 La foto o el video ocupan toda la pantalla, pero el nombre y la hora quedan debajo de la barra del celular
         // y los botones de abajo encima de la barra de gestos (sin cortarse), como WhatsApp
         val arribaPad = arriba.paddingTop; val abajoPad = abajo.paddingBottom
+        @Suppress("DEPRECATION")
         fondo.setOnApplyWindowInsetsListener { _, ins ->
-            @Suppress("DEPRECATION")
             val (sup, inf) = if (android.os.Build.VERSION.SDK_INT >= 30)
                 ins.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()).let { it.top to it.bottom }
             else ins.stableInsetTop to ins.stableInsetBottom
