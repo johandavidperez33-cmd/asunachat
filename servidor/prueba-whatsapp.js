@@ -16,16 +16,20 @@ whatsapp._pruebas.cambiarMedia(async () => JPG);
 whatsapp._pruebas.sinPausas();
 // 🎙️ baileys-voip falso: una llamada que se puede contestar, con audio de ida y vuelta
 const { PassThrough } = require('stream');
-let gestor, llamadaFalsa, micFalso;
+let gestor, llamadaFalsa, micFalso, camFalsa;
 whatsapp._pruebas.cambiarVoip(async () => ({
     StreamType: { Raw: 'raw' }, CallStatus: { Active: 'active', Ended: 'ended' },
     createCallManager: () => (gestor = new EventEmitter()),
     createAudioPlayer: () => ({ play(r) { micFalso = r; } }),
     createAudioResource: (st) => st,
+    VideoStreamType: { H264: 'h264' },
+    createVideoPlayer: () => ({ play(r) { camFalsa = r; } }),
+    createVideoResource: (st, o) => { assert.equal(o.inputType, 'h264'); return st; },
 }));
 function nuevaLlamadaFalsa(id) {
     llamadaFalsa = Object.assign(new EventEmitter(), { id, peer: '573204215813@s.whatsapp.net', colgada: false, silencio: false,
-        voz: new PassThrough(), subscribe() { }, receiver: { subscribe: () => llamadaFalsa.voz },
+        voz: new PassThrough(), subscribe() { }, receiver: { subscribe: () => llamadaFalsa.voz }, videoReceiver: new EventEmitter(),
+        claves: 0, requestKeyframe() { llamadaFalsa.claves++; }, camara: true, stopVideo: async () => { llamadaFalsa.camara = false; }, resumeVideo: async () => { llamadaFalsa.camara = true; },
         setMuted: async (m) => { llamadaFalsa.silencio = m; }, hangup: async () => { llamadaFalsa.colgada = true; } });
     return llamadaFalsa;
 }
@@ -356,6 +360,41 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     await pedir('POST', 'owner/whatsapp/llamada/llamar', owner, { chat: mary[0].id }, 409);   // ya hay una
     llamadaFalsa.emit('stateChange', {}, { status: 'ended' });
     assert.equal(await ultimoTexto(), '📞 Llamada de WhatsApp sin contestar');
+
+    // 📹 Videollamada: el video pasa por el servidor sin recodificar (cuadros con largo, giro y clave)
+    const cuadro = (datos, giro, clave) => Buffer.concat([Buffer.from([0, 0, 0, datos.length, giro, clave ? 1 : 0]), Buffer.from(datos)]);
+    let opcionesLlamada;
+    gestor.place = async (_jid, o) => { opcionesLlamada = o; return nuevaLlamadaFalsa('C5'); };
+    const vl = await pedir('POST', 'owner/whatsapp/llamada/llamar', owner, { chat: mary[0].id, video: true });
+    assert.equal(vl.video, true); assert.deepEqual(opcionesLlamada, { video: true });
+    llamadaFalsa.emit('stateChange', {}, { status: 'active' });
+    const ctrlV = new AbortController();
+    const pant = await fetch(url('wa-video/C5'), { headers: { Authorization: 'Bearer ' + owner.token }, signal: ctrlV.signal });
+    assert.equal(pant.status, 200);
+    assert.ok(llamadaFalsa.claves >= 1, 'pide un cuadro clave al abrir la pantalla');
+    const lectorV = pant.body.getReader();
+    llamadaFalsa.videoReceiver.emit('frame', { data: new Uint8Array([7, 7]), keyframe: false, orientation: 0 });   // (sin clave: no sirve aún)
+    llamadaFalsa.videoReceiver.emit('frame', { data: new Uint8Array([5, 6, 7]), keyframe: true, orientation: 90 });
+    let recibido = [];
+    while (recibido.length < 9) recibido.push(...(await lectorV.read()).value);
+    assert.deepEqual(recibido, [0, 0, 0, 3, 1, 1, 5, 6, 7], 'el video de la otra persona llega con su giro');
+    const camV = [];
+    camFalsa.on('data', (d) => camV.push(...d));
+    await fetch(url('wa-video/C5'), { method: 'POST', body: Buffer.concat([cuadro([1, 1], 0, false), cuadro([2, 2, 2], 0, true), cuadro([3], 0, false)]), headers: { Authorization: 'Bearer ' + owner.token } });
+    assert.deepEqual(camV, [2, 2, 2, 3], 'mi cámara llega a WhatsApp desde el primer cuadro clave');
+    assert.equal((await fetch(url('wa-video/C5'), { headers: { Authorization: 'Bearer ' + otro.token } })).status, 403);
+    await pedir('POST', 'owner/whatsapp/llamada/camara', owner, { id: 'C5', encendida: false });
+    assert.equal(llamadaFalsa.camara, false);
+    await pedir('POST', 'owner/whatsapp/llamada/colgar', owner, { id: 'C5' });
+    ctrlV.abort();
+    assert.match(await ultimoTexto(), /^📹 Videollamada de WhatsApp · 0:0\d$/);
+    // Videollamada que entra: se puede contestar con video
+    let aceptadaCon;
+    gestor.emit('incoming', { id: 'C6', isGroup: false, isVideo: true, accept: async (o) => { aceptadaCon = o; return nuevaLlamadaFalsa('C6'); } });
+    falso.ev.emit('call', [{ id: 'C6', from: '573204215813@s.whatsapp.net', status: 'offer', isVideo: true, offline: false }]);
+    assert.equal((await pedir('POST', 'owner/whatsapp/llamada/contestar', owner, { id: 'C6' })).video, true);
+    assert.deepEqual(aceptadaCon, { video: true });
+    await pedir('POST', 'owner/whatsapp/llamada/colgar', owner, { id: 'C6' });
 
     // 🔌 Desvinculado: no deja mandar (y no guarda el mensaje); los chats quedan como historial
     await pedir('POST', 'owner/whatsapp/desvincular', owner, {});

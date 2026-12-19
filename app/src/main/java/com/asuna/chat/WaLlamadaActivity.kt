@@ -16,6 +16,8 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.WindowManager
+import android.graphics.Color
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.json.JSONObject
@@ -23,10 +25,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 📞 Llamada de voz de WhatsApp dentro de AsunaChat (experimental).
+ * 📞📹 Llamada de voz y videollamada de WhatsApp dentro de AsunaChat (experimental).
  * El servidor habla con WhatsApp; aquí solo se manda el micrófono y se oye a la otra persona
  * (audio PCM 16 kHz mono, el mismo formato que usa el servidor).
- * Extras: "id" (llamada que entra), "chat", "nombre", "llamar" (true = llamar tú a ese chat).
+ * 📹 Video: ver WaVideo.kt (el celular comprime y descomprime; el servidor solo lo pasa).
+ * Extras: "id" (llamada que entra), "chat", "nombre", "llamar" (true = llamar tú a ese chat), "video".
  */
 class WaLlamadaActivity : Activity() {
     companion object {
@@ -56,6 +59,17 @@ class WaLlamadaActivity : Activity() {
     private var conOido: HttpURLConnection? = null
     private val audio by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     private var pendiente: (() -> Unit)? = null
+    private var video = false
+    private var camaraApagada = false
+    private var egl: org.webrtc.EglBase? = null
+    private var raiz: FrameLayout? = null
+    private var mia: org.webrtc.SurfaceViewRenderer? = null
+    private var camara: CamaraWa? = null
+    private var pantalla: PantallaWa? = null
+
+    private lateinit var tiempo: TextView
+    private lateinit var cara: LinearLayout
+    private var marcoMia: android.view.View? = null
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -65,54 +79,137 @@ class WaLlamadaActivity : Activity() {
         if (android.os.Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
         id = intent.getStringExtra("id") ?: ""
         chat = intent.getIntExtra("chat", 0)
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(0xFF0B141A.toInt()); setPadding(Ui.dp(context, 24), Ui.dp(context, 90), Ui.dp(context, 24), Ui.dp(context, 48))
-        }
-        col.addView(Ui.texto(this, "📞 WhatsApp", 14f, 0xFF25D366.toInt(), true).apply { gravity = Gravity.CENTER })
-        col.addView(Ui.texto(this, intent.getStringExtra("nombre") ?: "Llamada", 28f, 0xFFFFFFFF.toInt(), true).apply {
-            gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 12), 0, Ui.dp(context, 8)) })
-        estado = Ui.texto(this, "", 16f, 0xFFB0BEC5.toInt()).apply { gravity = Gravity.CENTER }
-        col.addView(estado)
-        col.addView(android.view.View(this), LinearLayout.LayoutParams(1, 0, 1f))
-        botones = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        col.addView(botones, LinearLayout.LayoutParams(-1, -2))
-        setContentView(col)
+        video = intent.getBooleanExtra("video", false)
+        armarPantalla()
         Notificaciones.finLlamadaWhatsApp(this)
         if (intent.getBooleanExtra("llamar", false)) conPermiso { llamar() } else entrante()
     }
 
-    // ---------- Pantallas ----------
-    private fun entrante() {
-        estado.text = "te está llamando…"
-        botones.removeAllViews()
-        boton("Rechazar", 0xFFE53935.toInt()) {
-            Api.enFondoSimple { Api.post("/api/owner/whatsapp/rechazar", "id" to id) }; finish()
+    // ---------- 🖼️ Pantalla (igual que las llamadas de AsunaChat) ----------
+    private fun armarPantalla() {
+        val nombre = intent.getStringExtra("nombre") ?: "Llamada"
+        val r = FrameLayout(this).apply { setBackgroundColor(0xFF0B0B0E.toInt()) }
+        raiz = r
+        cara = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, Ui.dp(context, 110), 0, 0)
+            addView(Ui.avatar(context, 120, nombre, intent.getStringExtra("foto")?.takeIf { it.isNotEmpty() && it != "null" }))
+            addView(Ui.texto(context, nombre, 28f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 20), 0, 0) })
         }
-        boton("Contestar", 0xFF25D366.toInt()) { conPermiso { contestar() } }
+        r.addView(cara, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        estado = Ui.texto(this, "", 16f, 0xFFCCCCCC.toInt()).apply { gravity = Gravity.CENTER }
+        tiempo = Ui.texto(this, "", 15f, Color.WHITE, true).apply { gravity = Gravity.CENTER }
+        info.addView(estado); info.addView(tiempo)
+        r.addView(info, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = Ui.dp(this@WaLlamadaActivity, 360) })
+        r.addView(android.view.View(this).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xAA000000.toInt(), 0)) },
+            FrameLayout.LayoutParams(-1, Ui.dp(this, 150), Gravity.TOP))
+        botones = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        r.addView(botones, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@WaLlamadaActivity, 22) })
+        setContentView(r)
+    }
+
+    private fun boton(icono: Int, texto: String, fondo: Int, tam: Int = 72, hacer: () -> Unit): android.view.View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(Ui.dp(context, 2), 0, Ui.dp(context, 2), 0) }
+        val b = FrameLayout(this).apply {
+            background = Ui.fondo(fondo, Ui.dp(context, tam / 2).toFloat())
+            addView(Ui.icono(context, icono, Color.WHITE, 28), FrameLayout.LayoutParams(Ui.dp(context, 28), Ui.dp(context, 28), Gravity.CENTER))
+            setOnClickListener { hacer() }
+        }
+        col.addView(b, LinearLayout.LayoutParams(Ui.dp(this, tam), Ui.dp(this, tam)))
+        col.addView(Ui.texto(this, texto, 12f, 0xFFDDDDDD.toInt()).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 6), 0, 0) })
+        return col
+    }
+    /** Botón redondo solo con ícono, para la barra flotante. */
+    private fun redondo(icono: Int, fondo: Int, tinta: Int = Color.WHITE, tam: Int = 46, desc: String, hacer: (android.view.View) -> Unit) = FrameLayout(this).apply {
+        contentDescription = desc
+        background = Ui.fondo(fondo, Ui.dp(context, tam / 2).toFloat())
+        addView(Ui.icono(context, icono, tinta, 22), FrameLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22), Gravity.CENTER))
+        setOnClickListener { hacer(this) }
+    }
+    private fun pintarBoton(v: android.view.View, activo: Boolean) = ((v as FrameLayout).apply { background = Ui.fondo(if (activo) Color.WHITE else 0x33FFFFFF, Ui.dp(context, 23).toFloat()) }
+        .getChildAt(0) as android.widget.ImageView).setColorFilter(if (activo) Ui.NEGRO else Color.WHITE)
+
+    private fun entrante() {
+        estado.text = if (video) "📹 Videollamada entrante" else "📞 Llamada entrante"
+        botones.removeAllViews()
+        val fila = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        botones.addView(fila, LinearLayout.LayoutParams(-1, -2))
+        fila.addView(boton(R.drawable.ic_llamada, "Rechazar", 0xFFFF3B30.toInt()) {
+            Api.enFondoSimple { Api.post("/api/owner/whatsapp/rechazar", "id" to id) }; finish()
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        fila.addView(boton(if (video) R.drawable.ic_video else R.drawable.ic_llamada, "Contestar", 0xFF34C759.toInt()) { conPermiso { contestar() } },
+            LinearLayout.LayoutParams(0, -2, 1f))
     }
 
     private fun enLlamada() {
         botones.removeAllViews()
-        boton("🔇 Silencio", 0xFF37474F.toInt()) { b ->
-            silencio = !silencio; b.alpha = if (silencio) 1f else 0.6f
+        // 💊 Barra flotante y delgada con solo íconos (como en las llamadas de AsunaChat)
+        val fila = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.fondo(0xCC1C1C20.toInt(), Ui.dp(context, 30).toFloat()); elevation = Ui.dp(context, 10).toFloat()
+            setPadding(Ui.dp(context, 8), Ui.dp(context, 7), Ui.dp(context, 8), Ui.dp(context, 7))
+        }
+        botones.addView(fila, LinearLayout.LayoutParams(-2, -2))
+        val lp = { LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)).apply { setMargins(Ui.dp(this@WaLlamadaActivity, 5), 0, Ui.dp(this@WaLlamadaActivity, 5), 0) } }
+        fila.addView(redondo(R.drawable.ic_mic, if (silencio) Color.WHITE else 0x33FFFFFF, if (silencio) Ui.NEGRO else Color.WHITE, desc = "Silenciar") { v ->
+            silencio = !silencio; pintarBoton(v, silencio)
             Api.enFondoSimple { Api.post("/api/owner/whatsapp/llamada/silencio", "id" to id, "silencio" to silencio) }
-        }.alpha = 0.6f
-        boton("🔊 Altavoz", 0xFF37474F.toInt()) { b ->
-            altavoz = !altavoz; b.alpha = if (altavoz) 1f else 0.6f
+        }, lp())
+        fila.addView(redondo(R.drawable.ic_sonido, if (altavoz) Color.WHITE else 0x33FFFFFF, if (altavoz) Ui.NEGRO else Color.WHITE, desc = "Altavoz") { v ->
+            altavoz = !altavoz; pintarBoton(v, altavoz)
             @Suppress("DEPRECATION") audio.isSpeakerphoneOn = altavoz
-        }.alpha = 0.6f
-        boton("Colgar", 0xFFE53935.toInt()) { colgar() }
+        }, lp())
+        if (camara != null) {
+            fila.addView(redondo(R.drawable.ic_video, 0x33FFFFFF, desc = "Cámara") { v ->
+                camaraApagada = !camaraApagada; pintarBoton(v, camaraApagada)
+                camara?.enviar(!camaraApagada)
+                marcoMia?.visibility = if (camaraApagada) android.view.View.INVISIBLE else android.view.View.VISIBLE
+                Api.enFondoSimple { Api.post("/api/owner/whatsapp/llamada/camara", "id" to id, "encendida" to !camaraApagada) }
+            }, lp())
+            fila.addView(redondo(R.drawable.ic_girar, 0x33FFFFFF, desc = "Girar") { camara?.girar() }, lp())
+        }
+        fila.addView(redondo(R.drawable.ic_llamada, 0xFFFF3B5C.toInt(), tam = 52, desc = "Colgar") { colgar() },
+            LinearLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 52)).apply { leftMargin = Ui.dp(this@WaLlamadaActivity, 5) })
     }
 
-    private fun boton(t: String, color: Int, accion: (TextView) -> Unit): TextView {
-        val b = Ui.texto(this, t, 15f, 0xFFFFFFFF.toInt(), true).apply {
-            gravity = Gravity.CENTER; background = Ui.fondo(color, Ui.dp(context, 32).toFloat())
-            setPadding(Ui.dp(context, 14), Ui.dp(context, 16), Ui.dp(context, 14), Ui.dp(context, 16))
-        }
-        b.setOnClickListener { accion(b) }
-        botones.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this@WaLlamadaActivity, 6), 0, Ui.dp(this@WaLlamadaActivity, 6), 0) })
-        return b
+    /** 📹 Prende mi cámara (si hay permiso) y la pantalla con el video de la otra persona. */
+    private fun empezarVideo() {
+        val r = raiz ?: return
+        if (pantalla != null || id.isEmpty()) return
+        // Video de la otra persona a pantalla completa (aparece con el primer cuadro, como en AsunaChat)
+        val p = PantallaWa(this, id).apply { alpha = 0f; alPrimerCuadro = { alpha = 1f; cara.visibility = android.view.View.GONE } }
+        pantalla = p
+        r.addView(p, 0, FrameLayout.LayoutParams(-1, -1))
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+        try {
+            org.webrtc.PeerConnectionFactory.initialize(org.webrtc.PeerConnectionFactory.InitializationOptions.builder(applicationContext).createInitializationOptions())
+            val e = org.webrtc.EglBase.create(); egl = e
+            val v = org.webrtc.SurfaceViewRenderer(this).apply {
+                init(e.eglBaseContext, null); setMirror(true); setZOrderMediaOverlay(true)
+                setScalingType(org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+            }
+            mia = v
+            // 🪟 Mi cámara en una ventanita redondeada con borde y sombra (igual que AsunaChat)
+            val marco = FrameLayout(this).apply {
+                background = Ui.fondo(0xFF000000.toInt(), Ui.dp(context, 20).toFloat()); elevation = Ui.dp(context, 8).toFloat()
+                outlineProvider = android.view.ViewOutlineProvider.BACKGROUND; clipToOutline = true
+                foreground = Ui.fondo(0, Ui.dp(context, 20).toFloat()).apply { setStroke(Ui.dp(context, 2), 0xCCFFFFFF.toInt()) }
+            }
+            marco.addView(v, FrameLayout.LayoutParams(-1, -1))
+            marcoMia = marco
+            r.addView(marco, FrameLayout.LayoutParams(Ui.dp(this, 104), Ui.dp(this, 150), Gravity.TOP or Gravity.END).apply {
+                topMargin = Ui.dp(this@WaLlamadaActivity, 104); rightMargin = Ui.dp(this@WaLlamadaActivity, 16) })
+            val c = CamaraWa(this, e, v, id)
+            if (c.empezar()) camara = c else { r.removeView(marco); marcoMia = null; mia = null; Ui.aviso(this, "Tu celular no pudo prender la cámara para WhatsApp") }
+        } catch (_: Exception) { Ui.aviso(this, "No se pudo prender la cámara") }
+    }
+
+    private fun pararVideo() {
+        camara?.detener(); camara = null
+        pantalla?.parar(); pantalla = null
+        try { mia?.release() } catch (_: Exception) { }
+        mia = null
+        egl?.release(); egl = null
     }
 
     // ---------- Acciones ----------
@@ -125,9 +222,9 @@ class WaLlamadaActivity : Activity() {
 
     private fun llamar() {
         estado.text = "Llamando…"
-        Api.enFondoSimple({ Api.post("/api/owner/whatsapp/llamada/llamar", "chat" to chat) },
+        Api.enFondoSimple({ Api.post("/api/owner/whatsapp/llamada/llamar", "chat" to chat, "video" to video) },
             { err -> runOnUiThread { Ui.aviso(this, err); finish() } }) { r -> runOnUiThread { id = r.optString("id"); empezarAudio(); enLlamada() } }
-        botones.removeAllViews(); boton("Colgar", 0xFFE53935.toInt()) { colgar() }
+        enLlamada()
     }
 
     private fun colgar() {
@@ -152,7 +249,8 @@ class WaLlamadaActivity : Activity() {
     private fun contar() {
         if (inicio == 0L || isFinishing) return
         val seg = (System.currentTimeMillis() - inicio) / 1000
-        estado.text = String.format("%d:%02d", seg / 60, seg % 60)
+        estado.text = if (video) "" else "En llamada"
+        tiempo.text = String.format("%d:%02d", seg / 60, seg % 60)
         reloj.postDelayed({ contar() }, 1000)
     }
 
@@ -170,6 +268,9 @@ class WaLlamadaActivity : Activity() {
         if (sonando || id.isEmpty()) return
         sonando = true
         audio.mode = AudioManager.MODE_IN_COMMUNICATION
+        if (video) { empezarVideo(); altavoz = true; @Suppress("DEPRECATION") audio.isSpeakerphoneOn = true }
+        // 🎤 Que el micrófono (y la cámara) sigan aunque salgas de la app; notificación arriba para volver
+        ServicioLlamada.empezar(this, intent.getStringExtra("nombre") ?: "WhatsApp", video) { colgar() }
         val ruta = Api.servidor + "/api/wa-audio/" + java.net.URLEncoder.encode(id, "UTF-8")
         // 🎤 Micrófono → servidor
         mic = Thread {
@@ -229,6 +330,8 @@ class WaLlamadaActivity : Activity() {
     private fun pararAudio() {
         if (!sonando) return
         sonando = false
+        ServicioLlamada.terminar(this)
+        pararVideo()
         try { conOido?.disconnect() } catch (_: Exception) { }
         try { conMic?.disconnect() } catch (_: Exception) { }
         audio.mode = AudioManager.MODE_NORMAL
@@ -237,15 +340,18 @@ class WaLlamadaActivity : Activity() {
 
     // ---------- Permiso del micrófono ----------
     private fun conPermiso(hacer: () -> Unit) {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return hacer()
+        val faltan = listOfNotNull(Manifest.permission.RECORD_AUDIO, if (video) Manifest.permission.CAMERA else null)
+            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (faltan.isEmpty()) return hacer()
         pendiente = hacer
-        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 71)
+        requestPermissions(faltan.toTypedArray(), 71)
     }
 
     override fun onRequestPermissionsResult(req: Int, permisos: Array<out String>, r: IntArray) {
         super.onRequestPermissionsResult(req, permisos, r)
         if (req != 71) return
-        if (r.firstOrNull() == PackageManager.PERMISSION_GRANTED) pendiente?.invoke()
+        // (sin cámara igual se puede: tú ves a la otra persona y hablas)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) pendiente?.invoke()
         else { Ui.aviso(this, "Sin micrófono no se puede hablar en la llamada"); if (intent.getBooleanExtra("llamar", false)) finish() }
         pendiente = null
     }
@@ -256,6 +362,8 @@ class WaLlamadaActivity : Activity() {
     override fun onDestroy() {
         if (sonando && id.isNotEmpty()) { val este = id; Api.enFondoSimple { Api.post("/api/owner/whatsapp/llamada/colgar", "id" to este) } }
         pararAudio()
+        pararVideo()
+        ServicioLlamada.terminar(this)
         reloj.removeCallbacksAndMessages(null)
         if (actual === this) actual = null
         super.onDestroy()
@@ -263,5 +371,5 @@ class WaLlamadaActivity : Activity() {
 }
 
 /** Abre la pantalla para llamar por WhatsApp a un chat. */
-fun llamarPorWhatsApp(c: Context, chat: Int, nombre: String) =
-    c.startActivity(Intent(c, WaLlamadaActivity::class.java).putExtra("llamar", true).putExtra("chat", chat).putExtra("nombre", nombre))
+fun llamarPorWhatsApp(c: Context, chat: Int, nombre: String, video: Boolean = false, foto: String? = null) =
+    c.startActivity(Intent(c, WaLlamadaActivity::class.java).putExtra("llamar", true).putExtra("chat", chat).putExtra("nombre", nombre).putExtra("video", video).putExtra("foto", foto))

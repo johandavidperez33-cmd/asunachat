@@ -471,7 +471,7 @@ function alLlamar(c) {
         llamadas.set(c.id, { chatId: chat.id, de: c.from, video: !!c.isVideo, contestada: false });
         setTimeout(() => llamadas.delete(c.id), 10 * 60_000).unref?.();
         const nombre = q('SELECT nombre FROM usuarios WHERE id = ?').get(uid)?.nombre || '+' + numeroDe(jid);
-        avisarOwner({ tipo: 'wa_llamada', chat: chat.id, id: c.id, nombre, video: !!c.isVideo, puedeContestar: !!calls && !c.isVideo });
+        avisarOwner({ tipo: 'wa_llamada', chat: chat.id, id: c.id, nombre, video: !!c.isVideo, puedeContestar: !!calls });
         return;
     }
     const l = llamadas.get(c.id);
@@ -487,9 +487,12 @@ function alLlamar(c) {
         avisarOwner({ tipo: 'wa_llamada_fin', id: c.id });
     }
 }
-// ---------- 🎙️ Contestar y hacer llamadas de voz (baileys-voip, experimental) ----------
+// ---------- 🎙️📹 Contestar y hacer llamadas y videollamadas (baileys-voip, experimental) ----------
 // El audio pasa por el servidor: la app manda su micrófono (PCM 16 kHz mono) por un POST largo y
 // recibe la voz de la otra persona por un GET largo, en el mismo formato.
+// 📹 El video también, pero ya comprimido (H.264 que hace el celular): el servidor solo lo pasa de un
+// lado a otro, sin decodificar ni recodificar nada, así casi no gasta CPU ni RAM del VPS.
+// Cuadros por /api/wa-video/<id>: [largo 4 bytes][giro 0-3 (cuartos de vuelta)][1 = clave][H.264 Annex-B].
 let voip = null, calls = null, cargarVoip = () => import('baileys-voip');
 const ofertas = new Map();   // id → llamada que suena (para contestar)
 const enCurso = new Map();   // id → { call, mic, oyentes, chatId, inicio }
@@ -504,13 +507,15 @@ async function prepararLlamadas(s, gen) {
         setTimeout(() => ofertas.delete(offer.id), 120_000).unref?.();
     });
 }
-function conectarLlamada(call, chatId) {
+const VIDEO_ANCHO = 480, VIDEO_ALTO = 640, VIDEO_FPS = 15;   // (lo mismo que manda la app)
+function conectarLlamada(call, chatId, video) {
     const { PassThrough } = require('stream');
     const mic = new PassThrough({ highWaterMark: 64 * 1024 });
     const player = voip.createAudioPlayer({ behaviors: { noSubscriber: 'play' } });
     call.subscribe(player);
     player.play(voip.createAudioResource(mic, { inputType: voip.StreamType.Raw }));
-    const sesion = { call, player, mic, oyentes: new Set(), chatId, inicio: 0 };
+    const sesion = { call, player, mic, oyentes: new Set(), chatId, inicio: 0, video: !!video, cam: null, pantallas: new Set() };
+    if (video) prepararVideo(sesion);
     enCurso.set(call.id, sesion);
     const l = llamadas.get(call.id); if (l) l.aqui = true;
     call.on('stateChange', (_a, b) => {
@@ -532,7 +537,10 @@ function terminarLlamada(id) {
     for (const r of s.oyentes) { try { r.end(); } catch { } }
     try { s.call.hangup().catch(() => {}); } catch { }
     const seg = s.inicio ? Math.round((Date.now() - s.inicio) / 1000) : 0;
-    ctx.avisoSistema(s.chatId, s.inicio ? `📞 Llamada de WhatsApp · ${Math.floor(seg / 60)}:${String(seg % 60).padStart(2, '0')}` : '📞 Llamada de WhatsApp sin contestar');
+    try { s.cam?.end(); } catch { }
+    for (const p of s.pantallas) { try { p.res.end(); } catch { } }
+    const tipo = s.video ? '📹 Videollamada' : '📞 Llamada';
+    ctx.avisoSistema(s.chatId, s.inicio ? `${tipo} de WhatsApp · ${Math.floor(seg / 60)}:${String(seg % 60).padStart(2, '0')}` : `${tipo} de WhatsApp sin contestar`);
     avisarOwner({ tipo: 'wa_llamada_estado', id, chat: s.chatId, estado: 'ended' });
 }
 async function contestarLlamada(id) {
@@ -540,18 +548,73 @@ async function contestarLlamada(id) {
     const l = llamadas.get(id);
     if (!offer || !l || !calls) return null;
     ofertas.delete(id);
-    const call = await offer.accept();
-    conectarLlamada(call, l.chatId);
-    return { id: call.id, chat: l.chatId };
+    const call = await offer.accept(l.video ? { video: true } : undefined);
+    conectarLlamada(call, l.chatId, l.video);
+    return { id: call.id, chat: l.chatId, video: l.video };
 }
-async function hacerLlamada(chatId) {
+async function hacerLlamada(chatId, video) {
     const chat = q('SELECT * FROM chats WHERE id = ?').get(chatId);
     if (!chat?.wa_jid || !esPersona(chat.wa_jid)) ctx.falla(400, 'Solo se puede llamar a chats privados de WhatsApp');
     if (estado !== 'conectado' || !calls) ctx.falla(409, 'Las llamadas de WhatsApp no están disponibles ahora');
     if (enCurso.size) ctx.falla(409, 'Ya tienes una llamada de WhatsApp en curso');
-    const call = await calls.place(chat.wa_jid);
-    conectarLlamada(call, chat.id);
-    return { id: call.id, chat: chat.id };
+    const call = await calls.place(chat.wa_jid, video ? { video: true } : undefined);
+    conectarLlamada(call, chat.id, video);
+    return { id: call.id, chat: chat.id, video: !!video };
+}
+/** 📹 Cámara del celular → WhatsApp, y video de la otra persona → celular (sin recodificar). */
+function prepararVideo(s) {
+    const { PassThrough } = require('stream');
+    const cam = new PassThrough({ highWaterMark: 512 * 1024 });
+    s.cam = cam; s.camClave = false;
+    try {
+        const vp = voip.createVideoPlayer({ behaviors: { noSubscriber: 'play' } });
+        s.call.subscribe(vp);
+        vp.play(voip.createVideoResource(cam, { inputType: voip.VideoStreamType.H264, width: VIDEO_ANCHO, height: VIDEO_ALTO, fps: VIDEO_FPS }));
+    } catch (e) { console.log('[WhatsApp] Sin video para mandar:', e.message); }
+    s.call.videoReceiver?.on('frame', (f) => {
+        if (!s.pantallas.size) return;
+        const datos = Buffer.from(f.data);
+        const cab = Buffer.alloc(6);
+        cab.writeUInt32BE(datos.length, 0); cab[4] = ((f.orientation || 0) / 90) & 3; cab[5] = f.keyframe ? 1 : 0;
+        for (const p of s.pantallas) {
+            // Hasta el primer cuadro clave no sirve de nada mandar (la app no lo podría dibujar)
+            if (!p.listo) { if (!f.keyframe) { pedirClave(s); continue; } p.listo = true; }
+            // Si la red del celular no da abasto, se salta hasta el siguiente cuadro clave (sin acumular retraso)
+            if (p.res.writableLength > 512 * 1024) { p.listo = false; pedirClave(s); continue; }
+            try { p.res.write(cab); p.res.write(datos); } catch { }
+        }
+    });
+}
+function pedirClave(s) { try { s.call.requestKeyframe(); } catch { } }
+/** GET /api/wa-video/<id> (video de la otra persona) y POST /api/wa-video/<id> (tu cámara, mismos cuadros). Solo el owner. */
+function videoLlamada(req, res, id) {
+    const s = enCurso.get(id);
+    if (!s || !s.video) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{"error":"Esa videollamada ya terminó"}'); }
+    if (req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+        res.flushHeaders();
+        const p = { res, listo: false };
+        s.pantallas.add(p);
+        pedirClave(s);
+        req.on('close', () => s.pantallas.delete(p));
+        return;
+    }
+    let resto = Buffer.alloc(0);
+    req.on('data', (d) => {
+        resto = resto.length ? Buffer.concat([resto, d]) : d;
+        while (resto.length >= 6) {
+            const largo = resto.readUInt32BE(0);
+            if (largo > 2 * 1024 * 1024) { req.destroy(); return; }
+            if (resto.length < 6 + largo) break;
+            const clave = resto[5] === 1, cuadro = resto.subarray(6, 6 + largo);
+            resto = resto.subarray(6 + largo);
+            // Si se atrasa (red lenta), se botan cuadros hasta el siguiente clave: mejor saltar que ir con retraso
+            if (s.cam.readableLength > 96 * 1024 && !clave) { s.camClave = false; continue; }
+            if (!s.camClave) { if (!clave) continue; s.camClave = true; }
+            try { s.cam.write(Buffer.from(cuadro)); } catch { }
+        }
+    });
+    req.on('end', () => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":true}'); });
 }
 /** GET /api/wa-audio/<id> (voz de la otra persona) y POST /api/wa-audio/<id> (tu micrófono). Solo el owner. */
 function audioLlamada(req, res, id) {
@@ -918,7 +981,13 @@ function rutas(ruta, soloOwner) {
         if (!r) ctx.falla(404, 'Esa llamada ya terminó o no se puede contestar aquí');
         return r;
     });
-    ruta('POST', '/api/owner/whatsapp/llamada/llamar', async ({ yo, cuerpo }) => { soloOwner(yo); return hacerLlamada(parseInt(cuerpo.chat, 10) || 0); });
+    ruta('POST', '/api/owner/whatsapp/llamada/llamar', async ({ yo, cuerpo }) => { soloOwner(yo); return hacerLlamada(parseInt(cuerpo.chat, 10) || 0, !!cuerpo.video); });
+    ruta('POST', '/api/owner/whatsapp/llamada/camara', async ({ yo, cuerpo }) => {
+        soloOwner(yo);
+        const s = enCurso.get(String(cuerpo.id || ''));
+        if (s?.video) await (cuerpo.encendida ? s.call.resumeVideo() : s.call.stopVideo()).catch(() => {});
+        return { ok: !!s };
+    });
     ruta('POST', '/api/owner/whatsapp/llamada/silencio', async ({ yo, cuerpo }) => {
         soloOwner(yo);
         const s = enCurso.get(String(cuerpo.id || ''));
@@ -984,6 +1053,6 @@ function rutas(ruta, soloOwner) {
 module.exports = {
     nombreLegible,
     mencionesSalientes,
-    iniciar, rutas, subirEstado, audioLlamada, antesDeEnviar, reenviar, leido, reaccion, borrado, editado, presenciaOwner, suscribir, escribiendo, esDeWhatsApp, nombrarMenciones,
+    iniciar, rutas, subirEstado, audioLlamada, videoLlamada, antesDeEnviar, reenviar, leido, reaccion, borrado, editado, presenciaOwner, suscribir, escribiendo, esDeWhatsApp, nombrarMenciones,
     _pruebas: { cambiarCarga: (f) => { cargar = f; baileys = null; }, cambiarMedia: (f) => { bajarMedia = f; }, sinPausas: () => { PAUSA_CONSULTAS = 0; }, cambiarVoip: (f) => { cargarVoip = f; voip = null; }, estado: () => estado },
 };
