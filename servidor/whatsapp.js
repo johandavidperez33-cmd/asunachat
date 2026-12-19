@@ -97,6 +97,7 @@ async function conectar(numeroParaCodigo = null) {
         },
     });
     sock = s;
+    prepararLlamadas(s, mia);   // 📞 contestar y hacer llamadas de voz (si está instalado baileys-voip)
     estado = numeroParaCodigo ? 'esperando_codigo' : 'conectando';
     s.ev.on('creds.update', saveCreds);
 
@@ -389,7 +390,7 @@ function alLlamar(c) {
         llamadas.set(c.id, { chatId: chat.id, de: c.from, video: !!c.isVideo, contestada: false });
         setTimeout(() => llamadas.delete(c.id), 10 * 60_000).unref?.();
         const nombre = q('SELECT nombre FROM usuarios WHERE id = ?').get(uid)?.nombre || '+' + numeroDe(jid);
-        avisarOwner({ tipo: 'wa_llamada', chat: chat.id, id: c.id, nombre, video: !!c.isVideo });
+        avisarOwner({ tipo: 'wa_llamada', chat: chat.id, id: c.id, nombre, video: !!c.isVideo, puedeContestar: !!calls && !c.isVideo });
         return;
     }
     const l = llamadas.get(c.id);
@@ -398,10 +399,94 @@ function alLlamar(c) {
     if (c.status === 'reject' || c.status === 'timeout' || c.status === 'terminate') {
         llamadas.delete(c.id);
         const tipo = l.video ? 'videollamada' : 'llamada';
+        const aqui = enCurso.get(c.id);
+        if (aqui) terminarLlamada(c.id);
+        if (l.aqui) return;   // (la de AsunaChat deja su propio registro al colgar)
         ctx.avisoSistema(l.chatId, l.rechazada ? `📞 Rechazaste una ${tipo} de WhatsApp` : l.contestada ? `📞 ${tipo[0].toUpperCase() + tipo.slice(1)} de WhatsApp (contestada en tu celular)` : `📞 ${tipo[0].toUpperCase() + tipo.slice(1)} perdida de WhatsApp`);
         avisarOwner({ tipo: 'wa_llamada_fin', id: c.id });
     }
 }
+// ---------- 🎙️ Contestar y hacer llamadas de voz (baileys-voip, experimental) ----------
+// El audio pasa por el servidor: la app manda su micrófono (PCM 16 kHz mono) por un POST largo y
+// recibe la voz de la otra persona por un GET largo, en el mismo formato.
+let voip = null, calls = null, cargarVoip = () => import('baileys-voip');
+const ofertas = new Map();   // id → llamada que suena (para contestar)
+const enCurso = new Map();   // id → { call, mic, oyentes, chatId, inicio }
+async function prepararLlamadas(s, gen) {
+    calls = null;
+    try { voip = voip || await cargarVoip(); } catch { return; }
+    if (gen !== generacion) return;
+    try { calls = voip.createCallManager(s); } catch (e) { console.log('[WhatsApp] Llamadas no disponibles:', e.message); return; }
+    calls.on('incoming', (offer) => {
+        if (offer.isGroup) return;
+        ofertas.set(offer.id, offer);
+        setTimeout(() => ofertas.delete(offer.id), 120_000).unref?.();
+    });
+}
+function conectarLlamada(call, chatId) {
+    const { PassThrough } = require('stream');
+    const mic = new PassThrough({ highWaterMark: 64 * 1024 });
+    const player = voip.createAudioPlayer({ behaviors: { noSubscriber: 'play' } });
+    call.subscribe(player);
+    player.play(voip.createAudioResource(mic, { inputType: voip.StreamType.Raw }));
+    const sesion = { call, player, mic, oyentes: new Set(), chatId, inicio: 0 };
+    enCurso.set(call.id, sesion);
+    const l = llamadas.get(call.id); if (l) l.aqui = true;
+    call.on('stateChange', (_a, b) => {
+        if (b.status === voip.CallStatus.Active && !sesion.inicio) {
+            sesion.inicio = Date.now();
+            const audio = call.receiver.subscribe(call.peer, { end: { behavior: 'manual' } });
+            audio.on('data', (d) => { for (const r of sesion.oyentes) { try { r.write(d); } catch { } } });
+        }
+        avisarOwner({ tipo: 'wa_llamada_estado', id: call.id, chat: chatId, estado: b.status });
+        if (b.status === voip.CallStatus.Ended) terminarLlamada(call.id);
+    });
+    return sesion;
+}
+function terminarLlamada(id) {
+    const s = enCurso.get(id);
+    if (!s) return;
+    enCurso.delete(id);
+    try { s.mic.end(); } catch { }
+    for (const r of s.oyentes) { try { r.end(); } catch { } }
+    try { s.call.hangup().catch(() => {}); } catch { }
+    const seg = s.inicio ? Math.round((Date.now() - s.inicio) / 1000) : 0;
+    ctx.avisoSistema(s.chatId, s.inicio ? `📞 Llamada de WhatsApp · ${Math.floor(seg / 60)}:${String(seg % 60).padStart(2, '0')}` : '📞 Llamada de WhatsApp sin contestar');
+    avisarOwner({ tipo: 'wa_llamada_estado', id, chat: s.chatId, estado: 'ended' });
+}
+async function contestarLlamada(id) {
+    const offer = ofertas.get(id);
+    const l = llamadas.get(id);
+    if (!offer || !l || !calls) return null;
+    ofertas.delete(id);
+    const call = await offer.accept();
+    conectarLlamada(call, l.chatId);
+    return { id: call.id, chat: l.chatId };
+}
+async function hacerLlamada(chatId) {
+    const chat = q('SELECT * FROM chats WHERE id = ?').get(chatId);
+    if (!chat?.wa_jid || !esPersona(chat.wa_jid)) ctx.falla(400, 'Solo se puede llamar a chats privados de WhatsApp');
+    if (estado !== 'conectado' || !calls) ctx.falla(409, 'Las llamadas de WhatsApp no están disponibles ahora');
+    if (enCurso.size) ctx.falla(409, 'Ya tienes una llamada de WhatsApp en curso');
+    const call = await calls.place(chat.wa_jid);
+    conectarLlamada(call, chat.id);
+    return { id: call.id, chat: chat.id };
+}
+/** GET /api/wa-audio/<id> (voz de la otra persona) y POST /api/wa-audio/<id> (tu micrófono). Solo el owner. */
+function audioLlamada(req, res, id) {
+    const s = enCurso.get(id);
+    if (!s) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{"error":"Esa llamada ya terminó"}'); }
+    if (req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+        res.flushHeaders();   // (que la app empiece a escuchar ya, sin esperar el primer audio)
+        s.oyentes.add(res);
+        req.on('close', () => s.oyentes.delete(res));
+        return;
+    }
+    req.on('data', (d) => { try { s.mic.write(d); } catch { } });
+    req.on('end', () => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":true}'); });
+}
+
 async function rechazarLlamada(id) {
     const l = llamadas.get(id);
     if (!l || estado !== 'conectado' || !sock) return false;
@@ -737,6 +822,22 @@ function rutas(ruta, soloOwner) {
         return { ok: true };
     });
 
+    // 🎙️ Contestar, llamar, silenciar y colgar (voz)
+    ruta('POST', '/api/owner/whatsapp/llamada/contestar', async ({ yo, cuerpo }) => {
+        soloOwner(yo);
+        const r = await contestarLlamada(String(cuerpo.id || ''));
+        if (!r) ctx.falla(404, 'Esa llamada ya terminó o no se puede contestar aquí');
+        return r;
+    });
+    ruta('POST', '/api/owner/whatsapp/llamada/llamar', async ({ yo, cuerpo }) => { soloOwner(yo); return hacerLlamada(parseInt(cuerpo.chat, 10) || 0); });
+    ruta('POST', '/api/owner/whatsapp/llamada/silencio', async ({ yo, cuerpo }) => {
+        soloOwner(yo);
+        const s = enCurso.get(String(cuerpo.id || ''));
+        if (s) await s.call.setMuted(!!cuerpo.silencio).catch(() => {});
+        return { ok: !!s };
+    });
+    ruta('POST', '/api/owner/whatsapp/llamada/colgar', ({ yo, cuerpo }) => { soloOwner(yo); terminarLlamada(String(cuerpo.id || '')); return { ok: true }; });
+
     // 📸 Prender o apagar "mis estados de AsunaChat también salen en WhatsApp"
     ruta('POST', '/api/owner/whatsapp/estados', ({ yo, cuerpo }) => {
         soloOwner(yo);
@@ -792,6 +893,6 @@ function rutas(ruta, soloOwner) {
 }
 
 module.exports = {
-    iniciar, rutas, subirEstado, antesDeEnviar, reenviar, leido, reaccion, borrado, editado, presenciaOwner, suscribir, escribiendo, esDeWhatsApp,
-    _pruebas: { cambiarCarga: (f) => { cargar = f; baileys = null; }, cambiarMedia: (f) => { bajarMedia = f; }, sinPausas: () => { PAUSA_CONSULTAS = 0; }, estado: () => estado },
+    iniciar, rutas, subirEstado, audioLlamada, antesDeEnviar, reenviar, leido, reaccion, borrado, editado, presenciaOwner, suscribir, escribiendo, esDeWhatsApp,
+    _pruebas: { cambiarCarga: (f) => { cargar = f; baileys = null; }, cambiarMedia: (f) => { bajarMedia = f; }, sinPausas: () => { PAUSA_CONSULTAS = 0; }, cambiarVoip: (f) => { cargarVoip = f; voip = null; }, estado: () => estado },
 };

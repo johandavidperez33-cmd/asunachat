@@ -2130,6 +2130,13 @@ const servidor = http.createServer(async (req, res) => {
             res.writeHead(302, { Location: `https://github.com/johandavidperez33-cmd/asunachat/releases/download/apk/asunachat${abi}.apk` });
             return res.end();
         }
+        // 🎙️ Audio en vivo de una llamada de WhatsApp (solo el owner)
+        const waAudio = url.pathname.match(/^\/api\/wa-audio\/([A-Za-z0-9_.:-]{1,80})$/);
+        if (waAudio && (req.method === 'GET' || req.method === 'POST')) {
+            const yo = usuarioDelToken(token);
+            if (!yo || yo.id !== idDueno()) return responder(res, 403, { error: 'Solo el owner' });
+            return whatsapp.audioLlamada(req, res, waAudio[1]);
+        }
         if (req.method === 'POST' && url.pathname === '/api/subir') {
             const yo = usuarioDelToken(token);
             if (!yo) return responder(res, 401, { error: 'Sesión vencida, vuelve a entrar' });
