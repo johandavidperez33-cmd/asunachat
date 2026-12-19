@@ -308,6 +308,7 @@ async function alLlegar(m) {
         const fila = q('SELECT mensaje_id FROM wa_ids WHERE jid = ? AND wa_id = ?').get(jid, c.protocolMessage.key?.id);
         const msj = fila?.mensaje_id && q('SELECT * FROM mensajes WHERE id = ?').get(fila.mensaje_id);
         if (msj && !msj.borrado) {
+            ctx.guardarBorrado?.(msj, msj.usuario_id);   // 🛡️ el owner lo puede ver 30 días (ya le había llegado)
             q('UPDATE mensajes SET borrado = 1, menciones = NULL, texto = NULL, foto = NULL, archivo = NULL WHERE id = ?').run(msj.id);
             ctx.avisarChat(msj.chat_id, { tipo: 'borrado', chat: msj.chat_id, id: msj.id });
         }
