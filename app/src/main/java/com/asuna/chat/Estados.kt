@@ -57,7 +57,23 @@ private fun colocarCancion(lienzo: FrameLayout, tarjeta: TarjetaMusica, m: JSONO
 
 /** 📸 Ver las instantáneas de una persona (tipo Instagram): barras arriba, avanzan solas, toca para pasar. */
 class EstadoActivity : Activity() {
-    companion object { var grupo: JSONObject? = null; var inicio = -1 }
+    companion object {
+        var grupo: JSONObject? = null; var inicio = -1
+        /** ▶️ Personas que siguen al terminar (reproducción continua, como WhatsApp). */
+        var cola: List<JSONObject> = emptyList()
+        /** 👁 Estados vistos en esta sesión: la lista los pasa a «Vistos» aunque el servidor aún no responda. */
+        val vistosLocales: MutableSet<Int> = java.util.Collections.synchronizedSet(mutableSetOf())
+        @Volatile var vistosNuevos = false
+
+        /** Marca como vistos (en los datos) los estados que ya se abrieron en este celular. */
+        fun aplicarVistos(grupos: org.json.JSONArray) {
+            if (vistosLocales.isEmpty()) return
+            for (i in 0 until grupos.length()) {
+                val est = grupos.optJSONObject(i)?.optJSONArray("estados") ?: continue
+                for (k in 0 until est.length()) est.optJSONObject(k)?.let { if (it.optInt("id") in vistosLocales) it.put("visto", true) }
+            }
+        }
+    }
     private val reloj = Handler(Looper.getMainLooper())
     private var indice = 0
     private var progreso = 0
@@ -386,6 +402,7 @@ class EstadoActivity : Activity() {
     }
 
     private fun empezar(e: JSONObject) {
+        if (!mio) { vistosLocales.add(e.optInt("id")); vistosNuevos = true }
         if (!mio && !e.optBoolean("visto")) { e.put("visto", true); Thread { try { Api.post("/api/estados/${e.optInt("id")}/visto") } catch (_: Exception) {} }.start() }
         reloj.removeCallbacks(paso)
         // 🎵 Con canción: el estado espera a que la música esté descargada y sonando (no avanza antes)
@@ -430,8 +447,29 @@ class EstadoActivity : Activity() {
             runOnUiThread { Ui.aviso(this, if (ok) "💬 Respuesta enviada" else "No se pudo enviar") } }.start()
     }
 
-    private fun siguiente() { if (indice < estados.length() - 1) { indice++; mostrar() } else finish() }
-    private fun anterior() { if (indice > 0) indice--; mostrar() }
+    private fun siguiente() {
+        if (indice < estados.length() - 1) { indice++; mostrar(); return }
+        // ▶️ Se acabaron los de esta persona: sigue con la próxima de la lista
+        val pos = cola.indexOfFirst { it === g }
+        if (!mio && pos >= 0 && pos + 1 < cola.size) cambiarPersona(cola[pos + 1], -1, true) else finish()
+    }
+    private fun anterior() {
+        if (indice > 0) { indice--; mostrar(); return }
+        val pos = cola.indexOfFirst { it === g }
+        if (!mio && pos > 0) cambiarPersona(cola[pos - 1], cola[pos - 1].optJSONArray("estados")?.length()?.minus(1) ?: 0, false)
+        else mostrar()
+    }
+
+    /** Abre los estados de otra persona con un deslizamiento, como al pasar de historia en WhatsApp. */
+    private fun cambiarPersona(otro: JSONObject, desde: Int, adelante: Boolean) {
+        if ((otro.optJSONArray("estados")?.length() ?: 0) == 0) { finish(); return }
+        reloj.removeCallbacksAndMessages(null); clip?.pause(); musicaVista?.parar()
+        grupo = otro; inicio = desde
+        startActivity(Intent(this, EstadoActivity::class.java))
+        if (adelante) overridePendingTransition(R.anim.entra_derecha, R.anim.sale_izquierda)
+        else overridePendingTransition(R.anim.entra_izquierda, R.anim.sale_derecha)
+        finish()
+    }
 
     /** Imagen del estado actual: la foto tal cual, o el texto dibujado sobre su color. */
     private fun imagenActual(): android.graphics.Bitmap? {
@@ -533,9 +571,74 @@ class NuevoEstadoActivity : Activity() {
     private var fotoB64: String? = null
     private var video:android.net.Uri?=null
     private var previa:android.widget.VideoView?=null
-    private fun quitarVideo() {
+    private var reproductor: androidx.media3.exoplayer.ExoPlayer? = null   // ✨ video con filtro
+    private var vistaReproductor: View? = null
+    private var filtro = Filtros.NORMAL
+    private var fotoBase: android.graphics.Bitmap? = null    // la foto sin filtro, para poder cambiarlo
+    private var tiraFiltros: View? = null
+    private fun soltarPrevia() {
         previa?.let { it.stopPlayback(); lienzo.removeView(it) }
-        previa=null; video=null
+        previa=null
+        reproductor?.release(); reproductor=null
+        vistaReproductor?.let { lienzo.removeView(it) }; vistaReproductor=null
+    }
+    private fun quitarVideo() { soltarPrevia(); video=null }
+
+    /** Muestra el video en bucle; con filtro se usa el reproductor de Media3 para verlo ya aplicado. */
+    @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+    private fun mostrarVideo(uri: android.net.Uri) {
+        soltarPrevia()
+        if (filtro == Filtros.NORMAL) {
+            previa=android.widget.VideoView(this).also { v ->
+                lienzo.addView(v,0,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
+                v.setOnPreparedListener { it.isLooping=true; v.start() }
+                v.setVideoURI(uri)
+            }
+            return
+        }
+        val ex = androidx.media3.exoplayer.ExoPlayer.Builder(this).build()
+        ex.setVideoEffects(listOf<androidx.media3.common.Effect>(Filtros.Efecto(filtro)))
+        val pv = androidx.media3.ui.PlayerView(this).apply {
+            useController = false; setShutterBackgroundColor(Color.BLACK)
+            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+            player = ex
+        }
+        lienzo.addView(pv, 0, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        ex.setMediaItem(androidx.media3.common.MediaItem.fromUri(uri))
+        ex.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL
+        ex.prepare(); ex.play()
+        reproductor = ex; vistaReproductor = pv
+    }
+
+    /** ✨ Pone el filtro elegido a la foto o al video de la historia. */
+    private fun ponerFiltro(i: Int) {
+        filtro = i
+        video?.let { mostrarVideo(it); return }
+        val base = fotoBase ?: return
+        if (i == Filtros.NORMAL) { vistaFoto.poner(base); return }
+        Ui.aviso(this, "✨ ${Filtros.NOMBRES[i]}…")
+        enFondo({ Filtros.aplicar(base, i) }) { if (filtro == i && fotoBase === base) vistaFoto.poner(it) }
+    }
+
+    /** Tira de filtros encima de los botones (se abre y cierra con el botón Filtros). */
+    private fun alternarFiltros(raiz: FrameLayout) {
+        tiraFiltros?.let { raiz.removeView(it); tiraFiltros = null; return }
+        if (video == null && fotoBase == null) { Ui.aviso(this, "Elige una foto o un video para ponerle filtro"); return }
+        val fila = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), 0) }
+        val chips = mutableListOf<android.widget.TextView>()
+        fun pintar() = chips.forEachIndexed { j, c -> c.background = Ui.fondo(if (j == filtro) 0xE6FFFFFF.toInt() else 0x66000000, Ui.dp(this, 16).toFloat()); c.setTextColor(if (j == filtro) Ui.NEGRO else Color.WHITE) }
+        Filtros.NOMBRES.forEachIndexed { i, n ->
+            val chip = Ui.texto(this, "${Filtros.EMOJIS[i]} $n", 13f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; setPadding(Ui.dp(context, 14), Ui.dp(context, 8), Ui.dp(context, 14), Ui.dp(context, 8))
+                setOnClickListener { if (filtro != i) { ponerFiltro(i); pintar() } }
+            }
+            chips += chip
+            fila.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = Ui.dp(this@NuevoEstadoActivity, 6) })
+        }
+        pintar()
+        val tira = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(fila) }
+        raiz.addView(tira, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@NuevoEstadoActivity, 122) })
+        tiraFiltros = tira
     }
     private var musica: JSONObject? = null           // 🎵 canción elegida
     private var tarjetaMusica: TarjetaMusica? = null
@@ -626,7 +729,9 @@ class NuevoEstadoActivity : Activity() {
         val abajo = Ui.fila(this).apply { setPadding(Ui.dp(context, 12), Ui.dp(context, 30), Ui.dp(context, 14), Ui.dp(context, 24))
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xAA000000.toInt(), 0)) }
         abajo.addView(redondo(R.drawable.ic_paleta, "Color") {
-            quitarVideo(); color = (color + 1) % colores.size; fotoB64 = null; vistaFoto.visibility = View.GONE; lienzo.setBackgroundColor(Color.parseColor(colores[color])) })
+            quitarVideo(); color = (color + 1) % colores.size; fotoB64 = null; fotoBase = null; vistaFoto.visibility = View.GONE; lienzo.setBackgroundColor(Color.parseColor(colores[color]))
+            tiraFiltros?.let { raiz.removeView(it); tiraFiltros = null } })
+        abajo.addView(redondo(R.drawable.ic_filtro, "Filtros") { alternarFiltros(raiz) })
         abajo.addView(redondo(R.drawable.ic_cam, "Cámara") { camara() })
         abajo.addView(redondo(R.drawable.ic_musica, "Música") { Musica.elegir(this) { m -> ponerMusica(m) } })
         abajo.addView(redondo(R.drawable.ic_img, "Galería") {
@@ -645,6 +750,21 @@ class NuevoEstadoActivity : Activity() {
                 val publicar=this
                 // La foto se publica tal como quedó acomodada en la pantalla (zoom y posición)
                 val recorte = if (fotoB64 != null) vistaFoto.recorte() else null
+                // ✨ Video con filtro: primero se aplica el filtro y luego se sube
+                if (uri != null && filtro != Filtros.NORMAL) {
+                    isEnabled = true; alpha = 1f   // la ventana del filtro no deja tocar nada mientras trabaja
+                    Convertidor.convertir(this@NuevoEstadoActivity, uri, 0, { u -> subir(u, t, null, publicar) }, filtro = filtro)
+                    return@setOnClickListener
+                }
+                subir(uri, t, recorte, publicar)
+            } }, LinearLayout.LayoutParams(-2, Ui.dp(this, 52)))
+        raiz.addView(android.widget.HorizontalScrollView(this).apply { isFillViewport=true; addView(abajo) }, FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+        setContentView(raiz)
+        if (intent.getBooleanExtra("camara", false) && s == null) camara()
+    }
+
+    private fun subir(uri: android.net.Uri?, t: String, recorte: android.graphics.Bitmap?, publicar: View) {
+        publicar.isEnabled = false; publicar.alpha = 0.6f
                 enFondo({
                     try {
                     val f = recorte?.let { b -> java.io.ByteArrayOutputStream().also { o -> b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, o) }
@@ -656,10 +776,6 @@ class NuevoEstadoActivity : Activity() {
                     }
                     Api.post("/api/estados","video_subida" to subida, "texto" to t, "color" to colores[color], "foto" to f, "musica" to musica)
                     } finally { runOnUiThread { publicar.isEnabled=true; publicar.alpha=1f } } }) { Ui.aviso(this@NuevoEstadoActivity, "Publicado ✨"); finish() }
-            } }, LinearLayout.LayoutParams(-2, Ui.dp(this, 52)))
-        raiz.addView(android.widget.HorizontalScrollView(this).apply { isFillViewport=true; addView(abajo) }, FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
-        setContentView(raiz)
-        if (intent.getBooleanExtra("camara", false) && s == null) camara()
     }
 
     /** 🎵 Pone la canción en la historia (suena y se ve la letra). Tocar la tarjeta = quitarla. */
@@ -674,9 +790,9 @@ class NuevoEstadoActivity : Activity() {
         Ui.aviso(this, "Arrastra la canción para moverla. Tócala para quitarla.")
         tarjetaMusica?.iniciar()
     }
-    override fun onPause() { super.onPause(); tarjetaMusica?.pausar(true) }
-    override fun onResume() { super.onResume(); tarjetaMusica?.pausar(false) }
-    override fun onDestroy() { super.onDestroy(); tarjetaMusica?.parar() }
+    override fun onPause() { super.onPause(); tarjetaMusica?.pausar(true); reproductor?.pause() }
+    override fun onResume() { super.onResume(); tarjetaMusica?.pausar(false); reproductor?.play() }
+    override fun onDestroy() { super.onDestroy(); tarjetaMusica?.parar(); soltarPrevia() }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
@@ -685,19 +801,19 @@ class NuevoEstadoActivity : Activity() {
         val uri = data?.data ?: (if (req == 9) fotoCamara else null) ?: return
         if (req != 8 && req != 9) return
         quitarVideo()
+        // 📷 Lo que llega de la cámara ya trae su filtro puesto: aquí empieza sin filtro
+        if (req == 9) filtro = Filtros.NORMAL
         if(contentResolver.getType(uri)?.startsWith("video/")==true) {
-            fotoB64=null; vistaFoto.visibility=View.GONE; video=uri
-            previa=android.widget.VideoView(this).also { v ->
-                lienzo.addView(v,0,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
-                v.setOnPreparedListener { it.isLooping=true; v.start() }
-                v.setVideoURI(uri)
-            }
+            fotoB64=null; fotoBase=null; vistaFoto.visibility=View.GONE; video=uri
+            mostrarVideo(uri)
             return
         }
         enFondo({ Ui.fotoEnBase64(this, uri) ?: throw Api.Error(0, "No pude leer esa foto") }) {
             fotoB64 = it
             val datos = android.util.Base64.decode(it, android.util.Base64.DEFAULT)
-            vistaFoto.poner(android.graphics.BitmapFactory.decodeByteArray(datos, 0, datos.size))
+            fotoBase = android.graphics.BitmapFactory.decodeByteArray(datos, 0, datos.size)
+            vistaFoto.poner(fotoBase)
+            if (filtro != Filtros.NORMAL) ponerFiltro(filtro)
             vistaFoto.visibility = View.VISIBLE; lienzo.setBackgroundColor(Color.BLACK)
             Ui.aviso(this, "Pellizca y arrastra la foto. Doble toque para restablecer.")
             vistaFoto.alpha = 0f; vistaFoto.scaleX = 1.08f; vistaFoto.scaleY = 1.08f
