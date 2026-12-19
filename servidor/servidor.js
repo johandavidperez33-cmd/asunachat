@@ -328,17 +328,23 @@ function menciones(chat, autor, contenido) {
         .all(chat, autor).filter(u => nombres.has(u.usuario)).map(u => u.id);
     return ids.length ? JSON.stringify(ids) : null;
 }
+// 🏷️ Grupos de WhatsApp: "@92638753640543" se muestra como "@Nombre" (como en WhatsApp)
+function conEtiquetas(texto) {
+    if (!texto || !/@\d{6,}/.test(texto)) return { texto, etiquetas: [] };
+    try { return require('./whatsapp').nombrarMenciones(texto); } catch { return { texto, etiquetas: [] }; }
+}
 function mensajeParaApp(m) {
     if (!m) return null;
+    const eti = m.borrado ? { texto: '', etiquetas: [] } : conEtiquetas(m.texto || '');
     const u = m.usuario_id ? q('SELECT * FROM usuarios WHERE id = ?').get(m.usuario_id) : null;
     let resp = null;
     if (m.responde_a) {
         const r = q('SELECT m.*, u.nombre FROM mensajes m LEFT JOIN usuarios u ON u.id = m.usuario_id WHERE m.id = ?').get(m.responde_a);
-        if (r) resp = { id: r.id, usuario: r.usuario_id || null, nombre: r.nombre || '', texto: r.borrado ? '🚫 Mensaje eliminado' : (r.texto || (r.foto ? (r.sticker ? '🌟 Sticker' : '📷 Foto') : r.archivo ? (r.archivo_tipo === 'voz' ? '🎤 Nota de voz' : '📎 ' + (r.archivo_nombre || 'Archivo')) : '')) };
+        if (r) resp = { id: r.id, usuario: r.usuario_id || null, nombre: r.nombre || '', texto: r.borrado ? '🚫 Mensaje eliminado' : (conEtiquetas(r.texto).texto || (r.foto ? (r.sticker ? '🌟 Sticker' : '📷 Foto') : r.archivo ? (r.archivo_tipo === 'voz' ? '🎤 Nota de voz' : '📎 ' + (r.archivo_nombre || 'Archivo')) : '')) };
     }
     return { id: m.id, chat: m.chat_id, de: u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null, ...insignias(u.id) },
         editado: m.borrado ? 0 : (m.editado || 0), menciones: !m.borrado && m.menciones ? JSON.parse(m.menciones) : [],
-        texto: m.borrado ? '' : (m.texto || ''), foto: m.borrado ? null : (m.foto || null), borrado: !!m.borrado,
+        texto: eti.texto || '', etiquetas: eti.etiquetas, foto: m.borrado ? null : (m.foto || null), borrado: !!m.borrado,
         archivo: (m.archivo && !m.borrado) ? { url: m.archivo, nombre: m.archivo_nombre || 'archivo', mime: m.archivo_mime || '', tipo: m.archivo_tipo || 'documento', tam: m.archivo_tam || 0 } : null,
         responde: resp, sistema: !!m.sistema, sticker: !!m.sticker && !m.borrado, unaVez: !!m.una_vez && !m.borrado, veces: m.borrado ? 0 : (m.una_vez || 0), creado: m.creado, reacciones: reaccionesDe(m.id) };
 }

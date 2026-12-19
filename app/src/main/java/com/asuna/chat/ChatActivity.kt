@@ -278,7 +278,7 @@ open class ChatActivity : Activity() {
         if (Notificaciones.abrirBurbuja(this, chatId, nombre)) moveTaskToBack(true) else Ui.aviso(this, "No se pudo abrir la burbuja")
     }
 
-    private fun textoInteractivo(valor: String): CharSequence {
+    private fun textoInteractivo(valor: String, etiquetas: org.json.JSONArray? = null): CharSequence {
         val sb = android.text.SpannableString(valor)
         val azul = 0xFF4295FF.toInt()
         val flags = android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
@@ -303,6 +303,18 @@ open class ChatActivity : Activity() {
             if (rangos.any { it.first <= m.range.last && m.range.first <= it.last }) continue
             sb.setSpan(android.text.style.ForegroundColorSpan(azul), m.range.first, m.range.last + 1, flags)
             sb.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), m.range.first, m.range.last + 1, flags)
+        }
+        // 🏷️ Etiquetas de WhatsApp ("@Mada 💗"): el nombre completo en azul, como en WhatsApp
+        for (k in 0 until (etiquetas?.length() ?: 0)) {
+            val e = etiquetas!!.optString(k); if (e.length < 2) continue
+            var i = valor.indexOf(e)
+            while (i >= 0) {
+                if (rangos.none { it.first <= i + e.length - 1 && i <= it.last }) {
+                    sb.setSpan(android.text.style.ForegroundColorSpan(azul), i, i + e.length, flags)
+                    sb.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), i, i + e.length, flags)
+                }
+                i = valor.indexOf(e, i + e.length)
+            }
         }
         return sb
     }
@@ -799,7 +811,7 @@ open class ChatActivity : Activity() {
             val portadaMenu = esMenuAsuna && foto != null && textoVisible.trim() == catalogo
             if (cita?.third == true) caja.addView(Ui.texto(this, textoVisible, 34f, tinta).apply { setPadding(Ui.dp(context, 2), 0, 0, 0) })
             else if (!portadaMenu && textoVisible.isNotEmpty()) caja.addView(Ui.texto(this, textoVisible, tamLetra, tinta).apply { typeface = letra; tag = "texto"; setLineSpacing(0f, 1.05f)
-                text = textoInteractivo(textoVisible)
+                text = textoInteractivo(textoVisible, m.optJSONArray("etiquetas"))
                 movementMethod = android.text.method.LinkMovementMethod.getInstance()
                 setOnLongClickListener { menuMensaje(m); true }
                 if (esMedia) { maxWidth = Ui.dp(context, 244); setPadding(Ui.dp(context, 6), Ui.dp(context, 5), Ui.dp(context, 6), 0) } })
