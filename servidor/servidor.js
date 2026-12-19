@@ -1453,9 +1453,10 @@ ruta('POST', '/api/owner/reportes/(\\d+)', ({ yo, params, cuerpo }) => {
 });
 ruta('GET', '/api/owner/usuarios', ({ yo, url }) => {
     soloOwner(yo);
-    const t = String(url.searchParams.get('q') || '').trim().toLowerCase().replace(/[%_]/g, '');
-    const filas = t ? q('SELECT * FROM usuarios WHERE usuario LIKE ? OR nombre LIKE ? ORDER BY id DESC LIMIT 50').all(`%${t}%`, `%${t}%`)
-        : q('SELECT * FROM usuarios ORDER BY id DESC LIMIT 50').all();
+    const t = String(url.searchParams.get('q') || '').trim().toLowerCase().replace(/[%_]/g, '').replace(/^@/, '');
+    // 👥 Solo cuentas de AsunaChat: las personas de WhatsApp (wa_jid) no son cuentas y antes tapaban a las de verdad
+    const filas = t ? q("SELECT * FROM usuarios WHERE wa_jid IS NULL AND (usuario LIKE ? OR nombre LIKE ?) ORDER BY (usuario = ?) DESC, id DESC LIMIT 50").all(`%${t}%`, `%${t}%`, t)
+        : q('SELECT * FROM usuarios WHERE wa_jid IS NULL ORDER BY id DESC LIMIT 50').all();
     return { usuarios: filas.map(u => ({ ...publico(u), suspendido: !!u.suspendido, creado: u.creado, wa_vincular: !!u.wa_vincular, whatsapp: !!u.wa_jid,
         reportes: q("SELECT COUNT(*) n FROM reportes WHERE tipo = 'usuario' AND objetivo = ?").get(u.id).n })) };
 });
