@@ -294,10 +294,18 @@ class EstadoActivity : Activity() {
             arriba.setPadding(arriba.paddingLeft, arribaPad + sup, arriba.paddingRight, arriba.paddingBottom)
             abajo.setPadding(abajo.paddingLeft, abajo.paddingTop, abajo.paddingRight, abajoPad + inf)
             if (::extra.isInitialized) (extra.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                val m = Ui.dp(this, 6) + if (teclado) 0 else inf   // con el teclado abierto ya sube solo
+                // Mi estado: el 👁 va encima de Guardar y Reenviar, sin taparlos
+                val m = if (mio) (if (abajo.height > 0) abajo.height else Ui.dp(this, 80) + inf) + Ui.dp(this, 10)
+                    else Ui.dp(this, 6) + if (teclado) 0 else inf   // con el teclado abierto ya sube solo
                 if (lp.bottomMargin != m) { lp.bottomMargin = m; extra.layoutParams = lp }
             }
             ins
+        }
+        if (mio) abajo.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) (extra.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                val m = (bottom - top) + Ui.dp(this, 10)
+                if (lp.bottomMargin != m) { lp.bottomMargin = m; extra.layoutParams = lp }
+            }
         }
         fondo.requestApplyInsets()
         indice = (0 until estados.length()).firstOrNull { !estados.getJSONObject(it).optBoolean("visto") && !mio } ?: 0
