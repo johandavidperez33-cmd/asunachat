@@ -111,7 +111,7 @@ class WaLlamadaActivity : Activity() {
             setPadding(Ui.dp(context, 14), Ui.dp(context, 16), Ui.dp(context, 14), Ui.dp(context, 16))
         }
         b.setOnClickListener { accion(b) }
-        botones.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this, 6), 0, Ui.dp(this, 6), 0) })
+        botones.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(Ui.dp(this@WaLlamadaActivity, 6), 0, Ui.dp(this@WaLlamadaActivity, 6), 0) })
         return b
     }
 
