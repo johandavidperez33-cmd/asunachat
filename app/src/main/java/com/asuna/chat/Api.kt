@@ -86,9 +86,9 @@ object Api {
     fun hayCuenta() = token.isNotEmpty()
 
     /** Hace una petición en un hilo aparte sin necesitar una pantalla (llamadas). */
-    fun enFondoSimple(trabajo: () -> Any?) { Thread { try { trabajo() } catch (_: Exception) { } }.start() }
+    fun enFondoSimple(trabajo: () -> Any?) { Thread { try { trabajo() } catch (_: Throwable) { } }.start() }
     fun enFondoSimple(trabajo: () -> JSONObject, error: (String) -> Unit, listo: (JSONObject) -> Unit) {
-        Thread { val r = try { trabajo() } catch (e: Exception) { error(e.message ?: "Error"); return@Thread }; listo(r) }.start()
+        Thread { val r = try { trabajo() } catch (e: Throwable) { error(e.message ?: "Error"); return@Thread }; listo(r) }.start()
     }
 
     class Error(val codigo: Int, mensaje: String) : Exception(mensaje)
@@ -237,6 +237,9 @@ fun <T> Activity.enFondo(trabajo: () -> T, alCaer: (() -> Unit)? = null, listo: 
                 else if (e.codigo == 401) { Api.cerrarSesion(); startActivity(android.content.Intent(this, EntrarActivity::class.java)); finishAffinity() }
                 else Ui.aviso(this, e.message ?: "Error")
             }
-        } catch (e: Exception) { runOnUiThread { Ui.aviso(this, e.message ?: "Error") } }
+        } catch (e: Exception) { runOnUiThread { Ui.aviso(this, e.message ?: "Error") }
+        } catch (e: Throwable) {   // 🛡️ Falta de memoria u otro error grave: se avisa en vez de cerrar la app ("se ha detenido")
+            runOnUiThread { Ui.aviso(this, if (e is OutOfMemoryError) "Es muy pesado para la memoria del celular" else "Algo falló, intenta otra vez") }
+        }
     }
 }

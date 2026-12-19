@@ -45,12 +45,12 @@ object Eventos {
                     while (activo && mia == generacion) {
                         val linea = lector.readLine() ?: break
                         if (!linea.startsWith("data: ")) continue
-                        val e = JSONObject(linea.substring(6))
-                        principal.post { repartir(e) }
+                        val e = try { JSONObject(linea.substring(6)) } catch (_: Exception) { continue }
+                        principal.post { try { repartir(e) } catch (_: Throwable) { } }
                     }
                 } catch (e: Api.Error) {
                     if (e.codigo == 401) { activo = false; break }
-                } catch (_: Exception) { }
+                } catch (_: Throwable) { }   // (también falta de memoria: el hilo sigue vivo y reconecta)
                 try { Thread.sleep(espera) } catch (_: InterruptedException) { }
                 espera = minOf(espera * 2, 3000L)   // se reconecta rápido (máx. 3 s)
             }
@@ -134,7 +134,8 @@ object Eventos {
             }
         }
         if (e.optString("tipo") == "mensaje") e.optJSONObject("mensaje")?.let { descargarAdjunto(app, it) }
-        oyentes.toList().forEach { it(e) }
+        // 🛡️ Si una pantalla falla con un evento, las demás siguen y la app no se cierra
+        oyentes.toList().forEach { try { it(e) } catch (_: Throwable) { } }
         if (e.optString("tipo").let { it.startsWith("llamada") || it == "senal" }) Llamadas.evento(app, e)
         if (e.optString("tipo") in listOf("editado", "borrado")) {
             val chat = e.optInt("chat")
@@ -144,7 +145,7 @@ object Eventos {
             Notificaciones.actualizarMensaje(app, chat, m?.optInt("id") ?: e.optInt("id"), m)
         }
         if (e.optString("tipo") == "mensaje") {
-            val m = e.getJSONObject("mensaje")
+            val m = e.optJSONObject("mensaje") ?: return
             val de = m.optJSONObject("de")
             if (m.optInt("chat") != chatAbierto && de != null && de.optInt("id") != Api.miId) Notificaciones.mensaje(app, m, de)
         }

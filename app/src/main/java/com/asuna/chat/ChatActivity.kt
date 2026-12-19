@@ -1212,9 +1212,11 @@ open class ChatActivity : Activity() {
                     val foto = m.optString("foto").takeIf { !m.isNull("foto") && it.isNotEmpty() }
                         ?.let { android.util.Base64.encodeToString(Api.bytes("/fotos/$it"), android.util.Base64.NO_WRAP) }
                     val a = m.optJSONObject("archivo")
-                    val arch = a?.let { android.util.Base64.encodeToString(bajar(it).readBytes(), android.util.Base64.NO_WRAP) }
+                    // 📤 Videos y archivos se suben por partes (sin base64): no se llena la memoria ni se cierra la app
+                    val subida = if (a != null && !Api.esLocal) bajar(a).let { f -> Api.subir("archivo", { f.inputStream() }, f.length(), a.optString("nombre", "archivo"), a.optString("mime")) } else null
+                    val arch = if (a != null && subida == null) android.util.Base64.encodeToString(bajar(a).readBytes(), android.util.Base64.NO_WRAP) else null
                     Api.post("/api/chats/${destino.optInt("id")}/mensajes", "texto" to m.optString("texto"), "foto" to foto,
-                        "archivo" to arch, "nombre" to a?.optString("nombre"), "mime" to a?.optString("mime"), "tipo" to a?.optString("tipo"))
+                        "archivo" to arch, "archivo_subida" to subida, "nombre" to a?.optString("nombre"), "mime" to a?.optString("mime"), "tipo" to a?.optString("tipo"))
                 }) { r -> if (destino.optInt("id") == chatId) { agregar(r.getJSONObject("mensaje")); bajar() }; Ui.aviso(this, "Reenviado a ${destino.optString("nombre")}") }
             }.show()
         }
