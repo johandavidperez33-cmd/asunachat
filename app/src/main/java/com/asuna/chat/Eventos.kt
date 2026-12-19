@@ -91,7 +91,7 @@ object Eventos {
         if (m.optBoolean("borrado") || m.optBoolean("unaVez") || m.optJSONObject("de")?.optInt("id") == Api.miId) return
         val contexto = c.applicationContext
         val foto = m.optString("foto").takeIf { !m.isNull("foto") && it.isNotBlank() }
-        if (foto != null) {
+        if (foto != null && !m.optBoolean("sticker")) {
             Imagenes.iniciar(contexto)
             Imagenes.cargar(foto, 1600) { }
         }
