@@ -31,9 +31,7 @@ import java.net.URL
  * Cuadros (ida y vuelta): [largo 4 bytes][giro 0-3 en cuartos de vuelta][1 = cuadro clave][H.264 Annex-B].
  */
 object WaVideo {
-    const val ANCHO = 480
-    const val ALTO = 640
-    const val FPS = 15
+    const val FPS = 30
 
     fun ruta(id: String) = Api.servidor + "/api/wa-video/" + java.net.URLEncoder.encode(id, "UTF-8")
 
@@ -46,27 +44,23 @@ class CamaraWa(private val ctx: Context, private val egl: EglBase, private val v
     @Volatile private var vivo = false
     @Volatile var enviando = true
     var frontal = true; private set
+    /** Calidad que se manda: 720 = HD 720p (lo máximo que acepta WhatsApp), 480 = normal. */
+    var calidad = 720; private set
     private var capturador: CameraVideoCapturer? = null
     private var ayudante: SurfaceTextureHelper? = null
-    private var dibujo: EglRenderer? = null
+    @Volatile private var dibujo: EglRenderer? = null
     private var codec: MediaCodec? = null
     private var hilo: Thread? = null
     @Volatile private var con: HttpURLConnection? = null
 
+    private fun ancho() = if (calidad >= 720) 720 else 480
+    private fun alto() = if (calidad >= 720) 1280 else 640
+    private fun bitrate() = if (calidad >= 720) 2_500_000 else 1_200_000
+
     /** false = no hay cámara o el celular no pudo comprimir video. */
     fun empezar(): Boolean {
         if (vivo) return true
-        val c = crearCodificador() ?: return false
-        codec = c
-        val superficie = c.createInputSurface()
-        c.start()
-        // La cámara se dibuja derecha (ya girada) y recortada a vertical 480x640 en la entrada del compresor, a 15 cuadros
-        dibujo = EglRenderer("camara-wa").apply {
-            init(egl.eglBaseContext, EglBase.CONFIG_RECORDABLE, GlRectDrawer())
-            setLayoutAspectRatio(WaVideo.ANCHO / WaVideo.ALTO.toFloat())
-            setFpsReduction(WaVideo.FPS.toFloat())
-            createEglSurface(superficie)
-        }
+        if (!arrancarCodificador()) return false
         val en = Camera2Enumerator(ctx)
         val nombre = en.deviceNames.firstOrNull { en.isFrontFacing(it) } ?: en.deviceNames.firstOrNull()
         if (nombre == null) { detener(); return false }
@@ -80,24 +74,58 @@ class CamaraWa(private val ctx: Context, private val egl: EglBase, private val v
             override fun onCapturerStopped() {}
             override fun onFrameCaptured(f: VideoFrame) { vista?.onFrame(f); if (enviando) dibujo?.onFrame(f) }
         })
-        cap.startCapture(640, 480, 30)
+        cap.startCapture(1280, 720, 30)
+        return true
+    }
+
+    /** ✨ Cambia la calidad en plena llamada (rearma solo el compresor; la cámara sigue). */
+    fun cambiarCalidad(c: Int) {
+        if (c == calidad || codec == null) return
+        pararCodificador()
+        calidad = c
+        arrancarCodificador()
+    }
+
+    private fun arrancarCodificador(): Boolean {
+        val c = crearCodificador() ?: return false
+        codec = c
+        val superficie = c.createInputSurface()
+        c.start()
+        // La cámara se dibuja derecha (ya girada) y recortada a vertical en la entrada del compresor
+        dibujo = EglRenderer("camara-wa").apply {
+            init(egl.eglBaseContext, EglBase.CONFIG_RECORDABLE, GlRectDrawer())
+            setLayoutAspectRatio(ancho() / alto().toFloat())
+            setFpsReduction(WaVideo.FPS.toFloat())
+            createEglSurface(superficie)
+        }
         vivo = true
         hilo = Thread { while (vivo) { try { mandar(c) } catch (_: Exception) { }; if (vivo) try { Thread.sleep(700) } catch (_: InterruptedException) { } } }
             .apply { name = "camara-wa"; start() }
         return true
     }
 
+    private fun pararCodificador() {
+        vivo = false
+        val d = dibujo; dibujo = null
+        try { con?.disconnect() } catch (_: Exception) { }
+        try { hilo?.join(800) } catch (_: Exception) { }
+        try { d?.release() } catch (_: Exception) { }
+        try { codec?.stop() } catch (_: Exception) { }
+        try { codec?.release() } catch (_: Exception) { }
+        codec = null
+    }
+
     private fun crearCodificador(): MediaCodec? {
-        fun formato(completo: Boolean) = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, WaVideo.ANCHO, WaVideo.ALTO).apply {
+        fun formato(completo: Boolean) = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, ancho(), alto()).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, 700_000)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitrate())
             setInteger(MediaFormat.KEY_FRAME_RATE, WaVideo.FPS)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             if (completo) {
-                // WhatsApp solo entiende H.264 "Baseline"
+                // WhatsApp solo entiende H.264 "Baseline" (hasta 720p)
                 setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
                 setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
-                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
                 if (Build.VERSION.SDK_INT >= 29) setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
             }
         }
@@ -163,17 +191,11 @@ class CamaraWa(private val ctx: Context, private val egl: EglBase, private val v
     }) }
 
     fun detener() {
-        vivo = false; enviando = false
+        enviando = false
         try { capturador?.stopCapture() } catch (_: Exception) { }
         try { capturador?.dispose() } catch (_: Exception) { }
         capturador = null
-        try { con?.disconnect() } catch (_: Exception) { }
-        try { hilo?.join(500) } catch (_: Exception) { }
-        try { dibujo?.release() } catch (_: Exception) { }
-        dibujo = null
-        try { codec?.stop() } catch (_: Exception) { }
-        try { codec?.release() } catch (_: Exception) { }
-        codec = null
+        pararCodificador()
         try { ayudante?.dispose() } catch (_: Exception) { }
         ayudante = null
     }
@@ -262,7 +284,8 @@ class PantallaWa(ctx: Context, private val id: String) : TextureView(ctx), Textu
     private fun ajustar() {
         val W = width.toFloat(); val H = height.toFloat()
         if (vw == 0 || vh == 0 || W == 0f || H == 0f) return
-        val grados = giro * 90f
+        // WhatsApp manda cuánto está girada la cámara de la otra persona: se gira al revés para verla derecha
+        val grados = -giro * 90f
         val (rw, rh) = if (giro % 2 == 1) vh.toFloat() to vw.toFloat() else vw.toFloat() to vh.toFloat()
         val escala = maxOf(W / rw, H / rh)
         setTransform(Matrix().apply {

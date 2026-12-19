@@ -68,6 +68,31 @@ class WaLlamadaActivity : Activity() {
     private var pantalla: PantallaWa? = null
 
     private lateinit var tiempo: TextView
+    private lateinit var chips: LinearLayout
+    private var info: LinearLayout? = null
+    private fun chip(t: String, hacer: () -> Unit) = Ui.texto(this, t, 12f, Color.WHITE, true).apply {
+        gravity = Gravity.CENTER; background = Ui.fondo(0x88000000.toInt(), Ui.dp(context, 15).toFloat()).apply { setStroke(1, 0x33FFFFFF) }
+        setPadding(Ui.dp(context, 12), Ui.dp(context, 6), Ui.dp(context, 12), Ui.dp(context, 6)); setOnClickListener { hacer() }
+    }
+    private fun ponerChips() {
+        val c = camara ?: return
+        chips.removeAllViews(); chips.visibility = android.view.View.VISIBLE
+        chips.addView(chip(if (c.calidad >= 720) "✨ HD" else "Calidad · 480p") {
+            CalidadLlamada.elegir(this, c.calidad, listOf(Triple(720, "HD · 720p", "Lo más nítido que acepta WhatsApp"), Triple(480, "Normal · 480p", "Menor consumo de datos"))) { h ->
+                camara?.cambiarCalidad(h); ponerChips()
+                Ui.aviso(this, "Tu video sale en ${h}p. La calidad que tú recibes la decide el WhatsApp de la otra persona.")
+            }
+        })
+    }
+    /** Con video: nombre y tiempo arriba a la izquierda, sobre el degradado (como en AsunaChat). */
+    private fun infoArriba() {
+        val i = info ?: return
+        if (i.findViewWithTag<android.view.View>("nombre") != null) return
+        i.gravity = Gravity.START
+        i.layoutParams = (i.layoutParams as FrameLayout.LayoutParams).apply { topMargin = Ui.dp(this@WaLlamadaActivity, 46); leftMargin = Ui.dp(this@WaLlamadaActivity, 20) }
+        i.addView(Ui.texto(this, intent.getStringExtra("nombre") ?: "", 19f, Color.WHITE, true).apply { tag = "nombre" }, 0)
+        estado.gravity = Gravity.START; tiempo.gravity = Gravity.START
+    }
     private lateinit var cara: LinearLayout
     private var marcoMia: android.view.View? = null
 
@@ -105,6 +130,10 @@ class WaLlamadaActivity : Activity() {
             FrameLayout.LayoutParams(-1, Ui.dp(this, 150), Gravity.TOP))
         botones = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
         r.addView(botones, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@WaLlamadaActivity, 22) })
+        // ✨ HD: botoncito arriba a la derecha (como en las videollamadas de AsunaChat)
+        chips = LinearLayout(this).apply { visibility = android.view.View.GONE }
+        r.addView(chips, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { topMargin = Ui.dp(this@WaLlamadaActivity, 46); rightMargin = Ui.dp(this@WaLlamadaActivity, 14) })
+        this.info = info
         setContentView(r)
     }
 
@@ -177,7 +206,7 @@ class WaLlamadaActivity : Activity() {
         val r = raiz ?: return
         if (pantalla != null || id.isEmpty()) return
         // Video de la otra persona a pantalla completa (aparece con el primer cuadro, como en AsunaChat)
-        val p = PantallaWa(this, id).apply { alpha = 0f; alPrimerCuadro = { alpha = 1f; cara.visibility = android.view.View.GONE } }
+        val p = PantallaWa(this, id).apply { alpha = 0f; alPrimerCuadro = { alpha = 1f; cara.visibility = android.view.View.GONE; infoArriba() } }
         pantalla = p
         r.addView(p, 0, FrameLayout.LayoutParams(-1, -1))
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
@@ -200,7 +229,7 @@ class WaLlamadaActivity : Activity() {
             r.addView(marco, FrameLayout.LayoutParams(Ui.dp(this, 104), Ui.dp(this, 150), Gravity.TOP or Gravity.END).apply {
                 topMargin = Ui.dp(this@WaLlamadaActivity, 104); rightMargin = Ui.dp(this@WaLlamadaActivity, 16) })
             val c = CamaraWa(this, e, v, id)
-            if (c.empezar()) camara = c else { r.removeView(marco); marcoMia = null; mia = null; Ui.aviso(this, "Tu celular no pudo prender la cámara para WhatsApp") }
+            if (c.empezar()) { camara = c; ponerChips() } else { r.removeView(marco); marcoMia = null; mia = null; Ui.aviso(this, "Tu celular no pudo prender la cámara para WhatsApp") }
         } catch (_: Exception) { Ui.aviso(this, "No se pudo prender la cámara") }
     }
 
