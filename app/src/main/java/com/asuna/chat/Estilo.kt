@@ -180,8 +180,10 @@ object Estilo {
 
     // ---- Lo elegido ----
     private fun p(ctx: Context) = ctx.getSharedPreferences("asunachat", Context.MODE_PRIVATE)
-    fun mia(ctx: Context) = if(p(ctx).contains("color.ROSA_OSCURO")) Burbuja("Personalizada","Paleta",Ui.ROSA_OSCURO,Ui.ROSA_OSCURO,0,0) else burbujas.getOrElse(p(ctx).getInt("burbujaMia", 0)) { burbujas[0] }
-    fun otro(ctx: Context) = burbujas.getOrElse(p(ctx).getInt("burbujaOtro", -1)) { Burbuja("Gris", "Neutro", Ui.PANEL2, Ui.PANEL2, 0, 0) }
+    fun mia(ctx: Context) = if(p(ctx).contains("color.ROSA_OSCURO")) Burbuja("Personalizada","Paleta",Ui.ROSA_OSCURO,Ui.ROSA_OSCURO,0,0) else if (!p(ctx).contains("burbujaMia")) verdeClasica else burbujas.getOrElse(p(ctx).getInt("burbujaMia", 0)) { burbujas[0] }
+    /** 💚 La de entrada si no has escogido otra: verde oscuro como WhatsApp. */
+    private val verdeClasica by lazy { Burbuja("Verde clásica", "Neutro", c("#005C4B"), c("#005C4B"), 0, 0) }
+    fun otro(ctx: Context) = burbujas.getOrElse(p(ctx).getInt("burbujaOtro", -1)) { Burbuja("Gris", "Neutro", c("#202C33"), c("#202C33"), 0, 0) }   // como WhatsApp
     fun fondo(ctx: Context) = p(ctx).getInt("fondo", 0)
     fun chulito(ctx: Context) = chulitos.getOrElse(p(ctx).getInt("chulito", 0)) { chulitos[0] }
     fun fuente(ctx: Context): Typeface = Typeface.create(fuentes.getOrElse(p(ctx).getInt("fuente", 0)) { fuentes[0] }.second, Typeface.NORMAL)

@@ -247,15 +247,26 @@ class EstadoActivity : Activity() {
             }
             true
         }
+        // 🔍 Zoom como WhatsApp: se agranda donde están los dedos, se puede mover mientras pellizcas y al soltar vuelve suave
+        var focoX = 0f; var focoY = 0f
         val detectorZoom = android.view.ScaleGestureDetector(this, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(d: android.view.ScaleGestureDetector): Boolean {
+                if (foto.visibility != View.VISIBLE) return false
+                foto.animate().cancel()
+                foto.pivotX = d.focusX - foto.left; foto.pivotY = d.focusY - foto.top
+                focoX = d.focusX; focoY = d.focusY
+                return true
+            }
             override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
                 if (foto.visibility != View.VISIBLE) return false
                 pausa = true
                 val z = (foto.scaleX * d.scaleFactor).coerceIn(1f, 5f)
                 foto.scaleX = z; foto.scaleY = z
+                foto.translationX += d.focusX - focoX; foto.translationY += d.focusY - focoY
+                focoX = d.focusX; focoY = d.focusY
                 return true
             }
-        })
+        }).apply { isQuickScaleEnabled = false }
         fondo.setOnTouchListener { v, e ->
             detectorZoom.onTouchEvent(e)
             when (e.actionMasked) {
@@ -263,10 +274,10 @@ class EstadoActivity : Activity() {
                 MotionEvent.ACTION_POINTER_DOWN -> { pausa = true; fondo.tag = true }
                 MotionEvent.ACTION_UP -> {
                     pausa = false
-                    if (fondo.tag == true) { foto.animate().scaleX(1f).scaleY(1f).setDuration(180).start() }
+                    if (fondo.tag == true) { foto.animate().scaleX(1f).scaleY(1f).translationX(0f).translationY(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator()).start() }
                     else if (e.eventTime - e.downTime < 250) { if (e.x < v.width / 3f) anterior() else siguiente() }
                 }
-                MotionEvent.ACTION_CANCEL -> { pausa = false; foto.scaleX = 1f; foto.scaleY = 1f }
+                MotionEvent.ACTION_CANCEL -> { pausa = false; foto.scaleX = 1f; foto.scaleY = 1f; foto.translationX = 0f; foto.translationY = 0f }
             }
             true
         }
