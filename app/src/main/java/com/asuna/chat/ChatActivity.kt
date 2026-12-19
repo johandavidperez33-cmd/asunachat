@@ -1737,6 +1737,8 @@ open class ChatActivity : Activity() {
     /** Burbuja de nota de voz: ▶, barritas que se llenan al sonar y la duración. */
     private fun notaVoz(a: JSONObject, tinta: Int, de: JSONObject?): View {
         val seg = Regex("voz_(\\d+)").find(a.optString("nombre"))?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val quien = if (de == null || de.optInt("id") == Api.miId) "Tú" else de.optString("nombre")
+        val fotoQuien = de?.optString("foto")?.takeIf { it.isNotEmpty() && it != "null" }
         val f = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, Ui.dp(context, 4), 0, Ui.dp(context, 2)) }
         val boton = Ui.icono(this, R.drawable.ic_play, tinta, 30)
         val cargando = ProgressBar(this).apply { visibility = View.GONE; indeterminateTintList = android.content.res.ColorStateList.valueOf(tinta) }
@@ -1755,47 +1757,61 @@ open class ChatActivity : Activity() {
         f.addView(col)
         f.addView(Ui.icono(this, R.drawable.ic_mic, (tinta and 0x00FFFFFF) or 0x99000000.toInt(), 18), LinearLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18)))
         boton.setOnClickListener {
-            if (archivoLocal(a).exists()) { sonarVoz(a, boton, barras, tiempo, tinta, seg); return@setOnClickListener }
+            if (archivoLocal(a).exists()) { sonarVoz(a, boton, barras, tiempo, tinta, seg, quien, fotoQuien); return@setOnClickListener }
             if (Eventos.descargandoAdjunto(a.optString("url"))) return@setOnClickListener
             // ⏳ Círculo cargando mientras baja (como WhatsApp) y luego suena solo
             boton.visibility = View.INVISIBLE; cargando.visibility = View.VISIBLE
             enFondo({ Api.descargar("/archivos/" + a.optString("url"), archivoLocal(a)) { } }) {
-                cargando.visibility = View.GONE; boton.visibility = View.VISIBLE; sonarVoz(a, boton, barras, tiempo, tinta, seg) }
+                cargando.visibility = View.GONE; boton.visibility = View.VISIBLE; sonarVoz(a, boton, barras, tiempo, tinta, seg, quien, fotoQuien) }
         }
+        // 🎧 Si esta nota sigue sonando (saliste y volviste al chat), se ve su avance
+        if (AudioGlobal.sonando(a.optString("url"))) { vozSonando = boton; seguirVoz(a.optString("url"), boton, barras, tiempo, tinta) }
         return f
     }
 
     private var vozSonando: ImageView? = null
     private val pintarVoz = android.os.Handler(android.os.Looper.getMainLooper())
-    private fun sonarVoz(a: JSONObject, boton: ImageView, barras: LinearLayout, tiempo: TextView, tinta: Int, seg: Int) {
-        val turno = ++turnoAudio
-        val mismo = vozSonando == boton
+    /** 🎧 La nota de voz suena en el reproductor de toda la app: si sales del chat sigue sonando (barrita arriba). */
+    private fun sonarVoz(a: JSONObject, boton: ImageView, barras: LinearLayout, tiempo: TextView, tinta: Int, seg: Int, quien: String, fotoQuien: String?) {
+        val clave = a.optString("url")
         pintarVoz.removeCallbacksAndMessages(null)
-        reproductor?.release(); reproductor = null; vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
+        reproductor?.release(); reproductor = null
         iconoSonando?.text = "▶︎"; iconoSonando = null
-        if (mismo) return
+        if (AudioGlobal.sonando(clave)) {   // la misma nota: pausa o sigue (como WhatsApp)
+            AudioGlobal.pausarOSeguir(); vozSonando = boton; seguirVoz(clave, boton, barras, tiempo, tinta); return
+        }
+        val turno = ++turnoAudio
+        vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
         enFondo({ bajar(a) }) { file ->
-            if (turno != turnoAudio || isDestroyed || isFinishing || reproductor != null) return@enFondo
+            if (turno != turnoAudio || isDestroyed || isFinishing) return@enFondo
             try {
-                val mp = android.media.MediaPlayer().apply { setDataSource(file.absolutePath); prepare(); start() }
-                reproductor = mp; vozSonando = boton; boton.setImageResource(R.drawable.ic_pausa)
-                val lleno = tinta; val vacio = (tinta and 0x00FFFFFF) or 0x66000000
-                val paso = object : Runnable { override fun run() {
-                    if (reproductor !== mp) return
-                    val p = mp.currentPosition.toFloat() / maxOf(1, mp.duration)
-                    for (i in 0 until barras.childCount) (barras.getChildAt(i).background as? android.graphics.drawable.GradientDrawable)?.setColor(if (i < p * barras.childCount) lleno else vacio)
-                    val s = mp.currentPosition / 1000; tiempo.text = "${s / 60}:${"%02d".format(s % 60)}"
-                    pintarVoz.postDelayed(this, 80)
-                } }
-                pintarVoz.post(paso)
-                mp.setOnCompletionListener {
-                    pintarVoz.removeCallbacksAndMessages(null); boton.setImageResource(R.drawable.ic_play)
+                val vacio = (tinta and 0x00FFFFFF) or 0x66000000
+                AudioGlobal.tocar(file, clave, chatId, quien, fotoQuien, true) {
+                    boton.setImageResource(R.drawable.ic_play)
                     for (i in 0 until barras.childCount) (barras.getChildAt(i).background as? android.graphics.drawable.GradientDrawable)?.setColor(vacio)
                     tiempo.text = "${seg / 60}:${"%02d".format(seg % 60)}"
-                    it.release(); if (reproductor === mp) reproductor = null; vozSonando = null
+                    if (vozSonando === boton) vozSonando = null
                 }
+                vozSonando = boton
+                seguirVoz(clave, boton, barras, tiempo, tinta)
             } catch (e: Exception) { Ui.aviso(this, "No pude reproducir la nota de voz") }
         }
+    }
+    /** Pinta el avance de la nota que está sonando (también al volver al chat con el audio sonando). */
+    private fun seguirVoz(clave: String, boton: ImageView, barras: LinearLayout, tiempo: TextView, tinta: Int) {
+        val lleno = tinta; val vacio = (tinta and 0x00FFFFFF) or 0x66000000
+        pintarVoz.removeCallbacksAndMessages(null)
+        val paso = object : Runnable { override fun run() {
+            val mp = AudioGlobal.mp
+            if (mp == null || !AudioGlobal.sonando(clave) || vozSonando !== boton) return
+            val (pos, dur) = try { mp.currentPosition to maxOf(1, mp.duration) } catch (_: IllegalStateException) { return }
+            val p = pos.toFloat() / dur
+            for (i in 0 until barras.childCount) (barras.getChildAt(i).background as? android.graphics.drawable.GradientDrawable)?.setColor(if (i < p * barras.childCount) lleno else vacio)
+            val s = pos / 1000; tiempo.text = "${s / 60}:${"%02d".format(s % 60)}"
+            boton.setImageResource(if (AudioGlobal.estaSonando()) R.drawable.ic_pausa else R.drawable.ic_play)
+            pintarVoz.postDelayed(this, 80)
+        } }
+        pintarVoz.post(paso)
     }
 
     /** Tarjeta de un archivo dentro de la burbuja: toca para abrir (o reproducir si es audio). */
@@ -1942,6 +1958,7 @@ open class ChatActivity : Activity() {
         reproductor?.release(); reproductor = null
         vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
         iconoSonando?.text = "▶︎"; iconoSonando = null
+        AudioGlobal.parar()
         Ui.aviso(this, "🎤 Reproduciendo audio de una vez…")
         enFondo({ java.io.File(cacheDir, "unavez_" + a.optString("url")).also { it.writeBytes(Api.bytes("/archivos/" + a.optString("url"))) } }) { f ->
             if (turno != turnoAudio || isFinishing || isDestroyed) { f.delete(); return@enFondo }
@@ -2119,46 +2136,27 @@ open class ChatActivity : Activity() {
         }
     }
 
+    /** 🎧 Audio (archivo): suena en el reproductor de toda la app, así sigue al salir del chat. */
     private fun reproducir(a: JSONObject, icono: TextView) {
         audioStickerActivo = false
-        val actual = reproductor
-        if (iconoSonando === icono && actual != null) {
-            try {
-                if (actual.isPlaying) { actual.pause(); icono.text = "▶︎" }
-                else if (icono.text != "…") { actual.start(); icono.text = "Ⅱ" }
-            } catch (_: IllegalStateException) { }
-            return
-        }
+        val clave = a.optString("url")
+        if (AudioGlobal.sonando(clave)) { AudioGlobal.pausarOSeguir(); iconoSonando = icono; icono.text = if (AudioGlobal.estaSonando()) "Ⅱ" else "▶︎"; return }
         val turno = ++turnoAudio
         pintarVoz.removeCallbacksAndMessages(null)
         reproductor?.release(); reproductor = null
         vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
         iconoSonando?.text = "▶︎"; iconoSonando = icono; icono.text = "…"
         enFondo({ bajar(a) }) { f ->
-            if (turno != turnoAudio || isFinishing || isDestroyed || iconoSonando !== icono || reproductor != null) {
-                if (iconoSonando === icono && reproductor == null) { icono.text = "▶︎"; iconoSonando = null }
+            if (turno != turnoAudio || isFinishing || isDestroyed || iconoSonando !== icono) {
+                if (iconoSonando === icono) { icono.text = "▶︎"; iconoSonando = null }
                 return@enFondo
             }
-            val mp = android.media.MediaPlayer()
-            reproductor = mp
-            fun finalizar(error: Boolean) {
-                if (reproductor !== mp) return
-                reproductor = null; iconoSonando = null; icono.text = "▶︎"
-                mp.release()
-                if (error) Ui.aviso(this, "No pude reproducir este audio")
-            }
             try {
-                mp.setAudioAttributes(android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                mp.setOnCompletionListener { finalizar(false) }
-                mp.setOnErrorListener { _, _, _ -> finalizar(true); true }
-                mp.setOnPreparedListener {
-                    if (reproductor === mp) { mp.start(); icono.text = "Ⅱ" }
+                AudioGlobal.tocar(f, clave, chatId, a.optString("nombre").ifEmpty { chat.optString("nombre") }, chat.optString("foto").takeIf { it.isNotEmpty() && it != "null" }, false) {
+                    icono.text = "▶︎"; if (iconoSonando === icono) iconoSonando = null
                 }
-                mp.setDataSource(f.absolutePath)
-                mp.prepareAsync()
-            } catch (_: Exception) { finalizar(true) }
+                icono.text = "Ⅱ"
+            } catch (_: Exception) { icono.text = "▶︎"; iconoSonando = null; Ui.aviso(this, "No pude reproducir este audio") }
         }
     }
 
