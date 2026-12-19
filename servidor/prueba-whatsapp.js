@@ -226,6 +226,18 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     assert.deepEqual(nombres, ['Ana', 'Pedro']);
     const ana = lista.find(x => x.usuario.nombre === 'Ana').estados[0];
     assert.equal(ana.texto, 'feliz día'); assert.equal(ana.color, '#7e57c2');
+    // 📢 Alguien menciona el grupo en su estado, y un estado publicado en el grupo: se ven como en WhatsApp
+    falso.ev.emit('messages.upsert', { type: 'notify', messages: [
+        { key: { remoteJid: '1203@g.us', participant: '573005550000@s.whatsapp.net', id: 'GM1', fromMe: false }, pushName: 'Ana',
+            message: { groupStatusMentionMessage: { message: { protocolMessage: { type: 25, key: { remoteJid: 'status@broadcast', id: 'E2' } } } } }, messageTimestamp: ts + 3 },
+        { key: { remoteJid: '1203@g.us', participant: '573005550000@s.whatsapp.net', id: 'GS1', fromMe: false }, pushName: 'Ana', isGroupStatus: true,
+            message: { extendedTextMessage: { text: 'hola grupo' } }, messageTimestamp: ts + 4 },
+    ] });
+    await pausa(60);
+    const grupoWa = (await pedir('GET', 'chats', owner)).chats.find(c => c.whatsapp && c.tipo === 'grupo');
+    const textosGrupo = (await pedir('GET', `chats/${grupoWa.id}/mensajes`, owner)).mensajes.map(m => m.texto);
+    assert.ok(textosGrupo.includes('📢 Mencionó este grupo en su estado\n“feliz día”'), 'la mención del grupo se ve');
+    assert.ok(textosGrupo.includes('🟢 Estado del grupo\nhola grupo'), 'el estado del grupo se ve marcado');
     const deOtro = await pedir('GET', 'estados', otro);
     assert.equal((Array.isArray(deOtro) ? deOtro : deOtro.estados || []).filter(x => !x.mio).length, 0, 'nadie más ve los estados de WhatsApp');
     falso.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: 'status@broadcast', participant: '573005550000@s.whatsapp.net', id: 'E3' }, message: { protocolMessage: { type: 0, key: { id: 'E2' } } } }] });
