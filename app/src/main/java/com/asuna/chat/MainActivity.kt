@@ -483,7 +483,8 @@ class MainActivity : Activity() {
             2 -> pintarLlamadas()
             3 -> pintarChats(JSONArray((0 until ultimosChats.length()).map { ultimosChats.getJSONObject(it) }.filter { it.optString("tipo") == "grupo" }),
                 "Todavía no estás en ningún grupo.\nToca + para crear uno o unirte con un enlace.")
-            else -> pintarChats(ultimosChats)
+            // 💬 Mensajes: solo chats privados (los grupos salen solo en la pestaña Grupos)
+            else -> pintarChats(JSONArray((0 until ultimosChats.length()).map { ultimosChats.getJSONObject(it) }.filter { it.optString("tipo") != "grupo" }))
         }
         // ✨ Las tarjetas entran una tras otra al cambiar de pestaña
         if (pestana != pestanaAnimada) {
