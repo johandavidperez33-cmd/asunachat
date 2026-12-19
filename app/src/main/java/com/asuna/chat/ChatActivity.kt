@@ -806,7 +806,9 @@ open class ChatActivity : Activity() {
                             val anchoReal = minOf(ancho, (alto.toDouble() * bm.width / bm.height.coerceAtLeast(1)).toInt().coerceAtLeast(1))
                             marco.layoutParams = marco.layoutParams.apply { width = anchoReal; height = alto }
                             // La burbuja se ajusta a la foto: sin franja gris a los lados (como WhatsApp)
-                            panel.layoutParams?.let { lp -> if (lp.width != anchoReal) { lp.width = anchoReal; panel.layoutParams = lp } }
+                            // (si la foto ya estaba en caché esto corre antes de meter el panel en la burbuja: por eso se crea aquí)
+                            val lp = panel.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(anchoReal, -2)
+                            if (lp.width != anchoReal || panel.layoutParams == null) { lp.width = anchoReal; panel.layoutParams = lp }
                             img.scaleType = ImageView.ScaleType.CENTER_CROP
                             img.setImageBitmap(bm)
                             boton.visibility = View.GONE
@@ -831,7 +833,7 @@ open class ChatActivity : Activity() {
                 icono.setOnClickListener { tocar() }
                 marco.setOnClickListener { tocar() }
                 img.setOnClickListener { tocar() }
-                caja.addView(panel, LinearLayout.LayoutParams(Ui.dp(this, 250), -2))
+                caja.addView(panel, panel.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(Ui.dp(this, 250), -2))
             }
             if (!m.optBoolean("sticker") && !m.optBoolean("unaVez")) m.optJSONObject("archivo")?.let { a ->
                 when {
