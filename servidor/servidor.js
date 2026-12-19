@@ -1785,6 +1785,8 @@ ruta('POST', '/api/estados', ({ yo, cuerpo }) => {
     const r = q('INSERT INTO estados (usuario_id, foto, texto, color, creado, musica, video) VALUES (?,?,?,?,?,?,?)').run(yo.id, foto, t, color, ahora(), musica,video);
     programarLimpieza();
     for (const uid of contactosDe(yo.id)) avisar(uid, { tipo: 'estado', usuario: yo.id });
+    // 📱 Si el owner lo pidió en "Mi WhatsApp", sale también como estado de WhatsApp
+    if (yo.id === idDueno()) whatsapp.subirEstado({ foto, video, texto: t, color }).catch(() => {});
     return { id: Number(r.lastInsertRowid) };
 });
 ruta('GET', '/api/estados', ({ yo }) => {
