@@ -1101,7 +1101,7 @@ class MainActivity : Activity() {
                 // ✓✓ pegaditos, como WhatsApp
                 android.text.SpannableStringBuilder(marca + quien + resumen(u)).apply {
                     if (marca.startsWith("✓✓")) setSpan(Ui.Pegado(), 0, 2, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    if (marca.isNotEmpty()) setSpan(android.text.style.ForegroundColorSpan(if (leido) Color.WHITE else GRIS_FILA), 0, marca.trimEnd().length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
+                    if (marca.isNotEmpty()) setSpan(android.text.style.ForegroundColorSpan(if (leido) Estilo.chulito(this@MainActivity).color else GRIS_FILA), 0, marca.trimEnd().length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
             }
             val id = c.optInt("id")
             val t = tarjeta(c.optString("nombre"), c.optString("foto").ifEmpty { null },

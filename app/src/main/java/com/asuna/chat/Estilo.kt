@@ -192,7 +192,13 @@ object Estilo {
     private val verdeClasica get() = lateralMia
     fun otro(ctx: Context) = burbujas.getOrElse(p(ctx).getInt("burbujaOtro", -1)) { lateralOtro }
     fun fondo(ctx: Context) = p(ctx).getInt("fondo", 0)
-    fun chulito(ctx: Context) = chulitos.getOrElse(p(ctx).getInt("chulito", 1)) { chulitos[1] }   // de entrada: blancos (van con las burbujas grises)
+    // De entrada: azules, como WhatsApp. (Antes eran blancos y el "leído" casi no se distinguía del gris:
+    // quien tenía guardado el blanco pasa una sola vez al azul; después puede volver a elegirlo.)
+    fun chulito(ctx: Context): Chulito {
+        val pr = p(ctx)
+        if (!pr.getBoolean("chulitoAzul", false)) pr.edit().putBoolean("chulitoAzul", true).apply { if (pr.getInt("chulito", 0) == 1) remove("chulito") }.apply()
+        return chulitos.getOrElse(pr.getInt("chulito", 0)) { chulitos[0] }
+    }
     fun fuente(ctx: Context): Typeface = Typeface.create(fuentes.getOrElse(p(ctx).getInt("fuente", 0)) { fuentes[0] }.second, Typeface.NORMAL)
     fun tamano(ctx: Context) = tamanos.getOrElse(p(ctx).getInt("tamano", 1)) { tamanos[1] }.second
     fun guardar(ctx: Context, clave: String, v: Int) = p(ctx).edit().putInt(clave, v).apply()
