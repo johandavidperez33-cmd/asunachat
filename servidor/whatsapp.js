@@ -469,8 +469,11 @@ async function alLlegar(m) {
         return;
     }
 
-    const contenido = await contenidoDe(m, c);
+    const contenido = mencionDeEstado(m, c, yo, grupo) || await contenidoDe(m, c);
     if (!contenido) return;   // avisos internos, encuestas que no entendemos, etc.
+    // 🟢 Estado del grupo (lo que se publica como estado dentro del grupo): se marca como en WhatsApp
+    if (grupo && (m.isGroupStatus || m.message?.groupStatusMessageV2?.message || m.message?.groupStatusMessage?.message))
+        contenido.texto = '🟢 Estado del grupo' + (contenido.texto ? '\n' + contenido.texto : '');
     // Se aparta el id ANTES de guardar: así un mensaje que llega dos veces (o el que yo mismo mandé) no se repite
     const reserva = q('INSERT OR IGNORE INTO wa_ids (jid, wa_id, clave, yo, leido) VALUES (?,?,?,?,?)').run(jid, String(key.id), JSON.stringify(key), yo ? 1 : 0, yo ? 1 : 0);
     if (!reserva.changes) return;
@@ -742,6 +745,22 @@ function textoDe(c) {
 }
 
 /** Lo que se guarda en AsunaChat: texto, foto (también stickers) o archivo (video, audio, nota de voz, documento). */
+/** 📢 "X mencionó este grupo en su estado" / "Te mencionó en su estado": antes no se veía nada.
+ * Si el estado ya llegó a AsunaChat, va su foto (o su texto) en la burbuja. */
+function mencionDeEstado(m, c, yo, grupo) {
+    const enGrupo = m.message?.groupStatusMentionMessage?.message?.protocolMessage || c.groupStatusMentionMessage?.message?.protocolMessage;
+    const aMi = m.message?.statusMentionMessage?.message?.protocolMessage || c.statusMentionMessage?.message?.protocolMessage;
+    const pm = enGrupo || aMi;
+    if (!pm) return null;
+    const id = pm.key?.id;
+    const fila = id && q("SELECT mensaje_id FROM wa_ids WHERE jid = 'status@broadcast' AND wa_id = ?").get(String(id));
+    const est = fila?.mensaje_id && q('SELECT foto, texto FROM estados WHERE id = ?').get(fila.mensaje_id);
+    const aviso = grupo || enGrupo
+        ? (yo ? '📢 Mencionaste este grupo en tu estado' : '📢 Mencionó este grupo en su estado')
+        : (yo ? '📢 Lo mencionaste en tu estado' : '📢 Te mencionó en su estado');
+    const texto = aviso + (est?.texto ? '\n“' + String(est.texto).slice(0, 200) + '”' : '');
+    return { texto, foto: est?.foto || null };
+}
 async function contenidoDe(m, c) {
     const t = textoDe(c);
     if (t != null) return { texto: t };
