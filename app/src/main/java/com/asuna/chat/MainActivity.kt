@@ -1775,6 +1775,7 @@ class MainActivity : Activity() {
             m.optBoolean("sistema") -> m.optString("texto")
             m.optJSONObject("archivo")?.optString("tipo") == "voz" -> "🎤 Nota de voz"
             m.optJSONObject("archivo")?.optString("tipo") == "video" -> "🎬 " + m.optString("texto").ifEmpty { "Video" }
+            m.optBoolean("sticker") -> "🌟 Sticker"
             m.optBoolean("unaVez") -> "① Foto de una vez"
             !m.isNull("foto") && m.optString("foto").isNotEmpty() -> "📷 " + m.optString("texto").ifEmpty { "Foto" }
             m.optJSONObject("archivo") != null -> m.getJSONObject("archivo").let { a ->
