@@ -70,6 +70,10 @@ CREATE TABLE IF NOT EXISTS wa_ids (
 CREATE INDEX IF NOT EXISTS idx_wa_ids_mensaje ON wa_ids(mensaje_id);
 CREATE TABLE IF NOT EXISTS wa_contactos (jid TEXT PRIMARY KEY, nombre TEXT, numero TEXT);
 CREATE TABLE IF NOT EXISTS wa_ajustes (clave TEXT PRIMARY KEY, valor TEXT);`);
+    // 📤 Estado real de cada mensaje que el Owner manda a WhatsApp: enviando (🕓) · enviado (WhatsApp lo recibió) · error (⚠️)
+    try { ctx.db.exec('ALTER TABLE wa_ids ADD COLUMN envio TEXT'); } catch { /* ya existía */ }
+    // Si el servidor se reinició a mitad de un envío, ese mensaje queda con ⚠️ para reintentarlo
+    q("UPDATE wa_ids SET envio = 'error' WHERE envio = 'enviando'").run();
     // Si ya estaba vinculado, se vuelve a conectar solo al arrancar el servidor
     if (fs.existsSync(path.join(carpeta(), 'creds.json'))) conectar().catch(e => console.log('[WhatsApp] No se pudo conectar:', e.message));
 }
@@ -123,6 +127,7 @@ async function conectar(numeroParaCodigo = null) {
         }
         if (u.connection === 'open') {
             estado = 'conectado'; esperaReconexion = 2000; codigoActual = null; clearTimeout(vigia);
+            for (const ok of alAbrir.splice(0)) ok();   // 📤 los envíos que esperaban la conexión siguen
             numeroPropio = String(s.user?.id || '').split(':')[0].split('@')[0] || null;
             if (ctx.enLinea?.(ctx.idDueno())) presenciaOwner(true);
             avisarOwner({ tipo: 'whatsapp_estado', estado });
@@ -155,9 +160,11 @@ async function conectar(numeroParaCodigo = null) {
     // 🟢 "en línea", "escribiendo…" y "grabando…" de los demás
     s.ev.on('presence.update', (p) => { if (mia === generacion) { try { alPresencia(p); } catch { } } });
     // ✓✓ Le llegó / lo leyó (privados: messages.update · grupos: message-receipt.update)
-    s.ev.on('messages.update', (us) => { if (mia === generacion) for (const x of us || []) { try { const st = x?.update?.status; if (x?.key?.fromMe && st >= 3) alRecibo(x.key, null, st >= 4 ? 'leido' : 'entregado'); } catch { } } });
+    s.ev.on('messages.update', (us) => { if (mia === generacion) for (const x of us || []) { try { const st = x?.update?.status; if (x?.key?.fromMe && st >= 2) alAck(x.key.id); if (x?.key?.fromMe && st >= 3) alRecibo(x.key, null, st >= 4 ? 'leido' : 'entregado'); } catch { } } });
     s.ev.on('message-receipt.update', (us) => { if (mia === generacion) for (const x of us || []) { try { if (x?.key?.fromMe && x.receipt?.userJid) alRecibo(x.key, x.receipt.userJid, x.receipt.readTimestamp || x.receipt.playedTimestamp ? 'leido' : 'entregado'); } catch { } } });
     s.ev.on('call', (cs) => { if (mia === generacion) for (const c of cs || []) { try { alLlamar(c); } catch { } } });
+    // 📬 El servidor de WhatsApp confirma que recibió cada mensaje (ack): ahí sí quedó enviado
+    try { s.ws.on('CB:ack,class:message', (n) => { if (mia === generacion) { try { alAck(n?.attrs?.id, n?.attrs?.error); } catch { } } }); } catch { }
     s.ev.on('lid-mapping.update', (m) => { if (mia === generacion) for (const x of [].concat(m || [])) { try { if (x?.lid && x?.pn) aprenderLid(x.lid, x.pn); } catch { } } });
 
     // 📥 Mensajes en orden DENTRO de cada chat (aunque bajar una foto tarde), pero cada chat por su lado:
@@ -573,6 +580,7 @@ async function subirEstado(e) {
 
 /** ✓✓ WhatsApp avisa que un mensaje mío le llegó (gris) o lo leyó (azul): se marca igual en AsunaChat. */
 function alRecibo(key, quienJid, nivel) {
+    alAck(key?.id);   // si ya le llegó, es que salió
     const jid = conNumero(key.remoteJid, key.remoteJidAlt);
     const mid = q('SELECT mensaje_id FROM wa_ids WHERE jid = ? AND wa_id = ? AND yo = 1').get(jid, String(key.id))?.mensaje_id;
     const chat = mid && q('SELECT id FROM chats WHERE wa_jid = ?').get(jid);
@@ -769,25 +777,91 @@ async function estadoDeWhatsApp(m) {
 const esDeWhatsApp = (uid) => !!q('SELECT 1 FROM usuarios WHERE id = ? AND wa_jid IS NOT NULL').get(uid);
 
 // ---------- 📤 Lo que el Owner escribe en un chat de WhatsApp dentro de AsunaChat ----------
-/** Antes de guardar el mensaje: ¿se puede mandar a WhatsApp ahora? (si no, ni se guarda). */
+/** Antes de guardar el mensaje: ¿se puede mandar a WhatsApp? (si no, ni se guarda). */
 function antesDeEnviar(chat, yo) {
     if (yo.id !== ctx.idDueno()) ctx.falla(403, 'Este chat es del WhatsApp del Owner');
-    if (estado !== 'conectado' || !sock) ctx.falla(409, 'WhatsApp no está conectado. Revísalo en el panel 👑 › Mi WhatsApp');
+    // Reconectando: el mensaje se guarda con 🕓 y sale apenas vuelva la conexión. Sin vincular: no se puede.
+    if (!sock || !['conectado', 'conectando', 'desconectado'].includes(estado)) ctx.falla(409, 'WhatsApp no está conectado. Revísalo en el panel 👑 › Mi WhatsApp');
     const ahora = Date.now();
     while (envios.length && ahora - envios[0] > 60_000) envios.shift();
     if (envios.length >= POR_MINUTO) ctx.falla(429, 'Vas muy rápido: espera un minuto (así WhatsApp no bloquea el número)');
     envios.push(ahora);
 }
 
-/** Después de guardar: se manda a WhatsApp sin hacer esperar a la app. Si falla, queda un aviso en el chat. */
+// ---------- 📬 Envío confirmado ----------
+// Antes el mensaje se daba por enviado apenas salía del servidor. Si la conexión con WhatsApp estaba "muerta"
+// sin saberlo (pasa tras un corte de internet), se perdía o salía mucho después. Ahora se espera la confirmación
+// de WhatsApp; si no llega, se reconecta y se vuelve a mandar con el MISMO id (WhatsApp no lo repite).
+const alAbrir = [];          // quienes esperan a que la conexión abra
+const esperandoAck = new Map();   // wa_id → { ok, mal }
+const ESPERA_ACK = parseInt(process.env.WA_ESPERA_ACK, 10) || 20_000, INTENTOS = 3;   // (las pruebas lo acortan)
+
+function avisarEnvio(chatId, mid, envio) { try { ctx.avisarChat(chatId, { tipo: 'wa_envio', chat: chatId, id: mid, envio }); } catch { } }
+function ponerEnvio(chatId, mid, envio) { q('UPDATE wa_ids SET envio = ? WHERE mensaje_id = ? AND yo = 1').run(envio, mid); avisarEnvio(chatId, mid, envio); }
+/** Estado de envío de un mensaje propio de WhatsApp: 'enviando' · 'error' · null (enviado o no es de WhatsApp). */
+function estadoEnvio(mid) { try { const e = q("SELECT envio FROM wa_ids WHERE mensaje_id = ? AND yo = 1 AND envio IN ('enviando','error') LIMIT 1").get(mid)?.envio; return e || null; } catch { return null; } }
+
+function alAck(id, error) {
+    const p = id && esperandoAck.get(String(id));
+    if (!p) return;
+    esperandoAck.delete(String(id));
+    if (error) p.mal(new Error('WhatsApp lo rechazó (código ' + error + ')')); else p.ok();
+}
+
+/** Espera a que haya conexión abierta (si se cayó, se pide reconectar ya). */
+async function conexionLista(ms) {
+    if (estado === 'conectado' && sock?.ws?.isOpen !== false) return;
+    if (estado === 'conectado') { estado = 'desconectado'; try { sock?.end?.(new Error('conexión muerta')); } catch { } }   // abierta solo de nombre
+    if (estado === 'desconectado') { clearTimeout(temporizador); conectar().catch(() => {}); }
+    await new Promise((ok, mal) => { const t = setTimeout(() => mal(new Error('WhatsApp no se pudo conectar')), ms); alAbrir.push(() => { clearTimeout(t); ok(); }); });
+}
+
+/** Después de guardar: se manda a WhatsApp sin hacer esperar a la app (🕓 hasta que WhatsApp lo confirme). */
 function reenviar(chat, m) {
-    enviarAWhatsApp(chat, m).catch(e => {
+    m.envio = 'enviando';   // la app lo muestra con 🕓 desde el primer momento
+    enviarConfirmado(chat, m).catch(e => {
         console.log('[WhatsApp] No se pudo enviar:', e.message);
-        try { ctx.avisoSistema(chat.id, '⚠️ Ese mensaje no se pudo mandar a WhatsApp: ' + e.message); } catch { }
+        try { ctx.avisoSistema(chat.id, '⚠️ Ese mensaje no se pudo mandar a WhatsApp: ' + e.message + '. Tócalo para reintentar.'); } catch { }
     });
 }
 
-async function enviarAWhatsApp(chat, m) {
+async function enviarConfirmado(chat, m) {
+    let ultimo = null;
+    for (let intento = 1; intento <= INTENTOS; intento++) {
+        try {
+            await conexionLista(intento === 1 ? 30_000 : 60_000);
+            const id = await enviarAWhatsApp(chat, m, intento > 1);
+            await new Promise((ok, mal) => {
+                const t = setTimeout(() => { esperandoAck.delete(id); mal(Object.assign(new Error('WhatsApp no confirmó'), { sinAck: true })); }, ESPERA_ACK);
+                esperandoAck.set(id, { ok: () => { clearTimeout(t); ok(); }, mal: (e) => { clearTimeout(t); mal(e); } });
+            });
+            ponerEnvio(chat.id, m.id, 'enviado');
+            return;
+        } catch (e) {
+            ultimo = e;
+            if (/rechazó/.test(e.message)) break;   // WhatsApp dijo que no: no sirve repetir
+            // Sin confirmación: la conexión estaba muerta. Se reconecta y se vuelve a mandar (mismo id).
+            if (e.sinAck && estado === 'conectado') { estado = 'desconectado'; try { sock?.end?.(new Error('sin confirmación')); } catch { } }
+            await espera(2000 * intento);
+        }
+    }
+    ponerEnvio(chat.id, m.id, 'error');
+    throw ultimo || new Error('no se pudo');
+}
+
+/** 🔁 El Owner toca un mensaje con ⚠️: se vuelve a mandar. */
+function reintentar(mid) {
+    const fila = q('SELECT m.*, c.wa_jid FROM mensajes m JOIN chats c ON c.id = m.chat_id WHERE m.id = ?').get(mid);
+    if (!fila?.wa_jid) ctx.falla(404, 'Ese mensaje no es de WhatsApp');
+    if (!q("SELECT 1 FROM wa_ids WHERE mensaje_id = ? AND yo = 1 AND envio = 'error'").get(mid)) return { ok: true };
+    if (!sock || !['conectado', 'conectando', 'desconectado'].includes(estado)) ctx.falla(409, 'WhatsApp no está conectado. Revísalo en el panel 👑 › Mi WhatsApp');
+    const chat = q('SELECT * FROM chats WHERE id = ?').get(fila.chat_id);
+    ponerEnvio(chat.id, mid, 'enviando');
+    reenviar(chat, ctx.mensajeParaApp(fila));
+    return { ok: true };
+}
+
+async function enviarAWhatsApp(chat, m, repetido = false) {
     const jid = chat.wa_jid, salida = mencionesSalientes(m.texto || ''), texto = salida.texto;
     let contenido;
     const unaVez = m.unaVez ? true : undefined;   // 1️⃣ foto/video "ver una vez" sale igual en WhatsApp
@@ -810,20 +884,28 @@ async function enviarAWhatsApp(chat, m) {
     const opciones = {};
     const citado = m.responde?.id && q('SELECT clave, texto FROM wa_ids WHERE mensaje_id = ?').get(m.responde.id);
     if (citado?.clave) opciones.quoted = { key: JSON.parse(citado.clave), message: { conversation: citado.texto || '' } };
-    // El id se aparta antes: cuando WhatsApp devuelva este mismo mensaje, no se repite
-    const id = baileys.generateMessageIDV2 ? baileys.generateMessageIDV2(sock.user?.id) : crypto.randomBytes(10).toString('hex').toUpperCase();
+    // El id se aparta antes: cuando WhatsApp devuelva este mismo mensaje, no se repite.
+    // 🔁 En un reintento se usa el MISMO id: si el primero sí había llegado, WhatsApp no lo duplica.
+    const previo = q('SELECT wa_id FROM wa_ids WHERE mensaje_id = ? AND yo = 1 AND jid = ? ORDER BY rowid LIMIT 1').get(m.id, jid)?.wa_id;
+    const id = previo || (baileys.generateMessageIDV2 ? baileys.generateMessageIDV2(sock.user?.id) : crypto.randomBytes(10).toString('hex').toUpperCase());
     opciones.messageId = id;
-    q('INSERT OR IGNORE INTO wa_ids (jid, wa_id, mensaje_id, clave, texto, yo, leido) VALUES (?,?,?,?,?,1,1)')
+    q("INSERT OR IGNORE INTO wa_ids (jid, wa_id, mensaje_id, clave, texto, yo, leido, envio) VALUES (?,?,?,?,?,1,1,'enviando')")
         .run(jid, id, m.id, JSON.stringify({ remoteJid: jid, fromMe: true, id }), texto || null);
+    if (!previo) avisarEnvio(chat.id, m.id, 'enviando');
 
     // ✍️ Como una persona: "escribiendo…" y una pausa corta según lo largo del mensaje
     const voz = m.archivo?.tipo === 'voz';
-    try { await sock.sendPresenceUpdate(voz ? 'recording' : 'composing', jid); } catch { }
-    await espera(Math.min(300 + texto.length * 12, 1200));   // (corta: lo justo para parecer una persona)
+    if (!repetido) {
+        try { await sock.sendPresenceUpdate(voz ? 'recording' : 'composing', jid); } catch { }
+        await espera(Math.min(300 + texto.length * 12, 1200));   // (corta: lo justo para parecer una persona)
+    }
     const enviado = await sock.sendMessage(jid, contenido, opciones);
     try { await sock.sendPresenceUpdate('paused', jid); } catch { }
-    if (enviado?.key?.id && enviado.key.id !== id)   // por si WhatsApp le puso otro id
-        q('INSERT OR IGNORE INTO wa_ids (jid, wa_id, mensaje_id, clave, texto, yo, leido) VALUES (?,?,?,?,?,1,1)').run(jid, enviado.key.id, m.id, JSON.stringify(enviado.key), texto || null);
+    if (enviado?.key?.id && enviado.key.id !== id) {   // por si WhatsApp le puso otro id
+        q("INSERT OR IGNORE INTO wa_ids (jid, wa_id, mensaje_id, clave, texto, yo, leido, envio) VALUES (?,?,?,?,?,1,1,'enviando')").run(jid, enviado.key.id, m.id, JSON.stringify(enviado.key), texto || null);
+        return enviado.key.id;
+    }
+    return id;
 }
 
 /** 👀 El Owner abrió el chat en AsunaChat: en WhatsApp también queda leído (palomitas azules, como WhatsApp Web). */
@@ -860,6 +942,7 @@ function editado(msj, texto) {
 
 // ---------- 🌐 Rutas del panel 👑 › Mi WhatsApp (solo el Owner) ----------
 function rutas(ruta, soloOwner) {
+    ruta('POST', '/api/owner/whatsapp/reintentar', ({ yo, cuerpo }) => { soloOwner(yo); return reintentar(parseInt(cuerpo.id, 10) || 0); });
     ruta('GET', '/api/owner/whatsapp', async ({ yo }) => {
         soloOwner(yo);
         let instalado = !!baileys;
@@ -949,6 +1032,6 @@ function rutas(ruta, soloOwner) {
 
 module.exports = {
     mencionesSalientes,
-    iniciar, rutas, subirEstado, audioLlamada, antesDeEnviar, reenviar, leido, reaccion, borrado, editado, presenciaOwner, suscribir, escribiendo, esDeWhatsApp, nombrarMenciones,
+    iniciar, rutas, subirEstado, estadoEnvio, audioLlamada, antesDeEnviar, reenviar, leido, reaccion, borrado, editado, presenciaOwner, suscribir, escribiendo, esDeWhatsApp, nombrarMenciones,
     _pruebas: { cambiarCarga: (f) => { cargar = f; baileys = null; }, cambiarMedia: (f) => { bajarMedia = f; }, sinPausas: () => { PAUSA_CONSULTAS = 0; }, cambiarVoip: (f) => { cargarVoip = f; voip = null; }, estado: () => estado },
 };
