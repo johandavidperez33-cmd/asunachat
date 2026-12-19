@@ -282,6 +282,24 @@ class EstadoActivity : Activity() {
             true
         }
         setContentView(fondo)
+        // 📱 La foto o el video ocupan toda la pantalla, pero el nombre y la hora quedan debajo de la barra del celular
+        // y los botones de abajo encima de la barra de gestos (sin cortarse), como WhatsApp
+        val arribaPad = arriba.paddingTop; val abajoPad = abajo.paddingBottom
+        @Suppress("DEPRECATION")
+        fondo.setOnApplyWindowInsetsListener { _, ins ->
+            val (sup, inf) = if (android.os.Build.VERSION.SDK_INT >= 30)
+                ins.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()).let { it.top to it.bottom }
+            else ins.stableInsetTop to ins.stableInsetBottom
+            val teclado = if (android.os.Build.VERSION.SDK_INT >= 30) ins.getInsets(android.view.WindowInsets.Type.ime()).bottom > 0 else false
+            arriba.setPadding(arriba.paddingLeft, arribaPad + sup, arriba.paddingRight, arriba.paddingBottom)
+            abajo.setPadding(abajo.paddingLeft, abajo.paddingTop, abajo.paddingRight, abajoPad + inf)
+            if (::extra.isInitialized) (extra.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                val m = Ui.dp(this, 6) + if (teclado) 0 else inf   // con el teclado abierto ya sube solo
+                if (lp.bottomMargin != m) { lp.bottomMargin = m; extra.layoutParams = lp }
+            }
+            ins
+        }
+        fondo.requestApplyInsets()
         indice = (0 until estados.length()).firstOrNull { !estados.getJSONObject(it).optBoolean("visto") && !mio } ?: 0
         if (inicio in 0 until estados.length()) indice = inicio; inicio = -1
         mostrar()
