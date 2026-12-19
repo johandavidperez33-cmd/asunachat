@@ -890,7 +890,14 @@ ruta('GET', '/api/chats/(\\d+)/mensajes', ({ yo, params, url }) => {
             .run(hasta, chat.id, yo.id, hasta);
         if (cambio.changes) avisarChat(chat.id, { tipo: 'entregado', chat: chat.id, usuario: yo.id, hasta });
     }
-    return { mensajes: filas.map(mensajeParaApp) };
+    const lista = filas.map(mensajeParaApp);
+    // 🛡️ Owner: los eliminados se ven con lo que decían (marcados como eliminados), sin tener que tocar "Ver"
+    if (esCreador(yo.id)) for (const m of lista) if (m.borrado) {
+        const b = q('SELECT * FROM borrados WHERE mensaje_id = ?').get(m.id);
+        if (b) m.original = { texto: b.texto || '', foto: b.foto || null,
+            archivo: b.archivo ? { url: b.archivo, nombre: b.archivo_nombre || 'archivo', tipo: b.archivo_tipo || 'documento', mime: b.archivo_mime || '' } : null };
+    }
+    return { mensajes: lista };
 });
 
 ruta('POST', '/api/chats/(\\d+)/mensajes', async ({ yo, params, cuerpo }) => {

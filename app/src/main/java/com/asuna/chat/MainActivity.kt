@@ -50,7 +50,8 @@ class MainActivity : Activity() {
     private var ultimasHistorias = JSONArray()
     private val oyente: (JSONObject) -> Unit = { e ->
         when (e.optString("tipo")) {
-            "mensaje", "leido", "entregado", "fuera", "editado", "borrado", "presencia", "hola", "aprobado" -> cargarChats()
+            "mensaje" -> { ponerUltimo(e.optJSONObject("mensaje")); cargarChats() }   // ⚡ la fila sube al instante
+            "leido", "entregado", "fuera", "editado", "borrado", "presencia", "hola", "aprobado" -> cargarChats()
             "solicitud_mensaje" -> runOnUiThread {
                 Ui.aviso(this, "Tienes una nueva solicitud de mensaje")
                 actualizarSolicitudes()
@@ -314,6 +315,7 @@ class MainActivity : Activity() {
 
     override fun onPause() { listaActiva = false; pausaRecarga.removeCallbacks(recargaChats); recargaProgramada = false; if (::musica.isInitialized) musica.pausarWeb(); super.onPause(); reintento.removeCallbacks(reintentar) }
     override fun onResume() { super.onResume(); if(Acceso.bloqueada(this)) return; if (::musica.isInitialized) musica.regresarWeb(); listaActiva = true; if (agregandoContacto) { agregandoContacto = false; contactosCelular() }; if (Api.hayCuenta()) {
+        if (cambioSinPintar && ultimosChats.length() > 0) { cambioSinPintar = false; if (pestana == 0 || pestana == 3) pintarLista() }   // ⚡ lo que llegó mientras estabas en el chat
         if (ultimosChats.length() == 0) try {
             cache.getString("chats", null)?.let { ultimosChats = JSONArray(it) }
             cache.getString("estados", null)?.let { ultimasHistorias = JSONArray(it) }
@@ -438,6 +440,24 @@ class MainActivity : Activity() {
         pausaRecarga.postDelayed(recargaChats, espera)
     }
     private var ultimaCargaChats = 0L
+    private var cambioSinPintar = false
+    /** ⚡ Mensaje nuevo (enviado o recibido): su chat sube arriba con ese último mensaje en este mismo instante,
+     *  sin esperar a que el servidor mande toda la lista (eso llega después y corrige lo que haga falta). */
+    private fun ponerUltimo(m: JSONObject?) {
+        if (m == null || m.optBoolean("sistema")) return
+        val id = m.optInt("chat")
+        var chat: JSONObject? = null
+        val resto = JSONArray()
+        for (i in 0 until ultimosChats.length()) { val c = ultimosChats.getJSONObject(i); if (c.optInt("id") == id && chat == null) chat = c else resto.put(c) }
+        val c = chat ?: return   // chat nuevo: lo trae la lista del servidor
+        if ((c.optJSONObject("ultimo")?.optInt("id") ?: 0) >= m.optInt("id")) return
+        c.put("ultimo", m)
+        val mio = m.optJSONObject("de")?.optInt("id") == Api.miId
+        if (mio) c.put("sinLeer", 0) else if (Eventos.chatAbierto != id) c.put("sinLeer", c.optInt("sinLeer") + 1)
+        ultimosChats = JSONArray().put(c).also { n -> for (i in 0 until resto.length()) n.put(resto.get(i)) }
+        if (!listaActiva || isFinishing) { cambioSinPintar = true; return }
+        if (tocando) pintarAlSoltar = true else if (pestana == 0 || pestana == 3) pintarLista()
+    }
     private fun cargarChatsYa() {
         if (cargandoChats) { otraVezChats = true; return }   // ya va una en camino: al terminar se hace otra
         cargandoChats = true; ultimaCargaChats = System.currentTimeMillis()
