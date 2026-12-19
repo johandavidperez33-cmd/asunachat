@@ -514,7 +514,7 @@ async function prepararLlamadas(s, gen) {
         setTimeout(() => ofertas.delete(offer.id), 120_000).unref?.();
     });
 }
-const VIDEO_ANCHO = 480, VIDEO_ALTO = 640, VIDEO_FPS = 15;   // (lo mismo que manda la app)
+const VIDEO_ANCHO = 720, VIDEO_ALTO = 1280, VIDEO_FPS = 30;   // (lo mismo que manda la app; en H.264 directo el tamaño real va dentro del video)
 function conectarLlamada(call, chatId, video) {
     const { PassThrough } = require('stream');
     const mic = new PassThrough({ highWaterMark: 64 * 1024 });
@@ -571,7 +571,7 @@ async function hacerLlamada(chatId, video) {
 /** 📹 Cámara del celular → WhatsApp, y video de la otra persona → celular (sin recodificar). */
 function prepararVideo(s) {
     const { PassThrough } = require('stream');
-    const cam = new PassThrough({ highWaterMark: 512 * 1024 });
+    const cam = new PassThrough({ highWaterMark: 1024 * 1024 });
     s.cam = cam; s.camClave = false;
     try {
         const vp = voip.createVideoPlayer({ behaviors: { noSubscriber: 'play' } });
@@ -587,7 +587,7 @@ function prepararVideo(s) {
             // Hasta el primer cuadro clave no sirve de nada mandar (la app no lo podría dibujar)
             if (!p.listo) { if (!f.keyframe) { pedirClave(s); continue; } p.listo = true; }
             // Si la red del celular no da abasto, se salta hasta el siguiente cuadro clave (sin acumular retraso)
-            if (p.res.writableLength > 512 * 1024) { p.listo = false; pedirClave(s); continue; }
+            if (p.res.writableLength > 1024 * 1024) { p.listo = false; pedirClave(s); continue; }
             try { p.res.write(cab); p.res.write(datos); } catch { }
         }
     });
@@ -616,7 +616,7 @@ function videoLlamada(req, res, id) {
             const clave = resto[5] === 1, cuadro = resto.subarray(6, 6 + largo);
             resto = resto.subarray(6 + largo);
             // Si se atrasa (red lenta), se botan cuadros hasta el siguiente clave: mejor saltar que ir con retraso
-            if (s.cam.readableLength > 96 * 1024 && !clave) { s.camClave = false; continue; }
+            if (s.cam.readableLength > 400 * 1024 && !clave) { s.camClave = false; continue; }
             if (!s.camClave) { if (!clave) continue; s.camClave = true; }
             try { s.cam.write(Buffer.from(cuadro)); } catch { }
         }

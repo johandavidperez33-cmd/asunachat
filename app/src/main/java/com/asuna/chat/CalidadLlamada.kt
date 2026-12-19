@@ -8,16 +8,18 @@ import android.widget.TextView
 import org.webrtc.Camera2Enumerator
 
 object CalidadLlamada {
-    fun elegir(a: Activity, actual: Int, elegir: (Int)->Unit) {
+    /** Las de las videollamadas de AsunaChat. */
+    val OPCIONES = listOf(Triple(720,"HD · 720p","Menor consumo de datos"),Triple(1080,"Full HD · 1080p","Alta definición"),Triple(2160,"Ultra HD · 4K","Máxima calidad · requiere cámara y red compatibles"))
+    fun elegir(a: Activity, actual: Int, opciones: List<Triple<Int,String,String>> = OPCIONES, elegir: (Int)->Unit) {
         val d=Dialog(a)
         val root=LinearLayout(a).apply { orientation=LinearLayout.VERTICAL; background=Ui.fondo(Ui.PANEL,Ui.dp(a,24).toFloat()); setPadding(Ui.dp(a,20),Ui.dp(a,20),Ui.dp(a,20),Ui.dp(a,24)) }
         root.addView(Ui.texto(a,"Calidad de vídeo",22f,Ui.TEXTO,true))
         root.addView(Ui.texto(a,"La conexión puede reducir la resolución real.",13f,Ui.GRIS))
-        listOf(720 to "HD · 720p",1080 to "Full HD · 1080p",2160 to "Ultra HD · 4K").forEach { (h,label) ->
+        opciones.forEach { (h,label,nota) ->
             val selected=h==actual
             val row=LinearLayout(a).apply { orientation=LinearLayout.VERTICAL; background=Ui.fondo(if(selected) Ui.ROSA else Ui.PANEL2,Ui.dp(a,16).toFloat()); setPadding(Ui.dp(a,16),Ui.dp(a,12),Ui.dp(a,16),Ui.dp(a,12)) }
             row.addView(Ui.texto(a,(if(selected) "✓  " else "")+label,17f,if(selected) Ui.NEGRO else Ui.TEXTO,true))
-            row.addView(Ui.texto(a,if(h==2160) "Máxima calidad · requiere cámara y red compatibles" else if(h==1080) "Alta definición" else "Menor consumo de datos",12f,if(selected) Ui.NEGRO else Ui.GRIS))
+            row.addView(Ui.texto(a,nota,12f,if(selected) Ui.NEGRO else Ui.GRIS))
             root.addView(row,LinearLayout.LayoutParams(-1,-2).apply { topMargin=Ui.dp(a,10) })
             row.setOnClickListener { d.dismiss(); elegir(h) }
         }

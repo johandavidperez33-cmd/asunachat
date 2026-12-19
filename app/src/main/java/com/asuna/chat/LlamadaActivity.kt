@@ -115,9 +115,31 @@ class LlamadaActivity : Activity() {
     private fun ponerVistas() {
         pistaVideo?.removeSink(cerca); pistaVideo?.removeSink(lejos)
         pistaRemota?.removeSink(cerca); pistaRemota?.removeSink(lejos)
+        // Borra el último cuadro: así el recuadro nunca se queda pegado con la imagen de la otra persona (se veía doble)
+        cerca.clearImage()
         pistaVideo?.addSink(if (invertido) lejos else cerca)
         pistaRemota?.addSink(if (invertido) cerca else lejos)
         lejos.setMirror(invertido && frontal); cerca.setMirror(!invertido && frontal)
+    }
+    // ---------- 📷 Mi cámara se reinicia sola si Android la corta ----------
+    @Volatile private var ultimoCuadroMio = 0L
+    private val contadorMio = VideoSink { ultimoCuadroMio = System.currentTimeMillis() }
+    private val eventosCamara = object : CameraVideoCapturer.CameraEventsHandler {
+        override fun onCameraError(e: String?) { h.postDelayed({ reiniciarCamara() }, 800) }
+        override fun onCameraDisconnected() { h.postDelayed({ reiniciarCamara() }, 800) }
+        override fun onCameraFreezed(e: String?) { h.postDelayed({ reiniciarCamara() }, 800) }
+        override fun onCameraOpening(n: String?) {}
+        override fun onFirstFrameAvailable() {}
+        override fun onCameraClosed() {}
+    }
+    private fun reiniciarCamara() {
+        if (terminada || camaraApagada || isFinishing) return
+        val cam = camara ?: return
+        try { cam.stopCapture() } catch (_: Exception) { }
+        try {
+            val f = CalidadLlamada.formato(this, frontal, calidadElegida)
+            cam.startCapture(f?.first ?: 1280, f?.second ?: 720, 30)
+        } catch (_: Exception) { }
     }
     private fun intercambiar() { if (pistaRemota == null) return; invertido = !invertido; ponerVistas() }
 
@@ -392,6 +414,8 @@ class LlamadaActivity : Activity() {
     private fun activarVentanita() { if (Build.VERSION.SDK_INT >= 31 && puedeVentanita()) try { setPictureInPictureParams(paramsVentanita()) } catch (_: Exception) { } }
     override fun onResume() {
         super.onResume()
+        // 📷 Al volver a la app: si mi cámara se quedó congelada (Android la cortó), se vuelve a prender
+        if (video && conectada && !terminada && !camaraApagada) h.postDelayed({ if (System.currentTimeMillis() - ultimoCuadroMio > 1500) reiniciarCamara() }, 1500)
         // La pantalla de llamada ya se ve: su propio timbre suena, el de la notificación se quita para no sonar doble
         if (entrante && !conectada && !terminada && !contestando) Llamadas.quitarAviso(this, llamada)
     }
@@ -484,7 +508,7 @@ class LlamadaActivity : Activity() {
             val enum = Camera2Enumerator(this)
             val nombre = enum.deviceNames.firstOrNull { enum.isFrontFacing(it) } ?: enum.deviceNames.firstOrNull()
             if (nombre != null) {
-                camara = enum.createCapturer(nombre, null)
+                camara = enum.createCapturer(nombre, eventosCamara)
                 ayudante = SurfaceTextureHelper.create("camara", ctx)
                 val fuente = f.createVideoSource(false)
                 fuente.setVideoProcessor(filtro)
@@ -495,6 +519,7 @@ class LlamadaActivity : Activity() {
                 val mejor = formatos?.filter { it.width <= 1920 && it.height <= 1080 && it.framerate.max >= 30000 }?.maxByOrNull { it.width * it.height }
                 camara!!.startCapture(mejor?.width ?: 1280, mejor?.height ?: 720, 30)
                 pistaVideo = f.createVideoTrack("video0", fuente)
+                pistaVideo?.addSink(contadorMio)
                 ponerVistas()
                 val emisor = pc?.addTrack(pistaVideo, listOf("asuna"))
                 // Más datos para el video (hasta 6 Mbps) y, si la red se pone lenta, baja la nitidez antes que congelarse
