@@ -77,8 +77,8 @@ class WaLlamadaActivity : Activity() {
     private fun ponerChips() {
         val c = camara ?: return
         chips.removeAllViews(); chips.visibility = android.view.View.VISIBLE
-        chips.addView(chip(if (c.calidad >= 720) "✨ HD" else "Calidad · 480p") {
-            CalidadLlamada.elegir(this, c.calidad, listOf(Triple(720, "HD · 720p", "Lo más nítido que acepta WhatsApp"), Triple(480, "Normal · 480p", "Menor consumo de datos"))) { h ->
+        chips.addView(chip(if (c.calidad >= 720) "✨ HD" else "✨ 480p") {
+            CalidadLlamada.elegir(this, c.calidad, listOf(Triple(480, "Normal · 480p", "Fluido, no calienta el celular"), Triple(720, "HD · 720p", "Lo más nítido que acepta WhatsApp (gasta más batería)"))) { h ->
                 camara?.cambiarCalidad(h); ponerChips()
                 Ui.aviso(this, "Tu video sale en ${h}p. La calidad que tú recibes la decide el WhatsApp de la otra persona.")
             }
@@ -229,11 +229,18 @@ class WaLlamadaActivity : Activity() {
             r.addView(marco, FrameLayout.LayoutParams(Ui.dp(this, 104), Ui.dp(this, 150), Gravity.TOP or Gravity.END).apply {
                 topMargin = Ui.dp(this@WaLlamadaActivity, 104); rightMargin = Ui.dp(this@WaLlamadaActivity, 16) })
             val c = CamaraWa(this, e, v, id)
-            if (c.empezar()) { camara = c; ponerChips() } else { r.removeView(marco); marcoMia = null; mia = null; Ui.aviso(this, "Tu celular no pudo prender la cámara para WhatsApp") }
+            if (c.empezar()) { camara = c; ponerChips()
+                dejarDeVigilar = Calor.vigilar(this) { if (camara?.calidad ?: 0 > 480) { camara?.cambiarCalidad(480); ponerChips(); Ui.aviso(this, "🌡️ El celular está muy caliente: bajé la calidad del video") } }
+            } else { r.removeView(marco); marcoMia = null; mia = null; Ui.aviso(this, "Tu celular no pudo prender la cámara para WhatsApp") }
         } catch (_: Exception) { Ui.aviso(this, "No se pudo prender la cámara") }
     }
 
+    private var dejarDeVigilar: () -> Unit = {}
+    override fun onStop() { super.onStop(); if (!camaraApagada) camara?.pausar() }
+    override fun onStart() { super.onStart(); if (!camaraApagada) camara?.reanudar() }
+
     private fun pararVideo() {
+        dejarDeVigilar(); dejarDeVigilar = {}
         camara?.detener(); camara = null
         pantalla?.parar(); pantalla = null
         try { mia?.release() } catch (_: Exception) { }
