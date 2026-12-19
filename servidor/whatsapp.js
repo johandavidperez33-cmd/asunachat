@@ -360,7 +360,7 @@ async function alLlegar(m) {
     if (grupo && !yo) q("INSERT OR IGNORE INTO miembros (chat_id, usuario_id, unido) VALUES (?,?,?)").run(chat.id, uid, Date.now());
     const citado = (c.extendedTextMessage || c.imageMessage || c.videoMessage || c.audioMessage || c.documentMessage || c.stickerMessage)?.contextInfo?.stanzaId;
     const respondeA = citado ? q('SELECT mensaje_id FROM wa_ids WHERE jid = ? AND wa_id = ?').get(jid, citado)?.mensaje_id || null : null;
-    const msj = ctx.guardarMensaje(chat.id, uid, contenido.texto || '', contenido.foto || null, 0, respondeA, contenido.arch || null, contenido.sticker ? 1 : 0, contenido.unaVez && contenido.foto ? 1 : 0);
+    const msj = ctx.guardarMensaje(chat.id, uid, contenido.texto || '', contenido.foto || null, 0, respondeA, contenido.arch || null, contenido.sticker ? 1 : 0, contenido.unaVez && (contenido.foto || contenido.arch) ? 1 : 0);
     q('UPDATE wa_ids SET mensaje_id = ?, texto = ? WHERE jid = ? AND wa_id = ?').run(msj.id, contenido.texto || null, jid, String(key.id));
     if (!yo) {   // 🕒 Si escribió, estuvo conectado a esa hora: su "últ. vez" no puede ser más vieja que su mensaje
         const t = Number(m.messageTimestamp) * 1000 || Date.now();
@@ -476,16 +476,16 @@ async function contenidoDe(m, c) {
     const leyenda = medio.caption || '';
     // 1️⃣ "Ver una vez": WhatsApp no le da la foto a los dispositivos vinculados, solo al celular
     const unaVez = !!(medio.viewOnce || m.message?.viewOnceMessage || m.message?.viewOnceMessageV2 || m.message?.viewOnceMessageV2Extension);
-    if (unaVez && !c.imageMessage) return { texto: `1️⃣ ${etiqueta} de una vez (ábrelo en tu celular)` };
+    if (unaVez && !(c.imageMessage || c.videoMessage || c.audioMessage)) return { texto: `1️⃣ ${etiqueta} de una vez (ábrelo en tu celular)` };
     if (Number(medio.fileLength) > MAX_MEDIA) return { texto: `${etiqueta} (muy pesado para AsunaChat, míralo en WhatsApp)${leyenda ? '\n' + leyenda : ''}` };
     let datos;
-    try { datos = await bajarMedia(m); } catch { return { texto: unaVez ? '1️⃣ 📷 Foto de una vez (ábrela en tu celular)' : `${etiqueta} (no se pudo bajar)${leyenda ? '\n' + leyenda : ''}` }; }
+    try { datos = await bajarMedia(m); } catch { return { texto: unaVez ? `1️⃣ ${etiqueta} de una vez (ábrelo en tu celular)` : `${etiqueta} (no se pudo bajar)${leyenda ? '\n' + leyenda : ''}` }; }
     if (c.imageMessage || c.stickerMessage) {
         try { return { texto: leyenda, foto: ctx.guardarFoto(datos.toString('base64')), sticker: !!c.stickerMessage, unaVez }; }
         catch { return { texto: etiqueta + (leyenda ? '\n' + leyenda : '') }; }
     }
     // 🎞️ GIF (WhatsApp los manda como video mudo en bucle): se pasa a WebP animado, así se mueve solo en el chat
-    if (c.videoMessage?.gifPlayback) {
+    if (c.videoMessage?.gifPlayback && !unaVez) {
         const webp = await convertirVideo(datos, ['-vf', 'fps=15,scale=320:-2:flags=lanczos', '-loop', '0', '-c:v', 'libwebp_anim', '-quality', '70', '-an'], 'webp');
         if (webp) { try { return { texto: leyenda, foto: ctx.guardarFoto(webp.toString('base64')) }; } catch { } }
     }
@@ -499,8 +499,8 @@ async function contenidoDe(m, c) {
     }
     const arch = guardarArchivo(datos, nombre, mime, tipo);
     // 🎞️ El video llega con su portada (un cuadro), como en WhatsApp
-    if (tipo === 'video' && ctx.portadaVideo) { const foto = await ctx.portadaVideo(arch.url); if (foto) return { texto: leyenda, arch, foto }; }
-    return { texto: leyenda, arch };
+    if (tipo === 'video' && ctx.portadaVideo) { const foto = await ctx.portadaVideo(arch.url); if (foto) return { texto: leyenda, arch, foto, unaVez }; }
+    return { texto: leyenda, arch, unaVez };   // 1️⃣ audio/video de una vez: se oye/ve una sola vez
 }
 
 function guardarArchivo(datos, nombre, mime, tipo) {

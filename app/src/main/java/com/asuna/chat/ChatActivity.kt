@@ -676,24 +676,27 @@ open class ChatActivity : Activity() {
                     }, FrameLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48), Gravity.TOP or Gravity.END))
                 }
                 caja.addView(marco)
-            } else if (foto != null && m.optBoolean("unaVez")) {
+            } else if ((foto != null || m.optJSONObject("archivo") != null) && m.optBoolean("unaVez")) {
                 val veces = m.optInt("veces", 1).coerceAtLeast(1)
                 val videoUnaVez = m.optJSONObject("archivo")?.takeIf { it.optString("tipo") == "video" }   // 🎥 video de una vez
+                val audioUnaVez = m.optJSONObject("archivo")?.takeIf { it.optString("tipo") in listOf("voz", "audio") }   // 🎤 audio de una vez
                 val vistas = prefs.getInt("abierto_" + m.optInt("id"), 0)
                 val abierta = vistas >= veces
                 caja.addView(Ui.fila(this).apply {
                     gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 10), Ui.dp(context, 4))
                     addView(Ui.icono(context, R.drawable.ic_unavez, tinta, 24).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24)) })
-                    addView(Ui.texto(context, (if (videoUnaVez != null) "Video" else "Foto").let { q -> when { mio -> if (veces == 2) "$q · 2 veces" else "$q de una vez"; abierta -> "Abierta"; veces - vistas == 2 -> "$q · ver 2 veces"; veces - vistas == 1 && veces == 2 -> "$q · te queda 1 vez"; else -> "$q · ver una vez" } }, 15f, tinta, !mio && !abierta).apply { setPadding(Ui.dp(context, 8), 0, 0, 0) })
+                    addView(Ui.texto(context, (if (audioUnaVez != null) "Audio" else if (videoUnaVez != null) "Video" else "Foto").let { q -> when { mio -> if (veces == 2) "$q · 2 veces" else "$q de una vez"; abierta -> "Abierta"; veces - vistas == 2 -> "$q · ver 2 veces"; veces - vistas == 1 && veces == 2 -> "$q · te queda 1 vez"; audioUnaVez != null -> "$q · oír una vez"; else -> "$q · ver una vez" } }, 15f, tinta, !mio && !abierta).apply { setPadding(Ui.dp(context, 8), 0, 0, 0) })
                     if (!mio && !abierta) {
                         // ⬇️ Como WhatsApp: se baja primero; solo se abre (y cuenta como vista) cuando ya está en el celular
-                        val listo = videoUnaVez != null || Imagenes.descargada(foto)   // (el video se baja al abrirlo)
-                        if (!listo) { addView(ProgressBar(context).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(tinta) },
+                        val listo = videoUnaVez != null || audioUnaVez != null || (foto != null && Imagenes.descargada(foto))   // (el video y el audio se bajan al abrirlos)
+                        if (!listo && foto != null) { addView(ProgressBar(context).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(tinta) },
                             LinearLayout.LayoutParams(Ui.dp(context, 18), Ui.dp(context, 18)).apply { leftMargin = Ui.dp(context, 8) })
                             Imagenes.cargar(foto, 1600) { b -> if (b != null) rehacer(m.optInt("id")) } }
                         setOnClickListener {
-                            if (videoUnaVez == null && !Imagenes.descargada(foto)) { Ui.aviso(this@ChatActivity, "⬇️ Descargando la foto…"); return@setOnClickListener }
+                            if (videoUnaVez == null && audioUnaVez == null && (foto == null || !Imagenes.descargada(foto))) { Ui.aviso(this@ChatActivity, "⬇️ Descargando la foto…"); return@setOnClickListener }
                             prefs.edit().putInt("abierto_" + m.optInt("id"), vistas + 1).apply()
+                            if (audioUnaVez != null) { oirUnaVez(audioUnaVez); rehacer(m.optInt("id")); return@setOnClickListener }
+                            if (videoUnaVez == null && foto == null) return@setOnClickListener
                             startActivity(if (videoUnaVez != null) Intent(this@ChatActivity, VideoActivity::class.java).putExtra("url", videoUnaVez.optString("url")).putExtra("unaVez", true)
                                 else Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto).putExtra("unaVez", true))
                             rehacer(m.optInt("id"))
@@ -770,7 +773,7 @@ open class ChatActivity : Activity() {
                 img.setOnClickListener { tocar() }
                 caja.addView(panel, LinearLayout.LayoutParams(Ui.dp(this, 250), -2))
             }
-            if (!m.optBoolean("sticker")) m.optJSONObject("archivo")?.let { a ->
+            if (!m.optBoolean("sticker") && !m.optBoolean("unaVez")) m.optJSONObject("archivo")?.let { a ->
                 when {
                     a.optString("tipo") in listOf("video", "foto", "imagen") && foto != null -> {}
                     a.optString("tipo") == "voz" -> caja.addView(notaVoz(a, tinta, de))
@@ -1878,6 +1881,29 @@ open class ChatActivity : Activity() {
         val f = java.io.File(dir, a.optString("url"))
         if (!f.exists()) f.writeBytes(Api.bytes("/archivos/" + a.optString("url")))
         return f
+    }
+
+    /** 1️⃣ Audio de una vez: se baja, suena una sola vez y se borra del celular. */
+    private fun oirUnaVez(a: JSONObject) {
+        val turno = ++turnoAudio
+        pintarVoz.removeCallbacksAndMessages(null)
+        reproductor?.release(); reproductor = null
+        vozSonando?.setImageResource(R.drawable.ic_play); vozSonando = null
+        iconoSonando?.text = "▶︎"; iconoSonando = null
+        Ui.aviso(this, "🎤 Reproduciendo audio de una vez…")
+        enFondo({ java.io.File(cacheDir, "unavez_" + a.optString("url")).also { it.writeBytes(Api.bytes("/archivos/" + a.optString("url"))) } }) { f ->
+            if (turno != turnoAudio || isFinishing || isDestroyed) { f.delete(); return@enFondo }
+            val mp = android.media.MediaPlayer()
+            reproductor = mp
+            fun fin() { if (reproductor === mp) reproductor = null; try { mp.release() } catch (_: Exception) { }; f.delete() }
+            try {
+                mp.setOnCompletionListener { fin() }
+                mp.setOnErrorListener { _, _, _ -> fin(); Ui.aviso(this, "No se pudo reproducir el audio"); true }
+                mp.setOnPreparedListener { if (reproductor === it) it.start() }
+                java.io.FileInputStream(f).use { mp.setDataSource(it.fd) }
+                mp.prepareAsync()
+            } catch (_: Exception) { fin(); Ui.aviso(this, "No se pudo reproducir el audio") }
+        }
     }
 
     private fun abrirArchivo(a: JSONObject) {

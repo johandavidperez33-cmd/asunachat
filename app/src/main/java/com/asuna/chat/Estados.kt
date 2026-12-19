@@ -291,14 +291,15 @@ class EstadoActivity : Activity() {
         val f = e.optString("foto").takeIf { !e.isNull("foto") && it.isNotEmpty() }
         // ⬇️ Los que siguen se van bajando mientras ves este
         if(Api.prefs.getBoolean("precargar",true)) for (k in indice + 1..minOf(indice + 2, estados.length() - 1)) estados.getJSONObject(k).let { n -> if (!n.isNull("foto")) Imagenes.precargar(n.optString("foto"), 1600) }
-        if (f != null) { foto.visibility = View.VISIBLE; foto.setImageDrawable(null); fondo.setBackgroundColor(Color.BLACK)
+        val conVideo = e.optString("video").startsWith("/archivos/")   // 🎥 estado de video: fondo negro y texto abajo, como WhatsApp
+        if (f != null || conVideo) { foto.visibility = if (f != null) View.VISIBLE else View.GONE; foto.setImageDrawable(null); fondo.setBackgroundColor(Color.BLACK)
             texto.textSize = 18f; texto.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; texto.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 20), Ui.dp(this, 8))
             texto.setShadowLayer(8f, 0f, 0f, Color.BLACK)
         } else { foto.visibility = View.GONE; foto.setImageDrawable(null)
             fondo.setBackgroundColor(try { Color.parseColor(e.optString("color", "#1A1A1A")) } catch (_: Exception) { Ui.PANEL })
             texto.textSize = 28f; texto.gravity = Gravity.CENTER; texto.setPadding(Ui.dp(this, 28), 0, Ui.dp(this, 28), 0)
         }
-        texto.setAutoSizeTextTypeUniformWithConfiguration(10,if(f==null) 32 else 20,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+        texto.setAutoSizeTextTypeUniformWithConfiguration(10,if(f==null && !conVideo) 32 else 20,1,android.util.TypedValue.COMPLEX_UNIT_SP)
         texto.text = e.optString("texto").replace(Regex("\n{3,}"),"\n\n")
         // 🎵 Si el estado tiene canción: suena y la letra avanza (dura 10 s en vez de 5)
         musicaVista?.let { it.parar(); fondo.removeView(it) }; musicaVista = null
@@ -315,9 +316,8 @@ class EstadoActivity : Activity() {
             cargando.visibility=View.VISIBLE
             val v=android.widget.VideoView(this)
             clip=v
-            fondo.addView(v,0,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER).apply {
-                topMargin=Ui.dp(this@EstadoActivity,72); bottomMargin=Ui.dp(this@EstadoActivity,if(mio) 100 else 280)
-            })
+            // Centrado en la pantalla (como WhatsApp): la barra de abajo queda encima, no lo empuja hacia arriba
+            fondo.addView(v,0,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
             v.setOnCompletionListener { if(turno==revision) siguiente() }
             v.setOnErrorListener { _,_,_ -> if(turno==revision) { Ui.aviso(this,"Vídeo no compatible"); siguiente() }; true }
             enFondo({ CacheEstados.obtener(this,ruta) }) { archivo ->
