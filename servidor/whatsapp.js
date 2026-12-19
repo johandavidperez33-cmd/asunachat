@@ -35,7 +35,9 @@ let estado = 'sin_vincular'; // sin_vincular · esperando_codigo · conectando �
 let numeroPropio = null;
 let codigoActual = null;
 let venceCodigo = 0;
-let esperaReconexion = 5000;
+let esperaReconexion = 2000;
+let versionWA = null, versionHasta = 0;   // versión de WhatsApp Web guardada 6 h (así reconectar no espera a preguntarla)
+let vigia = null;   // 🐕 si se queda "conectando" mucho rato, se vuelve a intentar
 const pedidosCodigo = [];   // 🛡️ horas de los últimos códigos pedidos (máx. 3 por hora)
 let temporizador = null;
 const envios = [];           // horas de los últimos envíos (freno de 20 por minuto)
@@ -81,8 +83,8 @@ async function conectar(numeroParaCodigo = null) {
     fs.mkdirSync(carpeta(), { recursive: true });
     const { state, saveCreds } = await useMultiFileAuthState(carpeta());
     // 🛡️ La versión de WhatsApp Web de hoy (una versión vieja llama la atención). Si no se puede saber, la de Baileys.
-    let version;
-    try { const v = await Promise.race([baileys.fetchLatestWaWebVersion?.({}), espera(8000)]); if (v?.version) version = v.version; } catch { }
+    let version = Date.now() < versionHasta ? versionWA : null;
+    if (!version) { try { const v = await Promise.race([baileys.fetchLatestWaWebVersion?.({}), espera(5000)]); if (v?.version) { version = versionWA = v.version; versionHasta = Date.now() + 6 * 3600_000; } } catch { } }
     const s = makeWASocket({
         ...(version ? { version } : {}),
         auth: state,
@@ -100,6 +102,10 @@ async function conectar(numeroParaCodigo = null) {
     prepararLlamadas(s, mia);   // 📞 contestar y hacer llamadas de voz (si está instalado baileys-voip)
     estado = numeroParaCodigo ? 'esperando_codigo' : 'conectando';
     s.ev.on('creds.update', saveCreds);
+    clearTimeout(vigia);
+    if (!numeroParaCodigo && state.creds.account) vigia = setTimeout(() => {
+        if (mia === generacion && estado === 'conectando') conectar().catch(() => {});   // se quedó pegado: otra vez
+    }, 60_000);
 
     let pedido = null;
     const codigo = numeroParaCodigo ? new Promise((ok, mal) => { pedido = { ok, mal }; setTimeout(() => mal(new Error('WhatsApp no respondió, intenta otra vez')), 25000); }) : null;
@@ -116,7 +122,7 @@ async function conectar(numeroParaCodigo = null) {
             } catch (e) { p.mal(e); }
         }
         if (u.connection === 'open') {
-            estado = 'conectado'; esperaReconexion = 5000; codigoActual = null;
+            estado = 'conectado'; esperaReconexion = 2000; codigoActual = null; clearTimeout(vigia);
             numeroPropio = String(s.user?.id || '').split(':')[0].split('@')[0] || null;
             if (ctx.enLinea?.(ctx.idDueno())) presenciaOwner(true);
             avisarOwner({ tipo: 'whatsapp_estado', estado });
@@ -135,9 +141,9 @@ async function conectar(numeroParaCodigo = null) {
             todosFueraDeLinea();
             avisarOwner({ tipo: 'whatsapp_estado', estado });
             clearTimeout(temporizador);
-            // 🛡️ Reconexión suave: espera creciente (5 s, 10 s… hasta 5 min) y un poco al azar, como un navegador de verdad
-            const t = motivo === DisconnectReason.restartRequired ? 500 : esperaReconexion + crypto.randomInt(0, 3000);
-            esperaReconexion = Math.min(esperaReconexion * 2, 5 * 60_000);
+            // 🛡️ Reconexión rápida pero suave: 2 s, 4 s, 8 s… hasta 1 min, con un poco al azar, como un navegador de verdad
+            const t = motivo === DisconnectReason.restartRequired ? 500 : esperaReconexion + crypto.randomInt(0, 1500);
+            esperaReconexion = Math.min(esperaReconexion * 2, 60_000);
             temporizador = setTimeout(() => { if (mia === generacion) conectar().catch(e => console.log('[WhatsApp] Reconexión falló:', e.message)); }, t);
         }
     });
