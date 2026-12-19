@@ -201,7 +201,8 @@ object MotorCanciones {
             val uri=android.net.Uri.parse(fuente.content)
             pistasResueltas.put(ruta,(android.os.SystemClock.elapsedRealtime()+180000L) to uri)
             return uri
-        } catch(e:Exception) {
+        } catch(e:Throwable) {
+            // Throwable (no solo Exception): un NoSuchMethodError en el hilo de Media3 cerraba la app
             throw java.io.IOException("No se pudo obtener la pista",e)
         }
     }

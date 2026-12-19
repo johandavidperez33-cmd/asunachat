@@ -78,7 +78,9 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    // 📱 "_nio": NewPipeExtractor usa URLEncoder.encode(String, Charset), que no existe antes de Android 13.
+    //    Sin esto YouTube falla ("No static method encode…") y la música se cierra en celulares antiguos.
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     implementation("androidx.work:work-runtime:2.9.1")
     testImplementation("org.robolectric:robolectric:4.13")
     implementation("androidx.credentials:credentials:1.3.0")
