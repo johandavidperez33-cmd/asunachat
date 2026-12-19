@@ -330,7 +330,7 @@ function menciones(chat, autor, contenido) {
 }
 // 🏷️ Grupos de WhatsApp: "@92638753640543" se muestra como "@Nombre" (como en WhatsApp)
 function conEtiquetas(texto) {
-    if (!texto || !/@\d{6,}/.test(texto)) return { texto, etiquetas: [] };
+    if (!texto || !/@(\d{6,}|wa[0-9a-z])/i.test(texto)) return { texto, etiquetas: [] };
     try { return require('./whatsapp').nombrarMenciones(texto); } catch { return { texto, etiquetas: [] }; }
 }
 function mensajeParaApp(m) {
