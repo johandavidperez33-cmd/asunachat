@@ -323,7 +323,7 @@ class PreviaActivity : Activity() {
             Ui.aviso(this, if (ed.cambiado()) "Preparando video…" else "Enviando…")
             val dibujo = capaRecortada(ed.rectVisible())
             enFondo({ ed.exportar() }) { u ->
-                val fin = { v: android.net.Uri -> setResult(RESULT_OK, res.setData(v).putExtra("video", true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish() }
+                val fin = { v: android.net.Uri -> setResult(RESULT_OK, res.setData(v).putExtra("video", true).putExtra("veces", veces).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish() }
                 if (calidadVideo == 0 && dibujo == null) fin(u) else Convertidor.convertir(this, u, listOf(0, 1080, 720, 480)[calidadVideo], fin, dibujo)
             }
             return
