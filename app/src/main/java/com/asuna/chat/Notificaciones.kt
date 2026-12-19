@@ -174,6 +174,23 @@ object Notificaciones {
         nm(c).activeNotifications.filter { it.id==RESUMEN || it.id==chat || it.id==300000+chat ||
             (chat==0 && it.notification.channelId in listOf(CANAL_MENSAJES,CANAL_GRUPOS)) }.forEach { nm(c).cancel(it.tag,it.id) }
     }
+    /** 📞 Te están llamando por WhatsApp: aviso con "Rechazar" (contestar se hace en el celular). */
+    fun llamadaWhatsApp(c: Context, e: org.json.JSONObject) {
+        canales(c)
+        val chat = e.optInt("chat")
+        val abrir = PendingIntent.getActivity(c, 740000 + chat, Intent(c, ChatActivity::class.java).putExtra("chat", chat), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val rechazar = PendingIntent.getBroadcast(c, 740000 + chat, Intent(c, AccionNotificacion::class.java).setAction(AccionNotificacion.RECHAZAR_WA).putExtra("wa", e.optString("id")),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = Notification.Builder(c, CANAL_LLAMADAS).setSmallIcon(R.drawable.ic_chat)
+            .setContentTitle((if (e.optBoolean("video")) "📹 Videollamada" else "📞 Llamada") + " de WhatsApp")
+            .setContentText(e.optString("nombre") + " te está llamando · contesta en tu celular")
+            .setCategory(Notification.CATEGORY_CALL).setContentIntent(abrir).setAutoCancel(true)
+            .addAction(Notification.Action.Builder(null, "Rechazar", rechazar).build()).build()
+        try { nm(c).notify(LLAMADA_WA, n) } catch (_: SecurityException) {}
+    }
+    fun finLlamadaWhatsApp(c: Context) { nm(c).cancel(LLAMADA_WA) }
+    private const val LLAMADA_WA = 740001
+
     private fun reservado(c:Context,chat:Int) {
         canales(c)
         val i=Intent(c,if(chat==0) MainActivity::class.java else ChatActivity::class.java).putExtra("chat",chat)
@@ -392,6 +409,7 @@ class AccionNotificacion : BroadcastReceiver() {
         const val LEIDO = "com.asuna.chat.LEIDO"
         const val RECHAZAR = "com.asuna.chat.RECHAZAR"
         const val IGNORAR_GRUPO = "com.asuna.chat.IGNORAR_GRUPO"
+        const val RECHAZAR_WA = "com.asuna.chat.RECHAZAR_WA"
     }
 
     override fun onReceive(c: Context, i: Intent) {
@@ -399,6 +417,11 @@ class AccionNotificacion : BroadcastReceiver() {
         val listo = goAsync()
         val chat = i.getIntExtra("chat", 0)
         if(chat>0 && Acceso.privado(chat)) { listo.finish(); return }
+        if (i.action == RECHAZAR_WA) {   // 📞 rechazar la llamada de WhatsApp
+            Notificaciones.finLlamadaWhatsApp(c)
+            Thread { try { Api.post("/api/owner/whatsapp/rechazar", "id" to i.getStringExtra("wa")) } catch (_: Exception) { }; listo.finish() }.start()
+            return
+        }
         when (i.action) {
             RESPONDER -> {
                 val texto = RemoteInput.getResultsFromIntent(i)?.getCharSequence("texto")?.toString()?.trim().orEmpty()

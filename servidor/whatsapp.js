@@ -150,6 +150,7 @@ async function conectar(numeroParaCodigo = null) {
     // ✓✓ Le llegó / lo leyó (privados: messages.update · grupos: message-receipt.update)
     s.ev.on('messages.update', (us) => { if (mia === generacion) for (const x of us || []) { try { const st = x?.update?.status; if (x?.key?.fromMe && st >= 3) alRecibo(x.key, null, st >= 4 ? 'leido' : 'entregado'); } catch { } } });
     s.ev.on('message-receipt.update', (us) => { if (mia === generacion) for (const x of us || []) { try { if (x?.key?.fromMe && x.receipt?.userJid) alRecibo(x.key, x.receipt.userJid, x.receipt.readTimestamp || x.receipt.playedTimestamp ? 'leido' : 'entregado'); } catch { } } });
+    s.ev.on('call', (cs) => { if (mia === generacion) for (const c of cs || []) { try { alLlamar(c); } catch { } } });
     s.ev.on('lid-mapping.update', (m) => { if (mia === generacion) for (const x of [].concat(m || [])) { try { if (x?.lid && x?.pn) aprenderLid(x.lid, x.pn); } catch { } } });
 
     // 📥 Mensajes en orden DENTRO de cada chat (aunque bajar una foto tarde), pero cada chat por su lado:
@@ -370,6 +371,44 @@ async function alLlegar(m) {
         q('UPDATE miembros SET leido = ? WHERE chat_id = ? AND usuario_id = ?').run(msj.id, chat.id, uid);
         q('UPDATE wa_ids SET leido = 1 WHERE jid = ?').run(jid);
     }
+}
+
+// ---------- 📞 Llamadas de WhatsApp ----------
+// AsunaChat no puede contestar con audio (WhatsApp no lo deja a los vinculados de forma estable), pero te avisa
+// al instante, deja la llamada en el chat (entrante, perdida o rechazada) y la puedes rechazar desde la app.
+const llamadas = new Map();   // id → { chatId, de, video, contestada }
+function alLlamar(c) {
+    if (c.isGroup) return;
+    const jid = conNumero(c.from, c.callerPn);
+    if (!esPersona(jid)) return;
+    if (c.status === 'offer') {
+        if (c.offline || llamadas.has(c.id)) return;
+        const uid = persona(jid, null);
+        const chat = chatDe(jid, uid);
+        q("INSERT OR IGNORE INTO miembros (chat_id, usuario_id, rol, unido) VALUES (?, ?, 'miembro', ?)").run(chat.id, ctx.idDueno(), Date.now());
+        llamadas.set(c.id, { chatId: chat.id, de: c.from, video: !!c.isVideo, contestada: false });
+        setTimeout(() => llamadas.delete(c.id), 10 * 60_000).unref?.();
+        const nombre = q('SELECT nombre FROM usuarios WHERE id = ?').get(uid)?.nombre || '+' + numeroDe(jid);
+        avisarOwner({ tipo: 'wa_llamada', chat: chat.id, id: c.id, nombre, video: !!c.isVideo });
+        return;
+    }
+    const l = llamadas.get(c.id);
+    if (!l) return;
+    if (c.status === 'accept') l.contestada = true;
+    if (c.status === 'reject' || c.status === 'timeout' || c.status === 'terminate') {
+        llamadas.delete(c.id);
+        const tipo = l.video ? 'videollamada' : 'llamada';
+        ctx.avisoSistema(l.chatId, l.rechazada ? `📞 Rechazaste una ${tipo} de WhatsApp` : l.contestada ? `📞 ${tipo[0].toUpperCase() + tipo.slice(1)} de WhatsApp (contestada en tu celular)` : `📞 ${tipo[0].toUpperCase() + tipo.slice(1)} perdida de WhatsApp`);
+        avisarOwner({ tipo: 'wa_llamada_fin', id: c.id });
+    }
+}
+async function rechazarLlamada(id) {
+    const l = llamadas.get(id);
+    if (!l || estado !== 'conectado' || !sock) return false;
+    l.rechazada = true;
+    await sock.rejectCall(id, l.de);
+    setTimeout(() => { if (llamadas.has(id)) alLlamar({ id, from: l.de, status: 'reject' }); }, 1500).unref?.();
+    return true;
 }
 
 // ---------- 📸 Mis estados también en WhatsApp ----------
@@ -689,6 +728,13 @@ function rutas(ruta, soloOwner) {
         const chats = q('SELECT COUNT(*) n FROM chats WHERE wa_jid IS NOT NULL').get().n;
         const contactos = q('SELECT COUNT(*) n FROM wa_contactos').get().n;
         return { instalado, estado, numero: numeroPropio ? '+' + numeroPropio : null, codigo: estado === 'esperando_codigo' ? codigoActual : null, chats, contactos, estadosAWhatsApp: estadosAWhatsApp() };
+    });
+
+    // 📞 Rechazar desde AsunaChat una llamada de WhatsApp que está sonando
+    ruta('POST', '/api/owner/whatsapp/rechazar', async ({ yo, cuerpo }) => {
+        soloOwner(yo);
+        if (!(await rechazarLlamada(String(cuerpo.id || '')))) ctx.falla(404, 'Esa llamada ya terminó');
+        return { ok: true };
     });
 
     // 📸 Prender o apagar "mis estados de AsunaChat también salen en WhatsApp"
