@@ -81,7 +81,7 @@ class LlamadaActivity : Activity() {
     private var remotoListo = false
     private val iceEnEspera = mutableListOf<IceCandidate>()
     private var frontal = true
-    private var calidadElegida = 1080
+    private var calidadElegida = 720   // (HD por defecto: 1080p y 4K calientan el celular; se suben con ✨ HD)
 
     private lateinit var estado: TextView
     private lateinit var tiempo: TextView
@@ -141,6 +141,43 @@ class LlamadaActivity : Activity() {
             cam.startCapture(f?.first ?: 1280, f?.second ?: 720, 30)
         } catch (_: Exception) { }
     }
+    /**
+     * 🧊 Video con H.264 primero: casi todos los celulares lo comprimen con el chip de video (no con el procesador),
+     * que es lo que más calentaba. Si el celular no tiene H.264 por chip, no aparece en la lista y sigue con VP8.
+     */
+    private fun preferirH264() {
+        val f = fabrica ?: return; val p = pc ?: return
+        try {
+            val codecs = f.getRtpSenderCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO).codecs
+            val orden = codecs.sortedBy { if (it.name.equals("H264", true)) 0 else if (it.name.equals("VP8", true)) 1 else 2 }
+            p.transceivers.filter { it.mediaType == MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO }.forEach { it.setCodecPreferences(orden) }
+        } catch (_: Throwable) { }
+    }
+
+    // ---------- 🌡️ Sin calentar ----------
+    private var dejarDeVigilar: () -> Unit = {}
+    private var pausadaPorFondo = false
+    /** Muy caliente: baja a 480p y menos datos (se puede volver a subir con ✨ HD). */
+    private fun enfriar() {
+        val cam = camara ?: return
+        try {
+            cam.changeCaptureFormat(640, 480, 24)
+            pc?.senders?.filter { it.track() is VideoTrack }?.forEach { e -> val p = e.parameters; p.encodings.forEach { it.maxBitrateBps = 1_000_000 }; e.parameters = p }
+            Ui.aviso(this, "🌡️ El celular está muy caliente: bajé la calidad del video")
+        } catch (_: Exception) { }
+    }
+    override fun onStop() {
+        super.onStop()
+        // Saliste de la app sin ventanita: tu cámara se pausa (no gasta batería ni calienta); el audio sigue
+        if (video && conectada && !terminada && !camaraApagada && !(Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode)) {
+            try { camara?.stopCapture(); pausadaPorFondo = true } catch (_: Exception) { }
+        }
+    }
+    override fun onStart() {
+        super.onStart()
+        if (pausadaPorFondo) { pausadaPorFondo = false; reiniciarCamara() }
+    }
+
     private fun intercambiar() { if (pistaRemota == null) return; invertido = !invertido; ponerVistas() }
 
     private val oyente: (JSONObject) -> Unit = { e -> if (e.optInt("llamada") == llamada && llamada != 0) alEvento(e) }
@@ -299,7 +336,7 @@ class LlamadaActivity : Activity() {
                 if(::calidadBoton.isInitialized) calidadBoton.text="Calidad · "+f.second+"p  ›"
                 pc?.senders?.filter { it.track() is VideoTrack }?.forEach { e ->
                     val p=e.parameters
-                    p.encodings.forEach { it.maxBitrateBps=if(h==2160) 16_000_000 else if(h==1080) 6_000_000 else 3_000_000; it.minBitrateBps=100_000 }
+                    p.encodings.forEach { it.maxBitrateBps=if(h==2160) 16_000_000 else if(h==1080) 6_000_000 else 2_500_000; it.minBitrateBps=100_000 }
                     e.parameters=p
                 }
                 Ui.aviso(this,"Captura solicitada: "+f.first+" × "+f.second)
@@ -372,6 +409,7 @@ class LlamadaActivity : Activity() {
             if (!l.optBoolean("enLinea")) { pararTimbre(); estado.text = "${otro.optString("nombre")} no está conectado ahora"; terminada = true; h.postDelayed({ cerrar() }, 2500); return@runOnUiThread }
             estado.text = "Sonando…"
             prepararMedios(r.getJSONArray("ice"))
+            preferirH264()
             pc?.createOffer(sdp { o -> pc?.setLocalDescription(sdp(), o); mandar(JSONObject().put("sdp", JSONObject().put("type", "offer").put("sdp", o.description))) }, MediaConstraints())
         }
     } }
@@ -446,6 +484,7 @@ class LlamadaActivity : Activity() {
             val tipo = if (s.optString("type") == "offer") SessionDescription.Type.OFFER else SessionDescription.Type.ANSWER
             p.setRemoteDescription(sdp(listo = {
                 remotoListo = true; iceEnEspera.forEach { p.addIceCandidate(it) }; iceEnEspera.clear()
+                if (tipo == SessionDescription.Type.OFFER) { preferirH264() }
                 if (tipo == SessionDescription.Type.OFFER) p.createAnswer(sdp { a ->
                     p.setLocalDescription(sdp(), a); mandar(JSONObject().put("sdp", JSONObject().put("type", "answer").put("sdp", a.description))) }, MediaConstraints())
             }), SessionDescription(tipo, s.optString("sdp")))
@@ -513,18 +552,17 @@ class LlamadaActivity : Activity() {
                 val fuente = f.createVideoSource(false)
                 fuente.setVideoProcessor(filtro)
                 camara!!.initialize(ayudante, applicationContext, fuente.capturerObserver)
-                // 🎥 Máxima calidad fluida: la mejor resolución de la cámara hasta Full HD (1080p) a 30 cuadros.
-                // (4K se traba en datos móviles y calienta el celular; 1080p se ve nítido y va rápido)
+                // 🎥 HD 720p a 30 cuadros por defecto: nítido y sin calentar el celular (1080p y 4K se eligen con ✨ HD)
                 val formatos = try { enum.getSupportedFormats(nombre) } catch (_: Exception) { null }
-                val mejor = formatos?.filter { it.width <= 1920 && it.height <= 1080 && it.framerate.max >= 30000 }?.maxByOrNull { it.width * it.height }
+                val mejor = formatos?.filter { it.width <= 1280 && it.height <= 720 && it.framerate.max >= 30000 }?.maxByOrNull { it.width * it.height }
                 camara!!.startCapture(mejor?.width ?: 1280, mejor?.height ?: 720, 30)
                 pistaVideo = f.createVideoTrack("video0", fuente)
                 pistaVideo?.addSink(contadorMio)
                 ponerVistas()
                 val emisor = pc?.addTrack(pistaVideo, listOf("asuna"))
-                // Más datos para el video (hasta 6 Mbps) y, si la red se pone lenta, baja la nitidez antes que congelarse
+                // Hasta 2,5 Mbps en HD (más solo si eliges 1080p/4K) y, si la red se pone lenta, baja la nitidez antes que congelarse
                 try { emisor?.let { e -> val p = e.parameters
-                    p.encodings.forEach { it.maxBitrateBps = 6_000_000; it.minBitrateBps = 600_000; it.maxFramerate = 30 }
+                    p.encodings.forEach { it.maxBitrateBps = 2_500_000; it.minBitrateBps = 300_000; it.maxFramerate = 30 }
                     p.degradationPreference = org.webrtc.RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
                     e.parameters = p } } catch (_: Exception) { }
                 cerca.visibility = View.VISIBLE; cercaMarco?.visibility = View.VISIBLE
@@ -534,6 +572,7 @@ class LlamadaActivity : Activity() {
 
     private fun alConectar() {
         conectada = true; pararTimbre(); activarVentanita(); inicio = System.currentTimeMillis()
+        if (video) dejarDeVigilar = Calor.vigilar(this) { enfriar() }
         ServicioLlamada.empezar(this, otro.optString("nombre"), video) { colgar() }   // 🎤 sigue aunque salgas de la app
         estado.text = if (video) "" else "En llamada"
         h.post(object : Runnable { override fun run() {
@@ -567,6 +606,7 @@ class LlamadaActivity : Activity() {
         if (!terminada && llamada != 0) { val id = llamada; Api.enFondoSimple { Api.post("/api/llamadas/$id/fin", "duracion" to 0) } }
         terminada = true
         ServicioLlamada.terminar(this)
+        dejarDeVigilar()
         h.removeCallbacksAndMessages(null)
         Eventos.dejar(oyente); pararTimbre()
         if (llamada != 0) Llamadas.quitarAviso(this, llamada)

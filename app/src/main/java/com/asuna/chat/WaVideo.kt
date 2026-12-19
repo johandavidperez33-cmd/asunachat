@@ -31,7 +31,7 @@ import java.net.URL
  * Cuadros (ida y vuelta): [largo 4 bytes][giro 0-3 en cuartos de vuelta][1 = cuadro clave][H.264 Annex-B].
  */
 object WaVideo {
-    const val FPS = 30
+    const val FPS = 24   // (24 cuadros se ven fluidos y calientan menos que 30)
 
     fun ruta(id: String) = Api.servidor + "/api/wa-video/" + java.net.URLEncoder.encode(id, "UTF-8")
 
@@ -44,8 +44,8 @@ class CamaraWa(private val ctx: Context, private val egl: EglBase, private val v
     @Volatile private var vivo = false
     @Volatile var enviando = true
     var frontal = true; private set
-    /** Calidad que se manda: 720 = HD 720p (lo máximo que acepta WhatsApp), 480 = normal. */
-    var calidad = 720; private set
+    /** Calidad que se manda: 480 = normal (por defecto, no calienta), 720 = HD 720p (lo máximo que acepta WhatsApp). */
+    var calidad = 480; private set
     private var capturador: CameraVideoCapturer? = null
     private var ayudante: SurfaceTextureHelper? = null
     @Volatile private var dibujo: EglRenderer? = null
@@ -55,7 +55,9 @@ class CamaraWa(private val ctx: Context, private val egl: EglBase, private val v
 
     private fun ancho() = if (calidad >= 720) 720 else 480
     private fun alto() = if (calidad >= 720) 1280 else 640
-    private fun bitrate() = if (calidad >= 720) 2_500_000 else 1_200_000
+    private fun bitrate() = if (calidad >= 720) 2_000_000 else 900_000
+    // La cámara se pide justo del tamaño que se manda (no más grande): menos trabajo para el celular
+    private fun captura() = if (calidad >= 720) 1280 to 720 else 640 to 480
 
     /** false = no hay cámara o el celular no pudo comprimir video. */
     fun empezar(): Boolean {
@@ -74,7 +76,7 @@ class CamaraWa(private val ctx: Context, private val egl: EglBase, private val v
             override fun onCapturerStopped() {}
             override fun onFrameCaptured(f: VideoFrame) { vista?.onFrame(f); if (enviando) dibujo?.onFrame(f) }
         })
-        cap.startCapture(1280, 720, 30)
+        captura().let { (w, h) -> cap.startCapture(w, h, 30) }
         return true
     }
 
@@ -83,6 +85,7 @@ class CamaraWa(private val ctx: Context, private val egl: EglBase, private val v
         if (c == calidad || codec == null) return
         pararCodificador()
         calidad = c
+        captura().let { (w, h) -> try { capturador?.changeCaptureFormat(w, h, 30) } catch (_: Exception) { } }
         arrancarCodificador()
     }
 
@@ -189,6 +192,10 @@ class CamaraWa(private val ctx: Context, private val egl: EglBase, private val v
         override fun onCameraSwitchDone(esFrontal: Boolean) { frontal = esFrontal; vista?.post { vista.setMirror(esFrontal) } }
         override fun onCameraSwitchError(e: String?) {}
     }) }
+
+    /** Saliste de la app: la cámara se apaga (el audio sigue). */
+    fun pausar() { try { capturador?.stopCapture() } catch (_: Exception) { } }
+    fun reanudar() { captura().let { (w, h) -> try { capturador?.startCapture(w, h, 30) } catch (_: Exception) { } }; enviar(enviando) }
 
     fun detener() {
         enviando = false

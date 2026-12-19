@@ -77,8 +77,8 @@ class WaLlamadaActivity : Activity() {
     private fun ponerChips() {
         val c = camara ?: return
         chips.removeAllViews(); chips.visibility = android.view.View.VISIBLE
-        chips.addView(chip(if (c.calidad >= 720) "✨ HD" else "Calidad · 480p") {
-            CalidadLlamada.elegir(this, c.calidad, listOf(Triple(720, "HD · 720p", "Lo más nítido que acepta WhatsApp"), Triple(480, "Normal · 480p", "Menor consumo de datos"))) { h ->
+        chips.addView(chip(if (c.calidad >= 720) "✨ HD" else "✨ 480p") {
+            CalidadLlamada.elegir(this, c.calidad, listOf(Triple(480, "Normal · 480p", "Fluido, no calienta el celular"), Triple(720, "HD · 720p", "Lo más nítido que acepta WhatsApp (gasta más batería)"))) { h ->
                 camara?.cambiarCalidad(h); ponerChips()
                 Ui.aviso(this, "Tu video sale en ${h}p. La calidad que tú recibes la decide el WhatsApp de la otra persona.")
             }
@@ -229,11 +229,18 @@ class WaLlamadaActivity : Activity() {
             r.addView(marco, FrameLayout.LayoutParams(Ui.dp(this, 104), Ui.dp(this, 150), Gravity.TOP or Gravity.END).apply {
                 topMargin = Ui.dp(this@WaLlamadaActivity, 104); rightMargin = Ui.dp(this@WaLlamadaActivity, 16) })
             val c = CamaraWa(this, e, v, id)
-            if (c.empezar()) { camara = c; ponerChips() } else { r.removeView(marco); marcoMia = null; mia = null; Ui.aviso(this, "Tu celular no pudo prender la cámara para WhatsApp") }
+            if (c.empezar()) { camara = c; ponerChips()
+                dejarDeVigilar = Calor.vigilar(this) { if (camara?.calidad ?: 0 > 480) { camara?.cambiarCalidad(480); ponerChips(); Ui.aviso(this, "🌡️ El celular está muy caliente: bajé la calidad del video") } }
+            } else { r.removeView(marco); marcoMia = null; mia = null; Ui.aviso(this, "Tu celular no pudo prender la cámara para WhatsApp") }
         } catch (_: Exception) { Ui.aviso(this, "No se pudo prender la cámara") }
     }
 
+    private var dejarDeVigilar: () -> Unit = {}
+    override fun onStop() { super.onStop(); if (!camaraApagada) camara?.pausar() }
+    override fun onStart() { super.onStart(); if (!camaraApagada) camara?.reanudar() }
+
     private fun pararVideo() {
+        dejarDeVigilar(); dejarDeVigilar = {}
         camara?.detener(); camara = null
         pantalla?.parar(); pantalla = null
         try { mia?.release() } catch (_: Exception) { }
@@ -254,6 +261,8 @@ class WaLlamadaActivity : Activity() {
         Api.enFondoSimple({ Api.post("/api/owner/whatsapp/llamada/llamar", "chat" to chat, "video" to video) },
             { err -> runOnUiThread { Ui.aviso(this, err); finish() } }) { r -> runOnUiThread { id = r.optString("id"); empezarAudio(); enLlamada() } }
         enLlamada()
+        // Sin respuesta en 60 s: se cuelga sola (y no queda nada pegado)
+        reloj.postDelayed({ if (inicio == 0L && !isFinishing) colgar() }, 60_000)
     }
 
     private fun colgar() {
@@ -269,7 +278,7 @@ class WaLlamadaActivity : Activity() {
             "wa_llamada_estado" -> when (e.optString("estado")) {
                 "ringing", "offering", "waiting" -> if (inicio == 0L) estado.text = "Timbrando…"
                 "connecting" -> if (inicio == 0L) estado.text = "Conectando…"
-                "active" -> if (inicio == 0L) { inicio = System.currentTimeMillis(); contar() }
+                "active" -> if (inicio == 0L) { inicio = System.currentTimeMillis(); ServicioLlamada.conectada(this); contar() }
                 "ended" -> terminar("Llamada terminada")
             }
         }
@@ -299,7 +308,7 @@ class WaLlamadaActivity : Activity() {
         audio.mode = AudioManager.MODE_IN_COMMUNICATION
         if (video) { empezarVideo(); altavoz = true; @Suppress("DEPRECATION") audio.isSpeakerphoneOn = true }
         // 🎤 Que el micrófono (y la cámara) sigan aunque salgas de la app; notificación arriba para volver
-        ServicioLlamada.empezar(this, intent.getStringExtra("nombre") ?: "WhatsApp", video) { colgar() }
+        ServicioLlamada.empezar(this, intent.getStringExtra("nombre") ?: "WhatsApp", video, conectada = false) { colgar() }
         val ruta = Api.servidor + "/api/wa-audio/" + java.net.URLEncoder.encode(id, "UTF-8")
         // 🎤 Micrófono → servidor
         mic = Thread {

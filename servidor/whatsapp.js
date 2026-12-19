@@ -548,7 +548,7 @@ async function prepararLlamadas(s, gen) {
         setTimeout(() => ofertas.delete(offer.id), 120_000).unref?.();
     });
 }
-const VIDEO_ANCHO = 720, VIDEO_ALTO = 1280, VIDEO_FPS = 30;   // (lo mismo que manda la app; en H.264 directo el tamaño real va dentro del video)
+const VIDEO_ANCHO = 720, VIDEO_ALTO = 1280, VIDEO_FPS = 24;   // (lo mismo que manda la app; en H.264 directo el tamaño real va dentro del video)
 function conectarLlamada(call, chatId, video) {
     const { PassThrough } = require('stream');
     const mic = new PassThrough({ highWaterMark: 64 * 1024 });
