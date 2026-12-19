@@ -1773,6 +1773,7 @@ class MainActivity : Activity() {
         fun resumen(m: JSONObject): String = when {
             m.optBoolean("borrado") -> "🚫 Mensaje eliminado"
             m.optBoolean("sistema") -> m.optString("texto")
+            m.optBoolean("unaVez") && m.optJSONObject("archivo")?.optString("tipo") in listOf("voz", "audio") -> "① Audio de una vez"
             m.optJSONObject("archivo")?.optString("tipo") == "voz" -> "🎤 Nota de voz"
             m.optJSONObject("archivo")?.optString("tipo") == "video" -> "🎬 " + m.optString("texto").ifEmpty { "Video" }
             m.optBoolean("sticker") -> "🌟 Sticker"
