@@ -608,7 +608,13 @@ open class ChatActivity : Activity() {
         return Triple(detalle, resto, reac)
     }
 
-    private fun burbuja(m: JSONObject): View {
+    private fun burbuja(m0: JSONObject): View {
+        // 🛡️ Owner: un mensaje eliminado se ve con lo que decía y la marca «🚫 Eliminado» (sin tocar «Ver»)
+        val original = m0.optJSONObject("original")?.takeIf { m0.optBoolean("borrado") && Api.yo.optBoolean("creador") }
+        val m = if (original == null) m0 else JSONObject(m0.toString()).apply {
+            put("borrado", false); put("eliminado", true); remove("original"); remove("reacciones"); remove("responde")
+            put("texto", original.optString("texto")); put("foto", original.opt("foto") ?: JSONObject.NULL); put("archivo", original.opt("archivo") ?: JSONObject.NULL)
+        }
         if (m.optBoolean("sistema")) return Ui.texto(this, m.optString("texto"), 12f, Ui.GRIS).apply {
             gravity = Gravity.CENTER; setPadding(Ui.dp(context, 12), Ui.dp(context, 6), Ui.dp(context, 12), Ui.dp(context, 6))
             layoutParams = LinearLayout.LayoutParams(-1, -2)
@@ -621,7 +627,7 @@ open class ChatActivity : Activity() {
         val est = if (mio) estiloMio else estiloOtro
         val wa = est.forma == 0
         // ↩️ Deslizar el mensaje a la derecha o a la izquierda = responderlo (como WhatsApp)
-        val envoltura = FilaDeslizable(this) { if (!m.optBoolean("borrado")) responder(m) }.apply {
+        val envoltura = FilaDeslizable(this) { if (!m.optBoolean("borrado") && !m.optBoolean("eliminado")) responder(m) }.apply {
             clipChildren = false; clipToPadding = false   // la reacción redonda no se corta
             orientation = LinearLayout.VERTICAL; gravity = if (mio) Gravity.END else Gravity.START
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, if (conCola) 7 else 2) }
@@ -636,6 +642,7 @@ open class ChatActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { if (mio) leftMargin = Ui.dp(context, 50) else rightMargin = Ui.dp(context, 50) }
         }
         if (m.optBoolean("sticker")) caja.apply { background = null; setPadding(0, 0, 0, 0) }
+        if (m.optBoolean("eliminado")) caja.addView(Ui.texto(this, "🚫 Eliminado", 12f, 0xFFFF6B6B.toInt(), true).apply { setPadding(Ui.dp(context, 2), 0, 0, Ui.dp(context, 3)) })
         // 🖼️ Foto o video como WhatsApp: la imagen casi llena la burbuja (borde de 3 dp)
         val fotoM = m.optString("foto").takeIf { !m.isNull("foto") && it.isNotEmpty() }
         val esMedia = fotoM != null && !m.optBoolean("sticker") && !m.optBoolean("unaVez") && !m.optBoolean("borrado")
@@ -947,7 +954,11 @@ open class ChatActivity : Activity() {
     private fun actualizarMensaje(id: Int, nuevo: JSONObject?) {
         val anterior = mensajes[id] ?: return
         if (anterior.optBoolean("borrado") || (nuevo != null && nuevo.optLong("editado") <= anterior.optLong("editado"))) return
-        val actualizado = nuevo ?: CacheMensajes.eliminado(anterior)
+        val actualizado = nuevo ?: CacheMensajes.eliminado(anterior).also { e ->
+            // 🛡️ Owner: se queda viendo lo que decía, marcado como eliminado
+            if (Api.yo.optBoolean("creador") && (anterior.optString("texto").isNotEmpty() || !anterior.isNull("foto") || anterior.optJSONObject("archivo") != null))
+                e.put("original", JSONObject().put("texto", anterior.optString("texto")).put("foto", anterior.opt("foto") ?: JSONObject.NULL).put("archivo", anterior.opt("archivo") ?: JSONObject.NULL))
+        }
         mensajes[id] = actualizado
         Traductor.hechas.remove(id)
         rehacer(id)
@@ -963,7 +974,7 @@ open class ChatActivity : Activity() {
     }
 
     private fun menuMensaje(m: JSONObject) {
-        if (menuMsg != null || m.optBoolean("borrado")) return
+        if (menuMsg != null || m.optBoolean("borrado") || m.optBoolean("eliminado")) return
         val orig = vistas[m.optInt("id")] ?: return
         val mio = m.optJSONObject("de")?.optInt("id") == Api.miId
         val lado = if (mio) Gravity.END else Gravity.START
