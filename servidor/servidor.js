@@ -904,7 +904,7 @@ ruta('POST', '/api/chats/(\\d+)/mensajes', ({ yo, params, cuerpo }) => {
     }
     const resp = parseInt(cuerpo.responde_a, 10) || 0;
     const respondeA = resp && q('SELECT id FROM mensajes WHERE id = ? AND chat_id = ?').get(resp, chat.id) ? resp : null;
-    const m0 = guardarMensaje(chat.id, yo.id, t, foto, 0, respondeA, arch, cuerpo.sticker && foto ? 1 : 0, foto ? Math.min(2, Math.max(0, cuerpo.una_vez === true ? 1 : parseInt(cuerpo.una_vez, 10) || 0)) : 0);
+    const m0 = guardarMensaje(chat.id, yo.id, t, foto, 0, respondeA, arch, cuerpo.sticker && foto ? 1 : 0, (foto || arch?.tipo === 'video') ? Math.min(2, Math.max(0, cuerpo.una_vez === true ? 1 : parseInt(cuerpo.una_vez, 10) || 0)) : 0);
     const m = m0;
     if (chat.wa_jid) whatsapp.reenviar(chat, m);   // 📱 también sale por WhatsApp
     // Enviar también confirma la lectura de los mensajes anteriores.

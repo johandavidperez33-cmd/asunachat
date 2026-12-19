@@ -675,22 +675,24 @@ open class ChatActivity : Activity() {
                 caja.addView(marco)
             } else if (foto != null && m.optBoolean("unaVez")) {
                 val veces = m.optInt("veces", 1).coerceAtLeast(1)
+                val videoUnaVez = m.optJSONObject("archivo")?.takeIf { it.optString("tipo") == "video" }   // 🎥 video de una vez
                 val vistas = prefs.getInt("abierto_" + m.optInt("id"), 0)
                 val abierta = vistas >= veces
                 caja.addView(Ui.fila(this).apply {
                     gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 10), Ui.dp(context, 4))
                     addView(Ui.icono(context, R.drawable.ic_unavez, tinta, 24).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 24), Ui.dp(context, 24)) })
-                    addView(Ui.texto(context, when { mio -> if (veces == 2) "Foto · 2 veces" else "Foto de una vez"; abierta -> "Abierta"; veces - vistas == 2 -> "Foto · ver 2 veces"; veces - vistas == 1 && veces == 2 -> "Foto · te queda 1 vez"; else -> "Foto · ver una vez" }, 15f, tinta, !mio && !abierta).apply { setPadding(Ui.dp(context, 8), 0, 0, 0) })
+                    addView(Ui.texto(context, (if (videoUnaVez != null) "Video" else "Foto").let { q -> when { mio -> if (veces == 2) "$q · 2 veces" else "$q de una vez"; abierta -> "Abierta"; veces - vistas == 2 -> "$q · ver 2 veces"; veces - vistas == 1 && veces == 2 -> "$q · te queda 1 vez"; else -> "$q · ver una vez" } }, 15f, tinta, !mio && !abierta).apply { setPadding(Ui.dp(context, 8), 0, 0, 0) })
                     if (!mio && !abierta) {
                         // ⬇️ Como WhatsApp: se baja primero; solo se abre (y cuenta como vista) cuando ya está en el celular
-                        val listo = Imagenes.descargada(foto)
+                        val listo = videoUnaVez != null || Imagenes.descargada(foto)   // (el video se baja al abrirlo)
                         if (!listo) { addView(ProgressBar(context).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(tinta) },
                             LinearLayout.LayoutParams(Ui.dp(context, 18), Ui.dp(context, 18)).apply { leftMargin = Ui.dp(context, 8) })
                             Imagenes.cargar(foto, 1600) { b -> if (b != null) rehacer(m.optInt("id")) } }
                         setOnClickListener {
-                            if (!Imagenes.descargada(foto)) { Ui.aviso(this@ChatActivity, "⬇️ Descargando la foto…"); return@setOnClickListener }
+                            if (videoUnaVez == null && !Imagenes.descargada(foto)) { Ui.aviso(this@ChatActivity, "⬇️ Descargando la foto…"); return@setOnClickListener }
                             prefs.edit().putInt("abierto_" + m.optInt("id"), vistas + 1).apply()
-                            startActivity(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto).putExtra("unaVez", true))
+                            startActivity(if (videoUnaVez != null) Intent(this@ChatActivity, VideoActivity::class.java).putExtra("url", videoUnaVez.optString("url")).putExtra("unaVez", true)
+                                else Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto).putExtra("unaVez", true))
                             rehacer(m.optInt("id"))
                         }
                     }
@@ -1372,6 +1374,8 @@ open class ChatActivity : Activity() {
             return
         }
         val tipo = mapOf(10 to "image/*", 11 to "video/*", 12 to "audio/*", 13 to "*/*", 15 to "image/*")[codigo]!!
+        // 1️⃣ "1 vez": foto o video
+        if (codigo == 15) try { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")), codigo); return } catch (_: Exception) {}
         // Fotos y videos: la galería del celular
         if (codigo == 10 || codigo == 11 || codigo == 15) {
             val donde = if (codigo == 11) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -1407,7 +1411,7 @@ open class ChatActivity : Activity() {
         if (req == 10 || req == 11 || req == 14 || req == 15) {
             // Vista previa con editor, como WhatsApp
             startActivityForResult(Intent(this, PreviaActivity::class.java).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                .putExtra("4k", data?.getBooleanExtra("4k", false) == true).putExtra("video", req == 11 || data?.getBooleanExtra("video", false) == true).putExtra("veces", if (req == 15) 1 else 0).putExtra("texto", campo.text.toString().trim()), 50)
+                .putExtra("4k", data?.getBooleanExtra("4k", false) == true).putExtra("video", req == 11 || data?.getBooleanExtra("video", false) == true || (req == 15 && contentResolver.getType(uri)?.startsWith("video") == true)).putExtra("veces", if (req == 15) 1 else 0).putExtra("texto", campo.text.toString().trim()), 50)
             overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
             return
         }
@@ -1447,15 +1451,15 @@ open class ChatActivity : Activity() {
 
     private fun desdePrevia(d: Intent) {
         val texto = d.getStringExtra("texto") ?: ""; campo.setText("")
-        if (d.getBooleanExtra("video", false)) { d.data?.let { enviarArchivo(it, 11, texto) }; return }
-        val ruta = d.getStringExtra("archivo") ?: return
         val veces = d.getIntExtra("veces", 0)
+        if (d.getBooleanExtra("video", false)) { d.data?.let { enviarArchivo(it, 11, texto, veces) }; return }
+        val ruta = d.getStringExtra("archivo") ?: return
         if (!Api.esLocal) { val f = java.io.File(ruta); enviarSubiendo(texto, veces, f, null, "foto.jpg", "image/jpeg", "foto", 0, null, miniDeArchivo(f), true); return }
         Ui.aviso(this, if (veces > 0) "Enviando foto de $veces vez/veces…" else "Enviando foto…")
         enFondo({ java.io.File(ruta).let { f -> android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP).also { f.delete() } } }) { enviar(texto, it, veces = veces) }
     }
 
-    private fun enviarArchivo(uri: android.net.Uri, req: Int, texto: String) {
+    private fun enviarArchivo(uri: android.net.Uri, req: Int, texto: String, veces: Int = 0) {
         val tipo = when (req) { 11 -> "video"; 12 -> "audio"; else -> "documento" }
         if (!Api.esLocal) {
             enFondo({
@@ -1468,7 +1472,7 @@ open class ChatActivity : Activity() {
                 if (tam > 500L * 1024 * 1024) throw Api.Error(0, "El archivo pesa más de 500 MB")
                 Triple(nombre, tam, if (req == 11) miniaturaVideo(uri) else null)
             }) { (nombre, tam, mini) ->
-                enviarSubiendo(texto, 0, null, uri, nombre, contentResolver.getType(uri) ?: "", tipo, tam, mini, mini?.let { miniDeB64(it) })
+                enviarSubiendo(texto, veces, null, uri, nombre, contentResolver.getType(uri) ?: "", tipo, tam, mini, mini?.let { miniDeB64(it) })
             }
             return
         }
@@ -1486,7 +1490,7 @@ open class ChatActivity : Activity() {
             if (bytes.size > 50 * 1024 * 1024) throw Api.Error(0, "El archivo pesa más de 50 MB")
             Adjunto(android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP), nombre, contentResolver.getType(uri) ?: "",
                 when (req) { 11 -> "video"; 12 -> "audio"; else -> "documento" }) to (if (req == 11) miniaturaVideo(uri) else null)
-        }) { (adj, mini) -> enviar(texto, mini, adj) }
+        }) { (adj, mini) -> enviar(texto, mini, adj, veces) }
     }
 
     /** Primer cuadro del video (para verlo como en WhatsApp). */
@@ -2226,6 +2230,8 @@ class FotoActivity : Activity() {
 
 /** 🎬 Video a pantalla completa, con controles (como WhatsApp). */
 class VideoActivity : Activity() {
+    private var unaVez: java.io.File? = null
+    override fun onDestroy() { unaVez?.delete(); super.onDestroy() }
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Api.iniciar(this)
@@ -2236,6 +2242,7 @@ class VideoActivity : Activity() {
         val url = intent.getStringExtra("url") ?: return finish()
         enFondo({
             val f = java.io.File(java.io.File(cacheDir, "adjuntos").apply { mkdirs() }, url)
+            if (intent.getBooleanExtra("unaVez", false)) unaVez = f   // 1️⃣ se borra del celular al cerrar
             if (!f.exists()) f.writeBytes(Api.bytes("/archivos/$url"))
             f
         }) { f ->
