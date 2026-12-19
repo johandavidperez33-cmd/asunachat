@@ -28,12 +28,12 @@ import java.util.concurrent.Executors
 
 /** Colores y piezas de pantalla de AsunaChat (blanco y negro, neutros). */
 object Ui {
-    val FONDO get() = Paleta.color("FONDO",0xFF0A0A0A.toInt())
-    val PANEL get() = Paleta.color("PANEL",0xFF141414.toInt())
-    val PANEL2 get() = Paleta.color("PANEL2",0xFF222222.toInt())
+    val FONDO get() = Paleta.color("FONDO",0xFF000000.toInt())   // negro puro
+    val PANEL get() = Paleta.color("PANEL",0xFF000000.toInt())   // barras: negro puro
+    val PANEL2 get() = Paleta.color("PANEL2",0xFF141414.toInt())
     val ROSA get() = Paleta.color("ROSA",0xFFFFFFFF.toInt())          // acento: blanco
     val ROSA_OSCURO get() = Paleta.color("ROSA_OSCURO",0xFFF2F2F2.toInt())   // burbuja propia: blanca
-    val NEGRO get() = Paleta.color("NEGRO",0xFF0A0A0A.toInt())         // texto sobre blanco
+    val NEGRO get() = Paleta.color("NEGRO",0xFF000000.toInt())         // texto sobre blanco
     val TEXTO get() = Paleta.color("TEXTO",0xFFF2F2F2.toInt())
     val GRIS get() = Paleta.color("GRIS",0xFF8C8C8C.toInt())
     val AZUL get() = Paleta.color("AZUL",0xFF2F80ED.toInt())

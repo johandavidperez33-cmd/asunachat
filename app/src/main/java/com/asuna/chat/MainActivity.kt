@@ -41,6 +41,12 @@ class MainActivity : Activity() {
     private val orden = listOf(0, 3, 1, 2, 4)
     private lateinit var botonesEstado: LinearLayout
     private var ultimosChats = JSONArray()
+    // ⚫ Pantalla principal negro puro: buscador, filtros y filas planas
+    private val GRIS_FILA = 0xFF7A7A7A.toInt()
+    private val LINEA_FILA = 0xFF161616.toInt()
+    private lateinit var buscador: View
+    private lateinit var filtros: LinearLayout
+    private var filtroChats = 0   // 0 Todos · 1 No leídos · 2 Favoritos (fijados) · 3 Grupos
     private var ultimasHistorias = JSONArray()
     private val oyente: (JSONObject) -> Unit = { e ->
         when (e.optString("tipo")) {
@@ -85,8 +91,8 @@ class MainActivity : Activity() {
                 })
         }
 
-        // Fondo oscuro con manchas suaves (estilo vidrio)
-        raiz = FrameLayout(this).apply { if(Api.prefs.contains("color.FONDO")) setBackgroundColor(Ui.FONDO) else background = resources.getDrawable(R.drawable.fondo_inicio, theme) }
+        // Fondo negro puro (AMOLED)
+        raiz = FrameLayout(this).apply { setBackgroundColor(Ui.FONDO) }   // ⚫ negro puro
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val barra = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 18), Ui.dp(context, 10), Ui.dp(context, 8)) }
         val yo = Api.yo
@@ -146,8 +152,20 @@ class MainActivity : Activity() {
         historias = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(Ui.dp(context, 10), Ui.dp(context, 4), Ui.dp(context, 10), Ui.dp(context, 8)) }
         val contenido = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         filaHistorias = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(historias) }
+        // 🔎 Buscador y filtros (estilo negro puro)
+        buscador = Ui.fila(this).apply {
+            background = Ui.fondo(0xFF141414.toInt(), Ui.dp(context, 23).toFloat())
+            setPadding(Ui.dp(context, 16), 0, Ui.dp(context, 16), 0)
+            addView(Ui.icono(context, R.drawable.ic_buscar, GRIS_FILA, 20))
+            addView(Ui.texto(context, "Buscar", 15.5f, GRIS_FILA).apply { setPadding(Ui.dp(context, 12), 0, 0, 0); maxLines = 1 })
+            contentDescription = "Buscar"
+            setOnClickListener { BuscarActivity.chats = ultimosChats; startActivity(Intent(this@MainActivity, BuscarActivity::class.java)) }
+        }
+        contenido.addView(buscador, LinearLayout.LayoutParams(-1, Ui.dp(this, 46)).apply { setMargins(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 10)) })
+        filtros = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(Ui.dp(context, 16), 0, Ui.dp(context, 16), Ui.dp(context, 8)) }
+        contenido.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(filtros) })
         contenido.addView(filaHistorias)
-        lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), Ui.dp(context, 4), Ui.dp(context, 12), Ui.dp(context, 72)) }
+        lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, Ui.dp(context, 4), 0, Ui.dp(context, 72)) }
         contenido.addView(lista)
         val espacioBarra = Ui.dp(this, 84)
         secciones = ScrollView(this).apply {
@@ -174,7 +192,7 @@ class MainActivity : Activity() {
             contentDescription="Navegación principal"
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             clipChildren = false; clipToPadding = false
-            background = Ui.fondo(androidx.core.graphics.ColorUtils.setAlphaComponent(Ui.PANEL2,255), Ui.dp(context, 30).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x35FFFFFF) }; elevation = Ui.dp(context, 14).toFloat()
+            background = Ui.fondo(Ui.FONDO, Ui.dp(context, 30).toFloat()).apply { setStroke(Ui.dp(context, 1), 0x35FFFFFF) }; elevation = Ui.dp(context, 14).toFloat()
             setPadding(Ui.dp(context, 6), Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 4))
         }
         val nombres = listOf(Triple(R.drawable.ic_chat, "Chats", 0), Triple(R.drawable.ic_grupo, "Grupos", 3),
@@ -455,7 +473,9 @@ class MainActivity : Activity() {
     private fun elegirPestana(i: Int, cargarAhora: Boolean = true) {
         pestana = i; verArchivados = false
         (secciones.layoutParams as FrameLayout.LayoutParams).let { lp -> lp.bottomMargin = Ui.dp(this, 0); secciones.layoutParams = lp }
-        lista.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 72))
+        val lado = if (i == 1) Ui.dp(this, 12) else 0   // Estados conserva su margen; chats y llamadas van de lado a lado
+        lista.setPadding(lado, Ui.dp(this, 4), lado, Ui.dp(this, 72))
+        if (i != 0) filtroChats = 0
         musica.mostrarPestana(i == 4)
         if (i == 4) musica.abrir()
         secciones.visibility = if (i == 4) View.GONE else View.VISIBLE
@@ -472,6 +492,8 @@ class MainActivity : Activity() {
             (v.getChildAt(1) as TextView).apply { setTextColor(color); setTypeface(null, if (orden[k] == i) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL) }
         }
         filaHistorias.visibility = if (i == 0) View.VISIBLE else View.GONE
+        buscador.visibility = filaHistorias.visibility
+        (filtros.parent as View).visibility = filaHistorias.visibility
         botonesEstado.visibility = if (i == 1) View.VISIBLE else View.GONE; botonesEstado.alpha = 1f
         if (cargarAhora) pintarLista()
     }
@@ -484,7 +506,17 @@ class MainActivity : Activity() {
             3 -> pintarChats(JSONArray((0 until ultimosChats.length()).map { ultimosChats.getJSONObject(it) }.filter { it.optString("tipo") == "grupo" }),
                 "Todavía no estás en ningún grupo.\nToca + para crear uno o unirte con un enlace.")
             // 💬 Mensajes: solo chats privados (los grupos salen solo en la pestaña Grupos)
-            else -> pintarChats(JSONArray((0 until ultimosChats.length()).map { ultimosChats.getJSONObject(it) }.filter { it.optString("tipo") != "grupo" }))
+            else -> {
+                pintarFiltros()
+                val todos = (0 until ultimosChats.length()).map { ultimosChats.getJSONObject(it) }
+                val fijados = ids("fijados")
+                when (filtroChats) {
+                    1 -> pintarChats(JSONArray(todos.filter { it.optInt("sinLeer") > 0 }), "No tienes chats sin leer.")
+                    2 -> pintarChats(JSONArray(todos.filter { it.optInt("id").toString() in fijados }), "Todavía no tienes favoritos.\nMantén presionado un chat y toca 📌 para fijarlo.")
+                    3 -> pintarChats(JSONArray(todos.filter { it.optString("tipo") == "grupo" }), "Todavía no estás en ningún grupo.")
+                    else -> pintarChats(JSONArray(todos.filter { it.optString("tipo") != "grupo" }))
+                }
+            }
         }
         // ✨ Las tarjetas entran una tras otra al cambiar de pestaña
         if (pestana != pestanaAnimada) {
@@ -496,6 +528,21 @@ class MainActivity : Activity() {
         }
     }
     private var pestanaAnimada = -1
+
+    /** Filtros con borde: Todos · No leídos N · Favoritos · Grupos (el elegido con borde blanco). */
+    private fun pintarFiltros() {
+        filtros.removeAllViews()
+        val noLeidos = (0 until ultimosChats.length()).count { ultimosChats.getJSONObject(it).let { c -> c.optInt("sinLeer") > 0 && !oculto(c) } }
+        listOf("Todos", if (noLeidos > 0) "No leídos $noLeidos" else "No leídos", "Favoritos", "Grupos").forEachIndexed { k, t ->
+            val on = k == filtroChats
+            filtros.addView(Ui.texto(this, t, 14f, if (on) Color.WHITE else 0xFFD9D9D9.toInt(), on).apply {
+                gravity = Gravity.CENTER; maxLines = 1
+                setPadding(Ui.dp(context, 15), 0, Ui.dp(context, 15), 0)
+                background = Ui.fondo(Color.TRANSPARENT, Ui.dp(context, 17).toFloat()).apply { setStroke(Ui.dp(context, 1), if (on) Color.WHITE else 0xFF333333.toInt()) }
+                setOnClickListener { if (filtroChats != k) { filtroChats = k; verArchivados = false; pintarLista() } }
+            }, LinearLayout.LayoutParams(-2, Ui.dp(this, 34)).apply { marginEnd = Ui.dp(this@MainActivity, 8) })
+        }
+    }
 
     // 👉 Deslizar de lado para cambiar entre Mensajes, Estados, Llamadas y Grupos
     private var lateralX = 0f
@@ -714,7 +761,7 @@ class MainActivity : Activity() {
                 val sub = "$flecha ${if (l.optBoolean("video")) "Videollamada" else "Llamada"}${if (perdida) (if (l.optBoolean("saliente")) " sin respuesta" else " perdida") else dur}"
                 val t = tarjeta(o.optString("nombre"), o.optString("foto").ifEmpty { null }.takeIf { !o.isNull("foto") }, o.optString("nombre"), sub,
                     Ui.horaCorta(l.optLong("creado")), 0) { detalleLlamada(l, o) }
-                if (perdida && !l.optBoolean("saliente")) ((t as LinearLayout).getChildAt(1) as LinearLayout).getChildAt(1).let { (it as TextView).setTextColor(0xFFFF6B6B.toInt()) }
+                if (perdida && !l.optBoolean("saliente")) (t.findViewWithTag<TextView>("sub"))?.setTextColor(0xFFFF6B6B.toInt())
                 lista.addView(t)
             }
         }
@@ -751,36 +798,47 @@ class MainActivity : Activity() {
     }
 
     /** Tarjeta de vidrio de una fila (chat o estado). */
-    private fun tarjeta(nombre: String, foto: String?, titulo: CharSequence, sub: CharSequence, hora: String, sinLeer: Int, enLinea: Boolean? = null, nota: String? = null, accion: () -> Unit): View {
+    /** Fila de chat plana estilo negro puro: foto gris, línea fina, hora y contador blancos cuando hay sin leer. */
+    private fun tarjeta(nombre: String, foto: String?, titulo: CharSequence, sub: CharSequence, hora: String, sinLeer: Int, enLinea: Boolean? = null, nota: String? = null,
+                        fijado: Boolean = false, callado: Boolean = false, accion: () -> Unit): View {
         val f = Ui.fila(this).apply {
-            background = vidrio(Ui.dp(context, 22).toFloat()); setPadding(Ui.dp(context, 12), Ui.dp(context, 11), Ui.dp(context, 14), Ui.dp(context, 11))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(context, 8) }
+            setPadding(Ui.dp(context, 16), 0, 0, 0)
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, android.graphics.drawable.ColorDrawable(Color.WHITE))
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
             setOnClickListener { accion() }
         }
-        // Foto con puntito: verde = en línea, rojo = desconectado. 💭 La nota va encima de la foto.
-        val colFoto = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        // Foto con puntito verde cuando está en línea. 💭 La nota va encima de la foto.
+        val colFoto = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8)) }
         if (nota != null) colFoto.addView(burbujaNota(nota, 9.5f, 66))
-        f.addView(colFoto, LinearLayout.LayoutParams(Ui.dp(this, 58), -2))
+        f.addView(colFoto, LinearLayout.LayoutParams(if (nota != null) Ui.dp(this, 62) else Ui.dp(this, 52), -2))
         colFoto.addView(FrameLayout(this).apply {
-            addView(Ui.avatar(context, 48, nombre, foto))
-            // 🟢 Solo el punto verde cuando la persona está en línea (sin punto rojo cuando no lo está, como WhatsApp)
+            addView(Ui.avatar(context, 52, nombre, foto).apply { if (this is TextView) background = Ui.fondo(0xFF141414.toInt(), Ui.dp(context, 26).toFloat()) })
             if (enLinea == true) addView(View(context).apply {
-                background = Ui.fondo(0xFF2ECC71.toInt(), Ui.dp(context, 7).toFloat()).apply { setStroke(Ui.dp(context, 2), 0xFF141416.toInt()) }
+                background = Ui.fondo(0xFF2ECC71.toInt(), Ui.dp(context, 7).toFloat()).apply { setStroke(Ui.dp(context, 2), Color.BLACK) }
             }, FrameLayout.LayoutParams(Ui.dp(context, 14), Ui.dp(context, 14), Gravity.BOTTOM or Gravity.END))
         })
-        val medio = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 8), 0) }
-        medio.addView(Ui.texto(this, "", 15.5f, Color.WHITE, true).apply { text = titulo; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-        medio.addView(Ui.texto(this, "", 13.5f, 0xFFC8C8C8.toInt()).apply { text = sub; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-        f.addView(medio, LinearLayout.LayoutParams(0, -2, 1f))
-        val der = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END; minimumWidth = Ui.dp(context, 76) }
-        der.addView(Ui.texto(this, hora, 12f, 0xFFDDDDDD.toInt()).apply { setSingleLine(true); gravity = Gravity.END }, LinearLayout.LayoutParams(-1, -2))
-        if (enLinea == true) der.addView(Ui.texto(this, "en línea", 11.5f, 0xFF2ECC71.toInt()).apply { setSingleLine(true); gravity = Gravity.END }, LinearLayout.LayoutParams(-1, -2))
-        if (sinLeer > 0) der.addView(Ui.texto(this, "$sinLeer", 12f, Ui.NEGRO, true).apply {
-            gravity = Gravity.CENTER; minWidth = Ui.dp(context, 22); background = Ui.fondo(Color.WHITE, Ui.dp(context, 11).toFloat())
-            setPadding(Ui.dp(context, 6), Ui.dp(context, 1), Ui.dp(context, 6), Ui.dp(context, 1))
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(context, 4) }
-        })
-        f.addView(der, LinearLayout.LayoutParams(-2, -2))
+        // Texto + línea fina abajo (empieza después de la foto, como WhatsApp)
+        val derecha = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val medio = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, Ui.dp(context, 11), Ui.dp(context, 16), Ui.dp(context, 11)) }
+        val l1 = Ui.fila(this)
+        l1.addView(Ui.texto(this, "", 16.5f, Color.WHITE, true).apply { text = titulo; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (hora.isNotEmpty()) l1.addView(Ui.texto(this, hora, 12.5f, if (sinLeer > 0) Color.WHITE else GRIS_FILA, sinLeer > 0).apply { setSingleLine(true); setPadding(Ui.dp(context, 6), 0, 0, 0) })
+        medio.addView(l1)
+        val l2 = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 2), 0, 0) }
+        l2.addView(Ui.texto(this, "", 14.5f, GRIS_FILA).apply { text = sub; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; tag = "sub" }, LinearLayout.LayoutParams(0, -2, 1f))
+        fun marca(res: Int) = l2.addView(Ui.icono(this, res, GRIS_FILA, 17).apply { scaleType = android.widget.ImageView.ScaleType.FIT_CENTER },
+            LinearLayout.LayoutParams(Ui.dp(this, 17), Ui.dp(this, 17)).apply { marginStart = Ui.dp(this@MainActivity, 6) })
+        if (callado) marca(R.drawable.ic_silenciar)
+        if (fijado && sinLeer <= 0) marca(R.drawable.ic_pin)
+        if (sinLeer > 0) l2.addView(Ui.texto(this, if (sinLeer > 999) "999+" else "$sinLeer", 12f, Color.BLACK, true).apply {
+            gravity = Gravity.CENTER; minWidth = Ui.dp(context, 21); includeFontPadding = false
+            background = Ui.fondo(Color.WHITE, Ui.dp(context, 11).toFloat())
+            setPadding(Ui.dp(context, 6), 0, Ui.dp(context, 6), 0)
+        }, LinearLayout.LayoutParams(-2, Ui.dp(this, 21)).apply { marginStart = Ui.dp(this@MainActivity, 6) })
+        medio.addView(l2)
+        derecha.addView(medio)
+        derecha.addView(View(this).apply { setBackgroundColor(LINEA_FILA) }, LinearLayout.LayoutParams(-1, maxOf(1, Ui.dp(this, 0.5f).toInt())))
+        f.addView(derecha, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = Ui.dp(this@MainActivity, 14) })
         return f
     }
 
@@ -1023,18 +1081,17 @@ class MainActivity : Activity() {
                 // ✓✓ pegaditos, como WhatsApp
                 android.text.SpannableStringBuilder(marca + quien + resumen(u)).apply {
                     if (marca.startsWith("✓✓")) setSpan(Ui.Pegado(), 0, 2, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    if (leido) setSpan(android.text.style.ForegroundColorSpan(0xFF53BDEB.toInt()), 0, 2, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
+                    if (marca.isNotEmpty()) setSpan(android.text.style.ForegroundColorSpan(if (leido) Color.WHITE else GRIS_FILA), 0, marca.trimEnd().length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
             }
             val id = c.optInt("id")
-            val marcas = (if (id.toString() in fijados) "📌 " else "") + (if (id.toString() in callados) "🔕 " else "")
             val t = tarjeta(c.optString("nombre"), c.optString("foto").ifEmpty { null },
                 android.text.SpannableStringBuilder(Ui.conInsignia(this, c.optString("nombre"), c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }, 15.5f)).apply { c.optJSONObject("racha")?.takeIf { it.optBoolean("activa") }?.let { append(" 🔥 ${it.optInt("dias")}") } }, vista,
-                marcas + (u?.let { Ui.horaCorta(it.optLong("creado")) } ?: ""), if (u == null && AccionesChat.vaciadoHasta(this, c.optInt("id")) > 0) 0 else c.optInt("sinLeer"),
-                c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }?.optBoolean("enLinea")) {
+                (u?.let { Ui.horaCorta(it.optLong("creado")) } ?: ""), if (u == null && AccionesChat.vaciadoHasta(this, c.optInt("id")) > 0) 0 else c.optInt("sinLeer"),
+                c.optJSONObject("otro")?.takeIf { c.optString("tipo") != "grupo" }?.optBoolean("enLinea"), fijado = id.toString() in fijados, callado = id.toString() in callados) {
                 if (seleccion.isNotEmpty()) alternarSeleccion(id)
                 else startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id)) }
             t.setOnLongClickListener { alternarSeleccion(id); true }
-            if (id in seleccion) t.background = vidrio(Ui.dp(this, 22).toFloat(), 0x40FFFFFF).apply { setStroke(Ui.dp(this@MainActivity, 2), Color.WHITE) }
+            if (id in seleccion) t.setBackgroundColor(0xFF1F1F1F.toInt())
             lista.addView(t)
         }
     }
