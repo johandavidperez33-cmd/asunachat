@@ -196,6 +196,10 @@ class PerfilActivity : Activity() {
         salir.setTextColor(Ui.ROJO)
         col.addView(salir); Ui.margen(salir, this, arriba = 10)
         }
+        // ©️ Créditos (siempre abajo)
+        col.addView(Ui.texto(this, "AsunaChat ${BuildConfig.VERSION_NAME}\nCreador, programador y coautor: ${Creditos.AUTOR}", 12.5f, Ui.GRIS).apply {
+            gravity = android.view.Gravity.CENTER; setPadding(0, Ui.dp(context, 28), 0, Ui.dp(context, 12))
+        }, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun seccion(titulo: String) {

@@ -22,6 +22,16 @@ object App {
         app = a
         guardarFallos()
         limpiarCache(a)
+        // 🎧 Barrita del audio que sigue sonando (en todas las pantallas)
+        a.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(a: Activity, b: Bundle?) {}
+            override fun onActivityStarted(a: Activity) {}
+            override fun onActivityResumed(a: Activity) { AudioGlobal.alMostrar(a) }
+            override fun onActivityPaused(a: Activity) { AudioGlobal.alOcultar(a) }
+            override fun onActivityStopped(a: Activity) {}
+            override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+            override fun onActivityDestroyed(a: Activity) {}
+        })
         if (Build.VERSION.SDK_INT < 35) return   // en Android 14 o menos el sistema ya lo hace solo
         a.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityPostCreated(a: Activity, b: Bundle?) { margenes(a) }
@@ -86,15 +96,18 @@ object App {
         Thread { try { Api.post("/api/fallos", "texto" to f.readText()); f.delete() } catch (_: Exception) { } }.start()
     }
 
+    /** Pantallas negras de pantalla completa (llamada, estados, cámara, fotos, video). */
+    fun completa(a: Activity) = a is LlamadaActivity || a is EstadoActivity || a is CamaraActivity || a is FotoActivity || a is VideoActivity
+
     private fun margenes(a: Activity) {
         val contenido = a.findViewById<View>(android.R.id.content) ?: return
         // Las pantallas negras de pantalla completa (llamada, estados, cámara, fotos, video) usan toda la pantalla
-        val completa = a is LlamadaActivity || a is EstadoActivity || a is CamaraActivity || a is FotoActivity || a is VideoActivity
+        val completa = completa(a)
         contenido.setOnApplyWindowInsetsListener { v, ins ->
             val barras = ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val teclado = ins.getInsets(WindowInsets.Type.ime())
             if (completa) v.setPadding(0, 0, 0, teclado.bottom)
-            else v.setPadding(barras.left, barras.top, barras.right, maxOf(barras.bottom, teclado.bottom))
+            else v.setPadding(barras.left, barras.top + AudioGlobal.extra(a), barras.right, maxOf(barras.bottom, teclado.bottom))   // + la barrita del audio
             ins
         }
         contenido.requestApplyInsets()

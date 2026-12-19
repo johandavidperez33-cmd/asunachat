@@ -2,6 +2,7 @@
   "name": "asunachat-servidor",
   "private": true,
   "description": "Servidor de AsunaChat. Solo WhatsApp vinculado (whatsapp.js) usa un paquete extra: baileys.",
+  "author": "Johan David Pérez",
   "dependencies": {
     "baileys": "7.2.4",
     "baileys-voip": "0.1.2",

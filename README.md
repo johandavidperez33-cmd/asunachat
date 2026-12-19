@@ -1,5 +1,7 @@
 # AsunaChat
 
+**Creador, programador y coautor:** Johan David Pérez.
+
 App de chat (Android) con servidor propio: cuentas, chats privados, grupos con admins, fotos,
 ✓✓ leído, "escribiendo…", en línea, responder, borrar para todos y estados de 24 h (instantáneas).
 
