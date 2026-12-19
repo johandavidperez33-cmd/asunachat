@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 💾 Android 12+: la multimedia de los chats no entra en la copia (al pasar a otro celular por cable sí se lleva) -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="multimedia/" />
+    </cloud-backup>
+</data-extraction-rules>

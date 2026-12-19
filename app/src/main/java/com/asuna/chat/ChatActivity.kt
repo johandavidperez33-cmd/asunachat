@@ -1909,7 +1909,7 @@ open class ChatActivity : Activity() {
         return destino
     }
 
-    private fun archivoLocal(a: JSONObject) = java.io.File(java.io.File(cacheDir, "adjuntos").apply { mkdirs() }, a.optString("url"))
+    private fun archivoLocal(a: JSONObject) = Multimedia.archivo(this, "adjuntos", a.optString("url"))
     private val bajando = mutableSetOf<String>()
 
     private fun barraFina(claro: Boolean) = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -1947,8 +1947,7 @@ open class ChatActivity : Activity() {
 
     /** Baja el archivo (una vez) a la memoria del celular. */
     private fun bajar(a: JSONObject): java.io.File {
-        val dir = java.io.File(cacheDir, "adjuntos").apply { mkdirs() }
-        val f = java.io.File(dir, a.optString("url"))
+        val f = Multimedia.archivo(this, "adjuntos", a.optString("url"))
         if (!f.exists()) f.writeBytes(Api.bytes("/archivos/" + a.optString("url")))
         return f
     }
@@ -2320,7 +2319,7 @@ class VideoActivity : Activity() {
         setContentView(raiz)
         val url = intent.getStringExtra("url") ?: return finish()
         enFondo({
-            val f = java.io.File(java.io.File(cacheDir, "adjuntos").apply { mkdirs() }, url)
+            val f = Multimedia.archivo(this, "adjuntos", url)
             if (intent.getBooleanExtra("unaVez", false)) unaVez = f   // 1️⃣ se borra del celular al cerrar
             if (!f.exists()) f.writeBytes(Api.bytes("/archivos/$url"))
             f

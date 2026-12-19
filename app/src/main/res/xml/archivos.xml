@@ -4,4 +4,6 @@
     <cache-path name="adjuntos" path="adjuntos/" />
     <cache-path name="notif" path="notif/" />
     <cache-path name="fotos" path="fotos/" />
+    <!-- 💾 Multimedia de los chats guardada en el celular (no se borra sola) -->
+    <files-path name="multimedia" path="multimedia/" />
 </paths>

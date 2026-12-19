@@ -186,8 +186,8 @@ async function revisarVersionApp() {
         // Se avisa también en la primera revisión (tras reiniciar el servidor): cada celular ignora lo que no sea más nuevo
         if (v <= versionApp) return;
         versionApp = v;
-        // Primero se copia el APK aquí (≈1 min); si falla, los celulares lo bajan de GitHub
-        try { await guardarApks(v); } catch (e) { console.log('APK en servidor:', e.message); }
+        // 📦 El APK ya no se copia en este servidor: los celulares lo bajan directo de GitHub (no gasta disco ni internet del VPS)
+        borrarApks();
         if (v !== versionApp) return;
         for (const [uid] of conexiones) avisar(uid, { tipo: 'actualizacion', version: v, servidor: apkEnServidor === v });
     } catch { }
@@ -1506,6 +1506,34 @@ function limpiarBorrados() {
     }
 }
 setInterval(() => { try { limpiarBorrados(); } catch (e) { console.error('Borrados:', e.message); } }, 3600000).unref();
+
+// 💾 Multimedia vieja: las fotos, videos, audios y documentos de los chats de más de 90 días se borran del servidor
+//    (el texto del mensaje se queda). Cada celular ya guardó su copia con la calidad original (Ajustes › Almacenamiento).
+//    No se tocan stickers, fotos de perfil o de grupo, estados ni canales. Se cambia con DIAS_MULTIMEDIA (0 = nunca).
+try { db.exec('ALTER TABLE mensajes ADD COLUMN medio_vencido INTEGER NOT NULL DEFAULT 0'); } catch { /* ya existía */ }
+const DIAS_MULTIMEDIA = process.env.DIAS_MULTIMEDIA !== undefined ? parseInt(process.env.DIAS_MULTIMEDIA, 10) || 0 : 90;
+function vencerMultimedia() {
+    if (DIAS_MULTIMEDIA <= 0) return 0;
+    const limite = ahora() - DIAS_MULTIMEDIA * DIA;
+    const filas = q(`SELECT id, foto, archivo FROM mensajes WHERE creado < ? AND medio_vencido = 0 AND COALESCE(sticker, 0) = 0
+        AND (foto IS NOT NULL OR archivo IS NOT NULL) ORDER BY id LIMIT 2000`).all(limite);
+    // ¿Lo sigue usando algo más? (otro mensaje más nuevo, un perfil, un grupo, un estado, un canal)
+    const fotoEnUso = (n) => q('SELECT 1 FROM mensajes WHERE foto = ? AND (creado >= ? OR COALESCE(sticker, 0) = 1) LIMIT 1').get(n, limite)
+        || q('SELECT 1 FROM usuarios WHERE foto = ? OR instantanea = ? LIMIT 1').get(n, n) || q('SELECT 1 FROM chats WHERE foto = ? LIMIT 1').get(n)
+        || q('SELECT 1 FROM estados WHERE foto = ? LIMIT 1').get(n) || q('SELECT 1 FROM instantaneas WHERE foto = ? LIMIT 1').get(n)
+        || q('SELECT 1 FROM borrados WHERE foto = ? LIMIT 1').get(n);
+    const archivoEnUso = (n) => q('SELECT 1 FROM mensajes WHERE archivo = ? AND creado >= ? LIMIT 1').get(n, limite)
+        || q('SELECT 1 FROM borrados WHERE archivo = ? LIMIT 1').get(n);
+    const enCanal = (n) => { try { return q('SELECT 1 FROM publicaciones WHERE url = ? LIMIT 1').get(n); } catch { return null; } };
+    for (const m of filas) {
+        if (m.foto && !fotoEnUso(m.foto) && !enCanal(m.foto)) borrarFoto(m.foto);
+        if (m.archivo && !archivoEnUso(m.archivo) && !enCanal(m.archivo)) fs.rm(path.join(ARCHIVOS, m.archivo), { force: true }, () => {});
+        q('UPDATE mensajes SET medio_vencido = 1 WHERE id = ?').run(m.id);
+    }
+    return filas.length;
+}
+setTimeout(() => { try { vencerMultimedia(); } catch (e) { console.error('Multimedia vieja:', e.message); } }, 60000).unref();
+setInterval(() => { try { vencerMultimedia(); } catch (e) { console.error('Multimedia vieja:', e.message); } }, 3600000).unref();
 ruta('GET', '/api/owner/borrado/(\\d+)', ({ yo, params }) => {
     soloOwner(yo);
     const b = q('SELECT b.*, u.nombre por FROM borrados b LEFT JOIN usuarios u ON u.id = b.borrado_por WHERE b.mensaje_id = ?').get(parseInt(params[1], 10) || 0);
@@ -2119,7 +2147,7 @@ const servidor = http.createServer(async (req, res) => {
                 if(!yo||!sinBloqueo(yo.id,perfil.id)||!contactoAutorizado(yo.id,perfil.id))return responder(res,403,{error:'Foto de perfil protegida'});
             }
             const archivo = path.join(FOTOS, foto[1]);
-            if (!fs.existsSync(archivo)) return responder(res, 404, { error: 'No existe' });
+            if (!fs.existsSync(archivo)) return responder(res, 404, { error: 'Esta foto ya no está en el servidor (tenía más de 90 días)' });
             res.writeHead(200, { 'Content-Type': foto[2] === 'png' ? 'image/png' : foto[2] === 'webp' ? 'image/webp' : 'image/jpeg', 'Cache-Control': perfil ? 'private, no-store' : 'public, max-age=31536000' });
             return fs.createReadStream(archivo).pipe(res);
         }
@@ -2127,7 +2155,7 @@ const servidor = http.createServer(async (req, res) => {
         const arch = url.pathname.match(/^\/archivos\/([A-Za-z0-9_-]+\.[a-z0-9]{1,8})$/);
         if (req.method === 'GET' && arch) {
             const archivo = path.join(ARCHIVOS, arch[1]);
-            if (!fs.existsSync(archivo)) return responder(res, 404, { error: 'No existe' });
+            if (!fs.existsSync(archivo)) return responder(res, 404, { error: 'Este archivo ya no está en el servidor (tenía más de 90 días)' });
             const fila = q('SELECT archivo_mime FROM mensajes WHERE archivo = ?').get(arch[1]);
             res.writeHead(200, { 'Content-Type': fila?.archivo_mime || 'application/octet-stream', 'Content-Length': fs.statSync(archivo).size, 'Cache-Control': 'public, max-age=31536000' });
             return fs.createReadStream(archivo).pipe(res);
@@ -2135,14 +2163,9 @@ const servidor = http.createServer(async (req, res) => {
         // 📦 APK de la última versión (con reanudación por partes)
         const apk = url.pathname.match(/^\/apk\/(\d+)\/(asunachat-[a-z0-9_-]+\.apk)$/);
         if (req.method === 'GET' && apk) {
-            const archivo = path.join(APKS, apk[1], apk[2]);
-            if (Number(apk[1]) !== apkEnServidor || !fs.existsSync(archivo)) return responder(res, 404, { error: 'No está en el servidor' });
-            const tam = fs.statSync(archivo).size;
-            const rango = /^bytes=(\d+)-$/.exec(req.headers.range || '');
-            const desde = rango ? Math.min(Number(rango[1]), tam) : 0;
-            res.writeHead(rango ? 206 : 200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': tam - desde, 'Accept-Ranges': 'bytes',
-                ...(rango ? { 'Content-Range': `bytes ${desde}-${tam - 1}/${tam}` } : {}), 'Cache-Control': 'no-store' });
-            return fs.createReadStream(archivo, { start: desde }).pipe(res);
+            // Ya no se guarda aquí: se manda a GitHub (mismo archivo, misma versión)
+            res.writeHead(302, { Location: GH_APK + apk[2] + '?v=' + apk[1], 'Cache-Control': 'no-store' });
+            return res.end();
         }
         const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || url.searchParams.get('token') || '';
         // 📲 Invitar: página pública con botón para descargar la app
@@ -2220,7 +2243,7 @@ if (require.main === module) {
     const apagar = () => { servidor.close(); try { db.close(); } catch {} process.exit(0); };
     process.on('SIGTERM', apagar); process.on('SIGINT', apagar);
 }
-module.exports = { servidor };
+module.exports = { servidor, vencerMultimedia };
 
 // 🛡️ Estabilidad: un error raro se anota y el servidor sigue vivo (no se cae para todos)
 process.on('uncaughtException', e => console.error('⚠️ Error sin atrapar:', e));

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 💾 La multimedia de los chats no entra en la copia de Google (pesa mucho y pasaría el límite de 25 MB) -->
+<full-backup-content>
+    <exclude domain="file" path="multimedia/" />
+</full-backup-content>

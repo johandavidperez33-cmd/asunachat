@@ -199,7 +199,12 @@ object Api {
     fun bytes(ruta: String): ByteArray {
         if (esLocal) return ServidorLocal.foto(ruta)
         val con = abrir(ruta, "GET")
-        try { return con.inputStream.use { it.readBytes() } } finally { con.disconnect() }
+        try {
+            // Si ya no está (p. ej. multimedia de más de 90 días), se muestra el motivo que manda el servidor
+            if (con.responseCode !in 200..299) throw Error(con.responseCode,
+                try { JSONObject(con.errorStream?.bufferedReader()?.use { it.readText() } ?: "{}").optString("error") } catch (_: Exception) { "" }.ifEmpty { "No se pudo descargar" })
+            return con.inputStream.use { it.readBytes() }
+        } finally { con.disconnect() }
     }
 
     /** Lector de eventos en tiempo real (devuelve líneas "data: …"). */
