@@ -266,6 +266,12 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     assert.ok((await marcas()).leidoPorTodos < mio.id, 'todavía no leído');
     falso.ev.emit('messages.update', [{ key: { remoteJid: '777@lid', id: waId, fromMe: true }, update: { status: 4 } }]);
     assert.equal((await marcas()).leidoPorTodos, mio.id, '✓✓ azul: lo leyó (aunque llegue con lid)');
+    // Recibo con un @lid que todavía no se conoce: se encuentra por el id del mensaje
+    const yaIban3 = enviados.length;
+    const mio2 = (await pedir('POST', `chats/${mary[0].id}/mensajes`, owner, { texto: 'otra' })).mensaje;
+    for (let i = 0; i < 100 && enviados.length === yaIban3; i++) await pausa(50);
+    falso.ev.emit('messages.update', [{ key: { remoteJid: '999888777@lid', id: enviados.at(-1).o.messageId, fromMe: true }, update: { status: 4 } }]);
+    assert.equal((await marcas()).leidoPorTodos, mio2.id, '✓✓ azul aunque el lid no se conozca');
 
     // 1️⃣ Foto de una vez: sale así a WhatsApp y llega así de WhatsApp
     const yaIban2 = enviados.length;
