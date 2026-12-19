@@ -257,6 +257,14 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     // 💬 Los chats propios de AsunaChat siguen igual (y no pasan por WhatsApp)
     const antes = enviados.length;
     const g = await pedir('POST', 'grupos', otro, { nombre: 'Amigos' });
-    await pedir('POST', `chats/${g.chat.id}/mensajes`, otro, { texto: 'hola amigos' });
+    const hola = (await pedir('POST', `chats/${g.chat.id}/mensajes`, otro, { texto: 'hola amigos' })).mensaje;
     assert.equal(enviados.length, antes);
+
+    // 🛡️ Mensaje eliminado en AsunaChat: solo el owner puede ver qué decía
+    await pedir('POST', `mensajes/${hola.id}/borrar`, otro, {});
+    await pedir('GET', `owner/borrado/${hola.id}`, otro, undefined, 403);
+    assert.equal((await pedir('GET', `owner/borrado/${hola.id}`, owner)).texto, 'hola amigos');
+    // Los de WhatsApp no se guardan
+    const deWa = (await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.find(m => m.de?.id === owner.id || m.texto === 'hola bb dime');
+    if (deWa) await pedir('GET', `owner/borrado/${deWa.id}`, owner, undefined, 404);
 });

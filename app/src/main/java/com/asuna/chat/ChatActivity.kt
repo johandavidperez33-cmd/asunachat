@@ -640,7 +640,10 @@ open class ChatActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(context, 4) }
             })
         }
-        if (m.optBoolean("borrado")) caja.addView(Ui.texto(this, "🚫 Mensaje eliminado", 15f, if (mio) 0xFF6E6E6E.toInt() else Ui.GRIS))
+        if (m.optBoolean("borrado")) caja.addView(Ui.texto(this, "🚫 Mensaje eliminado", 15f, if (mio) 0xFF6E6E6E.toInt() else Ui.GRIS).apply {
+            // 🛡️ Owner: puede ver qué decía (30 días, solo chats de AsunaChat), por si hay reportes
+            if (Api.yo.optBoolean("creador")) { append("  · 👁 Ver"); setOnClickListener { verBorrado(m.optInt("id")) } }
+        })
         else {
             val foto = m.optString("foto").takeIf { !m.isNull("foto") && it.isNotEmpty() }
             if (foto != null && m.optBoolean("sticker")) {
@@ -1172,6 +1175,25 @@ open class ChatActivity : Activity() {
         respondeA = m?.optInt("id") ?: 0
         barraResp.visibility = if (m == null) View.GONE else View.VISIBLE
         if (m != null) { textoResp.text = "↩️ " + (m.optJSONObject("de")?.optString("nombre") ?: "") + ": " + MainActivity.resumen(m); campo.requestFocus() }
+    }
+
+    /** 🛡️ Owner: lo que decía un mensaje eliminado (lo guarda el servidor 30 días). */
+    private fun verBorrado(id: Int) {
+        enFondo({ Api.get("/api/owner/borrado/$id") }) { b ->
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 18), Ui.dp(context, 6), Ui.dp(context, 18), Ui.dp(context, 6)) }
+            b.optString("foto").takeIf { !b.isNull("foto") && it.isNotEmpty() }?.let { f ->
+                col.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; Imagenes.cargar(f, 1200) { bm -> if (bm != null) setImageBitmap(bm) }
+                    setOnClickListener { startActivity(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", f).putExtra("unaVez", true)) } },
+                    LinearLayout.LayoutParams(-1, Ui.dp(this, 240)))
+            }
+            b.optJSONObject("archivo")?.let { a -> col.addView(Ui.texto(this, "📎 " + a.optString("nombre") + "  · tocar para abrir", 14f, Ui.TEXTO).apply {
+                setPadding(0, Ui.dp(context, 8), 0, 0)
+                setOnClickListener { if (a.optString("tipo") == "video") startActivity(Intent(this@ChatActivity, VideoActivity::class.java).putExtra("url", a.optString("url")).putExtra("unaVez", true))
+                    else Ui.aviso(this@ChatActivity, a.optString("nombre")) } }) }
+            if (b.optString("texto").isNotEmpty()) col.addView(Ui.texto(this, b.optString("texto"), 15f, Ui.TEXTO).apply { setTextIsSelectable(true); setPadding(0, Ui.dp(context, 8), 0, 0) })
+            Ui.dialogo(this, "🛡️ Mensaje eliminado", col, null, "Cerrar",
+                subtitulo = "Lo borró " + b.optString("borradoPor").ifEmpty { "alguien" } + " · " + Ui.hora12(b.optLong("borradoEn")) + " · solo tú lo ves")
+        }
     }
 
     private fun enviar(texto: String, foto: String?, archivo: Adjunto? = null, veces: Int = 0) {
