@@ -39,8 +39,7 @@ object AudioGlobal {
         val m = MediaPlayer()
         m.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
             .setContentType(if (voz) android.media.AudioAttributes.CONTENT_TYPE_SPEECH else android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
-        m.setDataSource(archivo.absolutePath)
-        m.prepare()
+        try { m.setDataSource(archivo.absolutePath); m.prepare() } catch (e: Exception) { m.release(); throw e }
         mp = m; this.clave = clave; this.chatId = chatId; this.titulo = titulo; this.foto = foto; this.voz = voz; this.alTerminar = alTerminar
         m.setOnCompletionListener { if (mp === m) terminar() }
         m.setOnErrorListener { _, _, _ -> if (mp === m) terminar(); true }

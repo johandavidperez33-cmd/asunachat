@@ -27,6 +27,14 @@ echo "📱 Paquete de WhatsApp…"
 command -v npm >/dev/null || apt-get install -y -qq npm >/dev/null
 (cd /opt/asunachat/servidor && npm install --omit=dev --no-audit --no-fund --loglevel=error) || echo "⚠️  No se pudo instalar WhatsApp vinculado (lo demás funciona igual)"
 
+# 💾 Memoria de reserva (swap de 1 GB) si el VPS no tiene: evita que un pico de RAM tumbe el servidor
+if ! swapon --show 2>/dev/null | grep -q . && [ ! -f /swapfile ]; then
+  echo "💾 Creando swap de 1 GB…"
+  { fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile \
+    && echo '/swapfile none swap sw 0 0' >> /etc/fstab && sysctl -q vm.swappiness=10 \
+    && echo 'vm.swappiness=10' > /etc/sysctl.d/99-asunachat.conf; } || { echo "⚠️  No se pudo crear la swap (sigue sin ella)"; swapoff /swapfile 2>/dev/null; rm -f /swapfile; }
+fi
+
 cat > /etc/systemd/system/asunachat.service <<UNIDAD
 [Unit]
 Description=AsunaChat
@@ -41,7 +49,8 @@ Environment=MALLOC_ARENA_MAX=2
 EnvironmentFile=-/etc/asunachat.env
 Restart=always
 RestartSec=3
-MemoryMax=400M
+# 🧠 Hasta 1,2 GB de los 2 GB del VPS (con 400 MB se reiniciaba con varias subidas a la vez y todos se desconectaban)
+MemoryMax=1200M
 [Install]
 WantedBy=multi-user.target
 UNIDAD
