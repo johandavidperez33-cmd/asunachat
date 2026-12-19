@@ -78,12 +78,8 @@ class PerfilActivity : Activity() {
         col.addView(chats); Ui.margen(chats,this,arriba=16)
         fun medir()=enFondo({ Multimedia.tamano(applicationContext) }) { b -> chats.text="Multimedia de los chats · "+android.text.format.Formatter.formatFileSize(this,b) }
         medir()
-        col.addView(Ui.texto(this,"Se guarda en tu celular con la calidad original. El servidor la borra a los 90 días: si la borras aquí y ya pasó ese tiempo, no se puede volver a bajar.",12f,Ui.GRIS))
-        col.addView(Ui.boton(this,"Borrar multimedia de los chats",false) {
-            Ui.confirmar(this,"Borrar multimedia","Se borran del celular las fotos, videos, audios y documentos de los chats. Los mensajes se quedan.","Borrar") {
-                enFondo({ Multimedia.borrar(applicationContext) }) { medir(); Ui.aviso(this,"Multimedia borrada") }
-            }
-        })
+        col.addView(Ui.texto(this,"Se guarda oculta en tu celular (no sale en la galería) con la calidad original. El servidor la borra a los 90 días: si la borras aquí y ya pasó ese tiempo, no se puede volver a bajar.",12f,Ui.GRIS))
+        col.addView(Ui.boton(this,"🧹 Limpiar archivos basura",true) { limpiarBasura { medir(); cache(false) } })
         }
         if (categoria == "MI CUENTA") {
         seccion("MI CUENTA")
@@ -220,6 +216,30 @@ class PerfilActivity : Activity() {
     }
 
     /** Tarjeta moderna: ícono en cuadro blanco, título, texto gris y flecha. */
+    /** 🧹 Elegir qué limpiar (con lo que ocupa cada cosa) y de qué antigüedad. Los mensajes no se tocan. */
+    private fun limpiarBasura(listo: () -> Unit) = enFondo({ Multimedia.resumen(applicationContext) }) { tam ->
+        val claves = Multimedia.GRUPOS.keys.toList()
+        val elegidos = BooleanArray(claves.size) { claves[it] == "temporales" }
+        val nombres = claves.map { "${Multimedia.GRUPOS[it]} · ${android.text.format.Formatter.formatFileSize(this, tam[it] ?: 0)}" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("🧹 Limpiar archivos basura")
+            .setMultiChoiceItems(nombres, elegidos) { _, i, si -> elegidos[i] = si }
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Siguiente") { _, _ ->
+                val grupos = claves.filterIndexed { i, _ -> elegidos[i] }.toSet()
+                if (grupos.isEmpty()) return@setPositiveButton
+                val edades = arrayOf("Todo" to 0, "Lo de más de 30 días" to 30, "Lo de más de 90 días" to 90)
+                var dias = 0
+                AlertDialog.Builder(this).setTitle("¿Qué tan viejo?")
+                    .setSingleChoiceItems(edades.map { it.first }.toTypedArray(), 0) { _, i -> dias = edades[i].second }
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Limpiar") { _, _ ->
+                        enFondo({ Multimedia.limpiar(applicationContext, grupos, dias) }) { b ->
+                            Ui.aviso(this, "🧹 Se liberaron " + android.text.format.Formatter.formatFileSize(this, b)); listo()
+                        }
+                    }.show()
+            }.show()
+    }
+
     private fun tarjeta(icono: Int, titulo: String, sub: String, accion: () -> Unit) = Ui.fila(this).apply {
         gravity = android.view.Gravity.CENTER_VERTICAL; isClickable = true
         background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF),
