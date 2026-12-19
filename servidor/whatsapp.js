@@ -70,6 +70,11 @@ CREATE TABLE IF NOT EXISTS wa_ids (
 CREATE INDEX IF NOT EXISTS idx_wa_ids_mensaje ON wa_ids(mensaje_id);
 CREATE TABLE IF NOT EXISTS wa_contactos (jid TEXT PRIMARY KEY, nombre TEXT, numero TEXT);
 CREATE TABLE IF NOT EXISTS wa_ajustes (clave TEXT PRIMARY KEY, valor TEXT);`);
+    // Los que quedaron con nombre "." o "!" pasan a verse con su número
+    for (const u of q('SELECT id, nombre, wa_jid FROM usuarios WHERE wa_jid IS NOT NULL').all()) {
+        const n = nombreLegible(u.nombre, u.wa_jid);
+        if (n !== u.nombre) q('UPDATE usuarios SET nombre = ? WHERE id = ?').run(n.slice(0, 60), u.id);
+    }
     // Si ya estaba vinculado, se vuelve a conectar solo al arrancar el servidor
     if (fs.existsSync(path.join(carpeta(), 'creds.json'))) conectar().catch(e => console.log('[WhatsApp] No se pudo conectar:', e.message));
 }
@@ -267,9 +272,18 @@ function nombrarMenciones(texto) {
     return { texto: nuevo, etiquetas };
 }
 
+// 👤 Hay quien se pone de nombre solo "." o "!": así no se sabría quién escribe.
+// Como WhatsApp: se muestra su número (y el nombre que se puso al lado, con ~).
+function nombreLegible(nombre, jid) {
+    const n = String(nombre || '').trim();
+    if (/[^\s\p{P}]/u.test(n)) return n;
+    const num = numeroDe(lidANumero.get(normal(jid)) || jid);
+    return (num ? '+' + num : 'Contacto de WhatsApp') + (n ? ' ~' + n : '');
+}
 function persona(jid, nombre) {
     // El nombre con que lo tienes guardado en tu agenda gana al que la persona se puso en WhatsApp
     nombre = q('SELECT nombre FROM wa_contactos WHERE jid = ? AND nombre IS NOT NULL').get(jid)?.nombre || nombre;
+    if (nombre !== undefined && nombre !== null) nombre = nombreLegible(nombre, jid);
     const u = q('SELECT id, nombre FROM usuarios WHERE wa_jid = ?').get(jid);
     const num = numeroDe(jid);
     if (u) {
@@ -948,6 +962,7 @@ function rutas(ruta, soloOwner) {
 }
 
 module.exports = {
+    nombreLegible,
     mencionesSalientes,
     iniciar, rutas, subirEstado, audioLlamada, antesDeEnviar, reenviar, leido, reaccion, borrado, editado, presenciaOwner, suscribir, escribiendo, esDeWhatsApp, nombrarMenciones,
     _pruebas: { cambiarCarga: (f) => { cargar = f; baileys = null; }, cambiarMedia: (f) => { bajarMedia = f; }, sinPausas: () => { PAUSA_CONSULTAS = 0; }, cambiarVoip: (f) => { cargarVoip = f; voip = null; }, estado: () => estado },
