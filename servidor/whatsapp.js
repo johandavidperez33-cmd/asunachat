@@ -27,12 +27,35 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 
+// ---------- 🧩 Compartido por todas las sesiones ----------
+const MAX_MEDIA = 50 * 1024 * 1024;
+const espera = (ms) => new Promise(r => setTimeout(r, ms));
+const silencio = { level: 'silent', child() { return this; }, trace() { }, debug() { }, info() { }, warn() { }, error() { }, fatal() { } };
+/** Carga Baileys sin romper el servidor si no está instalado. Se puede cambiar en las pruebas. */
+let cargar = async () => {
+    const m = await import('baileys');
+    return { ...m, makeWASocket: m.makeWASocket || m.default };
+};
+/** Bajar el archivo de un mensaje de WhatsApp (se puede cambiar en las pruebas). */
+let bajarMediaF = (m, b, s) => b.downloadMediaMessage(m, 'buffer', {}, { logger: silencio, reuploadRequest: s?.updateMediaMessage });
+let PAUSA_CONSULTAS = 3000;
+let voip = null, cargarVoip = () => import('baileys-voip');
+
+// ==========================================
+// 👥 Una "sesión" = un WhatsApp vinculado. D = 0 es la del Owner (la de siempre, con sus tablas y su carpeta de
+// siempre: wa_ids, wa_contactos, wa_ajustes, datos/whatsapp/sesion). D = id de una cuenta de prueba que el Owner
+// permitió: tablas propias (wa_ids_u<D>…), carpeta propia (datos/whatsapp/u<D>/sesion) y sus personas/chats de
+// WhatsApp marcados con usuarios.wa_dueno / chats.wa_dueno = D. Nada de una sesión toca las de las otras.
+// (El cuerpo de la sesión no va sangrado a propósito: es el mismo código de antes, así se lee y se une fácil.)
+// ==========================================
+function crearSesion(D = 0) {
 let ctx = null;              // lo que presta servidor.js (ver iniciar)
 let baileys = null;          // el paquete, cargado al primer uso
 let sock = null;
 let generacion = 0;          // cada socket nuevo tiene su número: los eventos de uno viejo se ignoran
 let estado = 'sin_vincular'; // sin_vincular · esperando_codigo · conectando · conectado · desconectado
 let numeroPropio = null;
+let numeroPedido = null;     // el número al que se le pidió código (para no vincular el mismo en dos sesiones)
 let codigoActual = null;
 let venceCodigo = 0;
 let esperaReconexion = 2000;
@@ -42,28 +65,39 @@ const pedidosCodigo = [];   // 🛡️ horas de los últimos códigos pedidos (m
 let temporizador = null;
 const envios = [];           // horas de los últimos envíos (freno de 20 por minuto)
 const POR_MINUTO = 20;
-const MAX_MEDIA = 50 * 1024 * 1024;
-const carpeta = () => path.join(ctx.DATOS, 'whatsapp', 'sesion');
-const q = (sql) => ctx.db.prepare(sql);
-const espera = (ms) => new Promise(r => setTimeout(r, ms));
-const silencio = { level: 'silent', child() { return this; }, trace() { }, debug() { }, info() { }, warn() { }, error() { }, fatal() { } };
-
-/** Carga Baileys sin romper el servidor si no está instalado. Se puede cambiar en las pruebas. */
-let cargar = async () => {
-    const m = await import('baileys');
-    return { ...m, makeWASocket: m.makeWASocket || m.default };
-};
-/** Bajar el archivo de un mensaje de WhatsApp (se puede cambiar en las pruebas). */
-let bajarMedia = (m) => baileys.downloadMediaMessage(m, 'buffer', {}, { logger: silencio, reuploadRequest: sock?.updateMediaMessage });
+const carpeta = () => (D ? path.join(ctx.DATOS, 'whatsapp', 'u' + D, 'sesion') : path.join(ctx.DATOS, 'whatsapp', 'sesion'));
+// 🧱 Cuenta de prueba: las mismas consultas, pero sobre SUS tablas (wa_ids_u<D>…). La del Owner no cambia nada.
+const q = D ? (sql) => ctx.db.prepare(sql.replace(/\bwa_(ids|contactos|ajustes)\b/g, `wa_$1_u${D}`)) : (sql) => ctx.db.prepare(sql);
+// 👤 Personas y chats de WhatsApp de ESTA sesión (los del Owner tienen wa_dueno vacío)
+const SU = `IFNULL(wa_dueno, 0) = ${D}`, SC = `IFNULL(c.wa_dueno, 0) = ${D}`, DUENO = D || null;
+const DONDE = D ? 'Ajustes › Vincular WhatsApp' : 'el panel 👑 › Mi WhatsApp';
+const bajarMedia = (m) => bajarMediaF(m, baileys, sock);
 
 function iniciar(c) {
-    ctx = c;
-    for (const [tabla, col] of [['usuarios', 'wa_jid TEXT'], ['chats', 'wa_jid TEXT']]) {
+    ctx = D ? { ...c, idDueno: () => D } : c;
+    if (D) {   // 🧪 cuenta de prueba: sus propias tablas (vacías al empezar); las del Owner ni se miran
+        const T = (n) => `wa_${n}_u${D}`;
+        ctx.db.exec(`
+CREATE TABLE IF NOT EXISTS ${T('ids')} (
+  jid TEXT NOT NULL, wa_id TEXT NOT NULL, mensaje_id INTEGER, clave TEXT, texto TEXT,
+  yo INTEGER NOT NULL DEFAULT 0, leido INTEGER NOT NULL DEFAULT 0, envio TEXT, PRIMARY KEY (jid, wa_id));
+CREATE INDEX IF NOT EXISTS idx_${T('ids')}_mensaje ON ${T('ids')}(mensaje_id);
+CREATE TABLE IF NOT EXISTS ${T('contactos')} (jid TEXT PRIMARY KEY, nombre TEXT, numero TEXT);
+CREATE TABLE IF NOT EXISTS ${T('ajustes')} (clave TEXT PRIMARY KEY, valor TEXT);`);
+        q("UPDATE wa_ids SET envio = 'error' WHERE envio = 'enviando'").run();
+        if (fs.existsSync(path.join(carpeta(), 'creds.json'))) conectar().catch(e => console.log(`[WhatsApp u${D}] No se pudo conectar:`, e.message));
+        return;
+    }
+    // 👥 wa_dueno: de qué cuenta es cada persona/chat de WhatsApp (vacío = del Owner, como siempre).
+    //    wa_vincular: el Owner le dio permiso a esa cuenta para vincular su propio WhatsApp.
+    for (const [tabla, col] of [['usuarios', 'wa_jid TEXT'], ['chats', 'wa_jid TEXT'], ['usuarios', 'wa_dueno INTEGER'], ['chats', 'wa_dueno INTEGER'], ['usuarios', 'wa_vincular INTEGER NOT NULL DEFAULT 0']]) {
         try { ctx.db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
     }
     ctx.db.exec(`
-CREATE UNIQUE INDEX IF NOT EXISTS usuarios_wa ON usuarios(wa_jid) WHERE wa_jid IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS chats_wa ON chats(wa_jid) WHERE wa_jid IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS usuarios_wa_d ON usuarios(wa_jid, IFNULL(wa_dueno, 0)) WHERE wa_jid IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS chats_wa_d ON chats(wa_jid, IFNULL(wa_dueno, 0)) WHERE wa_jid IS NOT NULL;
+DROP INDEX IF EXISTS usuarios_wa;
+DROP INDEX IF EXISTS chats_wa;
 CREATE TABLE IF NOT EXISTS wa_ids (
   jid TEXT NOT NULL, wa_id TEXT NOT NULL, mensaje_id INTEGER, clave TEXT, texto TEXT,
   yo INTEGER NOT NULL DEFAULT 0, leido INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (jid, wa_id));
@@ -75,7 +109,7 @@ CREATE TABLE IF NOT EXISTS wa_ajustes (clave TEXT PRIMARY KEY, valor TEXT);`);
     // Si el servidor se reinició a mitad de un envío, ese mensaje queda con ⚠️ para reintentarlo
     q("UPDATE wa_ids SET envio = 'error' WHERE envio = 'enviando'").run();
     // Los que quedaron con nombre "." o "!" pasan a verse con su número
-    for (const u of q('SELECT id, nombre, wa_jid FROM usuarios WHERE wa_jid IS NOT NULL').all()) {
+    for (const u of q(`SELECT id, nombre, wa_jid FROM usuarios WHERE wa_jid IS NOT NULL AND ${SU}`).all()) {
         const n = nombreLegible(u.nombre, u.wa_jid);
         if (n !== u.nombre) q('UPDATE usuarios SET nombre = ? WHERE id = ?').run(n.slice(0, 60), u.id);
     }
@@ -143,7 +177,7 @@ async function conectar(numeroParaCodigo = null) {
             if (motivo === DisconnectReason.loggedOut || (!vinculado && motivo !== DisconnectReason.restartRequired)) {
                 // Cerraron la sesión desde el celular, o venció el código sin vincular
                 borrarSesion();
-                estado = 'sin_vincular'; codigoActual = null;
+                estado = 'sin_vincular'; codigoActual = null; numeroPedido = null;
                 avisarOwner({ tipo: 'whatsapp_estado', estado });
                 return;
             }
@@ -213,8 +247,8 @@ function aprenderLid(lid0, pn0) {
     if (!lid.endsWith('@lid') || !pn.endsWith('@s.whatsapp.net') || lidANumero.get(lid) === pn) return;
     lidANumero.set(lid, pn);
     const dueno = ctx.idDueno();
-    const uL = q('SELECT id FROM usuarios WHERE wa_jid = ?').get(lid), uP = q('SELECT id FROM usuarios WHERE wa_jid = ?').get(pn);
-    const cL = q('SELECT id FROM chats WHERE wa_jid = ?').get(lid), cP = q('SELECT id FROM chats WHERE wa_jid = ?').get(pn);
+    const uL = q(`SELECT id FROM usuarios WHERE wa_jid = ? AND ${SU}`).get(lid), uP = q(`SELECT id FROM usuarios WHERE wa_jid = ? AND ${SU}`).get(pn);
+    const cL = q(`SELECT id FROM chats WHERE wa_jid = ? AND ${SU}`).get(lid), cP = q(`SELECT id FROM chats WHERE wa_jid = ? AND ${SU}`).get(pn);
     if (!uL && !cL) return;
     const destinoU = uP?.id || uL?.id;
     // 💬 Chats: el del lid se pasa al del número (o se queda con el número si era el único)
@@ -247,13 +281,13 @@ function nombreDeMencion(num) {
     if (yo.includes(num)) { const d = ctx.idDueno(); const n = d && q('SELECT nombre FROM usuarios WHERE id = ?').get(d)?.nombre; if (n) return n; }
     for (const j of [pn, lid]) {
         const n = q('SELECT nombre FROM wa_contactos WHERE jid = ? AND nombre IS NOT NULL').get(j)?.nombre
-            || q('SELECT nombre FROM usuarios WHERE wa_jid = ?').get(j)?.nombre;
+            || q(`SELECT nombre FROM usuarios WHERE wa_jid = ? AND ${SU}`).get(j)?.nombre;
         if (n) return n;
     }
     return lidANumero.has(lid) ? '+' + numeroDe(pn) : null;   // sin nombre guardado: su número (si se sabe)
 }
 // Usuario de AsunaChat de una persona de WhatsApp ("wa5213318591888") -> su fila
-const deUsuarioWa = (usuario) => q('SELECT nombre, wa_jid FROM usuarios WHERE usuario = ? AND wa_jid IS NOT NULL').get(String(usuario).toLowerCase());
+const deUsuarioWa = (usuario) => q(`SELECT nombre, wa_jid FROM usuarios WHERE usuario = ? AND wa_jid IS NOT NULL AND ${SU}`).get(String(usuario).toLowerCase());
 // ✉️ Al mandar a WhatsApp: "@wa5213318591888" se vuelve una mención real ("@5213318591888" + su JID)
 function mencionesSalientes(texto) {
     const mentions = [];
@@ -291,7 +325,7 @@ function persona(jid, nombre) {
     // El nombre con que lo tienes guardado en tu agenda gana al que la persona se puso en WhatsApp
     nombre = q('SELECT nombre FROM wa_contactos WHERE jid = ? AND nombre IS NOT NULL').get(jid)?.nombre || nombre;
     if (nombre !== undefined && nombre !== null) nombre = nombreLegible(nombre, jid);
-    const u = q('SELECT id, nombre, foto FROM usuarios WHERE wa_jid = ?').get(jid);
+    const u = q(`SELECT id, nombre, foto FROM usuarios WHERE wa_jid = ? AND ${SU}`).get(jid);
     const num = numeroDe(jid);
     if (u) {
         if (nombre && nombre !== u.nombre) q('UPDATE usuarios SET nombre = ? WHERE id = ?').run(String(nombre).slice(0, 60), u.id);
@@ -300,25 +334,25 @@ function persona(jid, nombre) {
     }
     let usuario = 'wa' + (num || crypto.createHash('sha1').update(jid).digest('hex').slice(0, 14));
     while (q('SELECT 1 FROM usuarios WHERE usuario = ?').get(usuario)) usuario = usuario.slice(0, 16) + crypto.randomInt(1000, 9999);
-    const r = q('INSERT INTO usuarios (usuario, nombre, clave, creado, wa_jid) VALUES (?,?,?,?,?)')
-        .run(usuario, String(nombre || (num ? '+' + num : 'WhatsApp')).slice(0, 60), ctx.cifrarClave(crypto.randomBytes(24).toString('hex')), Date.now(), jid);
+    const r = q('INSERT INTO usuarios (usuario, nombre, clave, creado, wa_jid, wa_dueno) VALUES (?,?,?,?,?,?)')
+        .run(usuario, String(nombre || (num ? '+' + num : 'WhatsApp')).slice(0, 60), ctx.cifrarClave(crypto.randomBytes(24).toString('hex')), Date.now(), jid, DUENO);
     fotoDePerfil(jid, (foto) => q('UPDATE usuarios SET foto = ? WHERE id = ?').run(foto, r.lastInsertRowid));
     return Number(r.lastInsertRowid);
 }
 
 /** El chat de AsunaChat de un chat de WhatsApp (se crea la primera vez). */
 function chatDe(jid, otroId) {
-    const c = q('SELECT * FROM chats WHERE wa_jid = ?').get(jid);
+    const c = q(`SELECT * FROM chats WHERE wa_jid = ? AND ${SU}`).get(jid);
     if (c) return c;
     const dueno = ctx.idDueno(), ahora = Date.now();
     let id;
     if (esGrupo(jid)) {
-        id = q("INSERT INTO chats (tipo, nombre, creado_por, creado, wa_jid) VALUES ('grupo', ?, ?, ?, ?)").run('Grupo de WhatsApp', dueno, ahora, jid).lastInsertRowid;
+        id = q("INSERT INTO chats (tipo, nombre, creado_por, creado, wa_jid, wa_dueno) VALUES ('grupo', ?, ?, ?, ?, ?)").run('Grupo de WhatsApp', dueno, ahora, jid, DUENO).lastInsertRowid;
         q("INSERT INTO miembros (chat_id, usuario_id, rol, unido) VALUES (?, ?, 'admin', ?)").run(id, dueno, ahora);
         datosDelGrupo(jid, id);
     } else {
         const clave = [dueno, otroId].sort((a, b) => a - b).join('-');
-        id = q("INSERT INTO chats (tipo, clave_privado, creado_por, creado, wa_jid) VALUES ('privado', ?, ?, ?, ?)").run(clave, dueno, ahora, jid).lastInsertRowid;
+        id = q("INSERT INTO chats (tipo, clave_privado, creado_por, creado, wa_jid, wa_dueno) VALUES ('privado', ?, ?, ?, ?, ?)").run(clave, dueno, ahora, jid, DUENO).lastInsertRowid;
         for (const uid of [dueno, otroId]) q('INSERT INTO miembros (chat_id, usuario_id, unido) VALUES (?,?,?)').run(id, uid, ahora);
     }
     ctx.avisar(dueno, { tipo: 'chat', chat: Number(id) });
@@ -337,7 +371,6 @@ async function datosDelGrupoAhora(jid, chatId) {
 
 // 🛡️ Consultas a WhatsApp (fotos de perfil, nombre de grupos) de a una y con pausa de 3 s: nunca muchas juntas
 let filaConsultas = Promise.resolve();
-let PAUSA_CONSULTAS = 3000;
 const enFila = (f) => (filaConsultas = filaConsultas.then(async () => { try { await f(); } catch { } await espera(PAUSA_CONSULTAS); }));
 
 function fotoDePerfil(jid, poner) { enFila(() => fotoDePerfilAhora(jid, poner)); }
@@ -467,7 +500,7 @@ async function alLlegar(m) {
 // al instante, deja la llamada en el chat (entrante, perdida o rechazada) y la puedes rechazar desde la app.
 const llamadas = new Map();   // id → { chatId, de, video, contestada }
 function alLlamar(c) {
-    if (c.isGroup) return;
+    if (D || c.isGroup) return;   // (las cuentas de prueba no reciben llamadas en AsunaChat: suenan en su celular)
     const jid = conNumero(c.from, c.callerPn);
     if (!esPersona(jid)) return;
     if (c.status === 'offer') {
@@ -500,11 +533,12 @@ function alLlamar(c) {
 // 📹 El video también, pero ya comprimido (H.264 que hace el celular): el servidor solo lo pasa de un
 // lado a otro, sin decodificar ni recodificar nada, así casi no gasta CPU ni RAM del VPS.
 // Cuadros por /api/wa-video/<id>: [largo 4 bytes][giro 0-3 (cuartos de vuelta)][1 = clave][H.264 Annex-B].
-let voip = null, calls = null, cargarVoip = () => import('baileys-voip');
+let calls = null;
 const ofertas = new Map();   // id → llamada que suena (para contestar)
 const enCurso = new Map();   // id → { call, mic, oyentes, chatId, inicio }
 async function prepararLlamadas(s, gen) {
     calls = null;
+    if (D) return;   // 📞 llamadas solo en la sesión del Owner (menos CPU/RAM en el VPS)
     try { voip = voip || await cargarVoip(); } catch { return; }
     if (gen !== generacion) return;
     try { calls = voip.createCallManager(s); } catch (e) { console.log('[WhatsApp] Llamadas no disponibles:', e.message); return; }
@@ -649,7 +683,7 @@ async function rechazarLlamada(id) {
 
 // ---------- 📸 Mis estados también en WhatsApp ----------
 // (prendido siempre, salvo que el owner lo apague en Mi WhatsApp)
-const estadosAWhatsApp = () => q("SELECT valor FROM wa_ajustes WHERE clave = 'estados'").get()?.valor !== '0';
+const estadosAWhatsApp = () => !D && q("SELECT valor FROM wa_ajustes WHERE clave = 'estados'").get()?.valor !== '0';   // (cuentas de prueba: nunca)
 let ultimoEstado = 0;
 /** El owner subió un estado en AsunaChat: si lo pidió, sale también como estado de WhatsApp (lo ven tus contactos). */
 async function subirEstado(e) {
@@ -658,7 +692,7 @@ async function subirEstado(e) {
     ultimoEstado = Date.now();
     // Quién lo ve: tus contactos de la agenda (y si no hay, la gente de tus chats privados)
     let lista = q("SELECT jid FROM wa_contactos WHERE jid LIKE '%@s.whatsapp.net' AND nombre IS NOT NULL").all().map(r => r.jid);
-    if (!lista.length) lista = q("SELECT wa_jid jid FROM chats WHERE wa_jid LIKE '%@s.whatsapp.net'").all().map(r => r.jid);
+    if (!lista.length) lista = q(`SELECT wa_jid jid FROM chats WHERE wa_jid LIKE '%@s.whatsapp.net' AND ${SU}`).all().map(r => r.jid);
     if (!lista.length) return;
     if (sock.user?.id) lista.push(normal(sock.user.id));   // (para que también te salga a ti en tu celular)
     const texto = e.texto || '';
@@ -680,7 +714,7 @@ function alRecibo(key, quienJid, nivel) {
         const f = q('SELECT jid, mensaje_id FROM wa_ids WHERE wa_id = ? AND yo = 1 AND mensaje_id IS NOT NULL').get(String(key.id));
         if (f) { jid = f.jid; mid = f.mensaje_id; }
     }
-    const chat = mid && q('SELECT id FROM chats WHERE wa_jid = ?').get(jid);
+    const chat = mid && q(`SELECT id FROM chats WHERE wa_jid = ? AND ${SU}`).get(jid);
     if (!chat) return;
     const u = persAhora(esGrupo(jid) ? quienJid : jid);
     if (!u) return;
@@ -779,17 +813,17 @@ function guardarContacto(c) {
     const nombre = c.name ? String(c.name).slice(0, 60) : null;   // solo el nombre de TU agenda (no el que se pone cada quien)
     if (!nombre) return;
     q('INSERT INTO wa_contactos (jid, nombre, numero) VALUES (?,?,?) ON CONFLICT(jid) DO UPDATE SET nombre = excluded.nombre').run(jid, nombre, numeroDe(jid));
-    q('UPDATE usuarios SET nombre = ? WHERE wa_jid = ?').run(nombre, jid);
+    q(`UPDATE usuarios SET nombre = ? WHERE wa_jid = ? AND ${SU}`).run(nombre, jid);
 }
 
 // ---------- 🟢 Presencia ----------
 const enLineaWA = new Set();   // cuentas de WhatsApp que ahora salen en línea
 /** Todos fuera de línea (WhatsApp se desconectó o el Owner cerró la app: ya no llegan avisos). */
 function todosFueraDeLinea() { for (const id of enLineaWA) ctx.cambiarPresencia(id, false); enLineaWA.clear(); }
-const persAhora = (j) => { const n = normal(j); return q('SELECT id, nombre FROM usuarios WHERE wa_jid = ?').get(lidANumero.get(n) || n) || q('SELECT id, nombre FROM usuarios WHERE wa_jid = ?').get(n); };
+const persAhora = (j) => { const n = normal(j); return q(`SELECT id, nombre FROM usuarios WHERE wa_jid = ? AND ${SU}`).get(lidANumero.get(n) || n) || q(`SELECT id, nombre FROM usuarios WHERE wa_jid = ? AND ${SU}`).get(n); };
 function alPresencia({ id, presences }) {
     const chatJid = normal(lidANumero.get(normal(id)) || id);
-    const chat = q('SELECT id FROM chats WHERE wa_jid = ?').get(chatJid);
+    const chat = q(`SELECT id FROM chats WHERE wa_jid = ? AND ${SU}`).get(chatJid);
     for (const [quien, p] of Object.entries(presences || {})) {
         const u = persAhora(esGrupo(chatJid) ? quien : chatJid);
         if (!u) continue;
@@ -813,7 +847,7 @@ function presenciaOwner(activa) {
     if (!activa) todosFueraDeLinea();   // sin la app abierta WhatsApp no manda el "en línea" de nadie
     if (estado !== 'conectado' || !sock) return;
     // Con la app abierta: se pide el "en línea" de tus 15 chats privados más recientes (de a uno, con pausa)
-    if (activa) for (const c of q("SELECT c.id, c.wa_jid FROM chats c WHERE c.wa_jid LIKE '%@s.whatsapp.net' ORDER BY (SELECT MAX(id) FROM mensajes WHERE chat_id = c.id) DESC LIMIT 15").all())
+    if (activa) for (const c of q(`SELECT c.id, c.wa_jid FROM chats c WHERE c.wa_jid LIKE '%@s.whatsapp.net' AND ${SC} ORDER BY (SELECT MAX(id) FROM mensajes WHERE chat_id = c.id) DESC LIMIT 15`).all())
         enFila(() => suscribir(c));
     const s = sock; Promise.resolve().then(() => s.sendPresenceUpdate(activa ? 'available' : 'unavailable')).catch(() => {});
 }
@@ -870,15 +904,13 @@ async function estadoDeWhatsApp(m) {
     q("UPDATE wa_ids SET mensaje_id = ? WHERE jid = 'status@broadcast' AND wa_id = ?").run(r.lastInsertRowid, String(key.id));
     avisarOwner({ tipo: 'estado' });
 }
-/** ¿Es una cuenta de WhatsApp? (sus estados solo los ve el Owner) */
-const esDeWhatsApp = (uid) => !!q('SELECT 1 FROM usuarios WHERE id = ? AND wa_jid IS NOT NULL').get(uid);
 
 // ---------- 📤 Lo que el Owner escribe en un chat de WhatsApp dentro de AsunaChat ----------
 /** Antes de guardar el mensaje: ¿se puede mandar a WhatsApp? (si no, ni se guarda). */
 function antesDeEnviar(chat, yo) {
-    if (yo.id !== ctx.idDueno()) ctx.falla(403, 'Este chat es del WhatsApp del Owner');
+    if (yo.id !== ctx.idDueno()) ctx.falla(403, D ? 'Este chat es del WhatsApp de otra cuenta' : 'Este chat es del WhatsApp del Owner');
     // Reconectando: el mensaje se guarda con 🕓 y sale apenas vuelva la conexión. Sin vincular: no se puede.
-    if (!sock || !['conectado', 'conectando', 'desconectado'].includes(estado)) ctx.falla(409, 'WhatsApp no está conectado. Revísalo en el panel 👑 › Mi WhatsApp');
+    if (!sock || !['conectado', 'conectando', 'desconectado'].includes(estado)) ctx.falla(409, 'WhatsApp no está conectado. Revísalo en ' + DONDE);
     const ahora = Date.now();
     while (envios.length && ahora - envios[0] > 60_000) envios.shift();
     if (envios.length >= POR_MINUTO) ctx.falla(429, 'Vas muy rápido: espera un minuto (así WhatsApp no bloquea el número)');
@@ -948,10 +980,10 @@ async function enviarConfirmado(chat, m) {
 
 /** 🔁 El Owner toca un mensaje con ⚠️: se vuelve a mandar. */
 function reintentar(mid) {
-    const fila = q('SELECT m.*, c.wa_jid FROM mensajes m JOIN chats c ON c.id = m.chat_id WHERE m.id = ?').get(mid);
+    const fila = q(`SELECT m.*, c.wa_jid FROM mensajes m JOIN chats c ON c.id = m.chat_id WHERE m.id = ? AND ${SC}`).get(mid);
     if (!fila?.wa_jid) ctx.falla(404, 'Ese mensaje no es de WhatsApp');
     if (!q("SELECT 1 FROM wa_ids WHERE mensaje_id = ? AND yo = 1 AND envio = 'error'").get(mid)) return { ok: true };
-    if (!sock || !['conectado', 'conectando', 'desconectado'].includes(estado)) ctx.falla(409, 'WhatsApp no está conectado. Revísalo en el panel 👑 › Mi WhatsApp');
+    if (!sock || !['conectado', 'conectando', 'desconectado'].includes(estado)) ctx.falla(409, 'WhatsApp no está conectado. Revísalo en ' + DONDE);
     const chat = q('SELECT * FROM chats WHERE id = ?').get(fila.chat_id);
     ponerEnvio(chat.id, mid, 'enviando');
     reenviar(chat, ctx.mensajeParaApp(fila));
@@ -1014,7 +1046,7 @@ function leido(chat) {
 
 /** 😀 Reacción puesta o quitada desde AsunaChat. */
 function reaccion(msj, emoji) {
-    const chat = q('SELECT wa_jid FROM chats WHERE id = ?').get(msj.chat_id);
+    const chat = q(`SELECT wa_jid FROM chats WHERE id = ? AND ${SU}`).get(msj.chat_id);
     const fila = chat?.wa_jid && q('SELECT clave FROM wa_ids WHERE mensaje_id = ?').get(msj.id);
     if (!fila?.clave || estado !== 'conectado') return;
     sock.sendMessage(chat.wa_jid, { react: { text: emoji && !emoji.startsWith('sticker:') ? emoji : '', key: JSON.parse(fila.clave) } }).catch(() => {});
@@ -1022,7 +1054,7 @@ function reaccion(msj, emoji) {
 
 /** 🗑️ Borrado para todos desde AsunaChat (solo mis mensajes: en WhatsApp no se puede borrar el de otro). */
 function borrado(msj) {
-    const chat = q('SELECT wa_jid FROM chats WHERE id = ?').get(msj.chat_id);
+    const chat = q(`SELECT wa_jid FROM chats WHERE id = ? AND ${SU}`).get(msj.chat_id);
     const fila = chat?.wa_jid && q('SELECT clave, yo FROM wa_ids WHERE mensaje_id = ?').get(msj.id);
     if (!fila?.clave || !fila.yo || estado !== 'conectado') return;
     sock.sendMessage(chat.wa_jid, { delete: JSON.parse(fila.clave) }).catch(() => {});
@@ -1030,7 +1062,7 @@ function borrado(msj) {
 
 /** ✏️ Editado desde AsunaChat. */
 function editado(msj, texto) {
-    const chat = q('SELECT wa_jid FROM chats WHERE id = ?').get(msj.chat_id);
+    const chat = q(`SELECT wa_jid FROM chats WHERE id = ? AND ${SU}`).get(msj.chat_id);
     const fila = chat?.wa_jid && q('SELECT clave, yo FROM wa_ids WHERE mensaje_id = ?').get(msj.id);
     if (!fila?.clave || !fila.yo || estado !== 'conectado') return;
     q('UPDATE wa_ids SET texto = ? WHERE mensaje_id = ?').run(texto, msj.id);
@@ -1038,59 +1070,64 @@ function editado(msj, texto) {
 }
 
 // ---------- 🌐 Rutas del panel 👑 › Mi WhatsApp (solo el Owner) ----------
-function rutas(ruta, soloOwner) {
-    ruta('POST', '/api/owner/whatsapp/reintentar', ({ yo, cuerpo }) => { soloOwner(yo); return reintentar(parseInt(cuerpo.id, 10) || 0); });
-    ruta('GET', '/api/owner/whatsapp', async ({ yo }) => {
+function rutas(ruta, soloOwner, base = '/api/owner/whatsapp') {
+    ruta('POST', base + '/reintentar', ({ yo, cuerpo }) => { soloOwner(yo); return reintentar(parseInt(cuerpo.id, 10) || 0); });
+    ruta('GET', base, async ({ yo }) => {
         soloOwner(yo);
         let instalado = !!baileys;
         if (!instalado) { try { baileys = await cargar(); instalado = true; } catch { } }
         if (codigoActual && venceCodigo < Date.now()) codigoActual = null;
-        const chats = q('SELECT COUNT(*) n FROM chats WHERE wa_jid IS NOT NULL').get().n;
+        const chats = q(`SELECT COUNT(*) n FROM chats WHERE wa_jid IS NOT NULL AND ${SU}`).get().n;
         const contactos = q('SELECT COUNT(*) n FROM wa_contactos').get().n;
-        return { instalado, estado, numero: numeroPropio ? '+' + numeroPropio : null, codigo: estado === 'esperando_codigo' ? codigoActual : null, chats, contactos, estadosAWhatsApp: estadosAWhatsApp() };
+        return { instalado, estado, numero: numeroPropio ? '+' + numeroPropio : null, codigo: estado === 'esperando_codigo' ? codigoActual : null, chats, contactos, estadosAWhatsApp: estadosAWhatsApp(), prueba: !!D };
     });
 
     // 📞 Rechazar desde AsunaChat una llamada de WhatsApp que está sonando
-    ruta('POST', '/api/owner/whatsapp/rechazar', async ({ yo, cuerpo }) => {
+    ruta('POST', base + '/rechazar', async ({ yo, cuerpo }) => {
         soloOwner(yo);
         if (!(await rechazarLlamada(String(cuerpo.id || '')))) ctx.falla(404, 'Esa llamada ya terminó');
         return { ok: true };
     });
 
     // 🎙️ Contestar, llamar, silenciar y colgar (voz)
-    ruta('POST', '/api/owner/whatsapp/llamada/contestar', async ({ yo, cuerpo }) => {
+    ruta('POST', base + '/llamada/contestar', async ({ yo, cuerpo }) => {
         soloOwner(yo);
         const r = await contestarLlamada(String(cuerpo.id || ''));
         if (!r) ctx.falla(404, 'Esa llamada ya terminó o no se puede contestar aquí');
         return r;
     });
-    ruta('POST', '/api/owner/whatsapp/llamada/llamar', async ({ yo, cuerpo }) => { soloOwner(yo); return hacerLlamada(parseInt(cuerpo.chat, 10) || 0, !!cuerpo.video); });
-    ruta('POST', '/api/owner/whatsapp/llamada/camara', async ({ yo, cuerpo }) => {
+    ruta('POST', base + '/llamada/llamar', async ({ yo, cuerpo }) => { soloOwner(yo); return hacerLlamada(parseInt(cuerpo.chat, 10) || 0, !!cuerpo.video); });
+    ruta('POST', base + '/llamada/camara', async ({ yo, cuerpo }) => {
         soloOwner(yo);
         const s = enCurso.get(String(cuerpo.id || ''));
         if (s?.video) await (cuerpo.encendida ? s.call.resumeVideo() : s.call.stopVideo()).catch(() => {});
         return { ok: !!s };
     });
-    ruta('POST', '/api/owner/whatsapp/llamada/silencio', async ({ yo, cuerpo }) => {
+    ruta('POST', base + '/llamada/silencio', async ({ yo, cuerpo }) => {
         soloOwner(yo);
         const s = enCurso.get(String(cuerpo.id || ''));
         if (s) await s.call.setMuted(!!cuerpo.silencio).catch(() => {});
         return { ok: !!s };
     });
-    ruta('POST', '/api/owner/whatsapp/llamada/colgar', ({ yo, cuerpo }) => { soloOwner(yo); terminarLlamada(String(cuerpo.id || '')); return { ok: true }; });
+    ruta('POST', base + '/llamada/colgar', ({ yo, cuerpo }) => { soloOwner(yo); terminarLlamada(String(cuerpo.id || '')); return { ok: true }; });
 
     // 📸 Prender o apagar "mis estados de AsunaChat también salen en WhatsApp"
-    ruta('POST', '/api/owner/whatsapp/estados', ({ yo, cuerpo }) => {
+    ruta('POST', base + '/estados', ({ yo, cuerpo }) => {
         soloOwner(yo);
+        if (D) ctx.falla(403, 'En las cuentas de prueba los estados no salen en WhatsApp');
         q('INSERT OR REPLACE INTO wa_ajustes (clave, valor) VALUES (?, ?)').run('estados', cuerpo.activo ? '1' : '0');
         return { estadosAWhatsApp: estadosAWhatsApp() };
     });
 
-    ruta('POST', '/api/owner/whatsapp/vincular', async ({ yo, cuerpo }) => {
+    ruta('POST', base + '/vincular', async ({ yo, cuerpo }) => {
         soloOwner(yo);
         const numero = String(cuerpo.numero ?? '').replace(/\D/g, '');
         if (numero.length < 8 || numero.length > 15) ctx.falla(400, 'Escribe el número completo con el código del país (ej: 573001234567)');
         if (estado === 'conectado') ctx.falla(409, 'Ya hay un WhatsApp vinculado. Desvincúlalo primero.');
+        if (D && cuerpo.acepto !== true) ctx.falla(400, 'Primero lee y acepta el aviso del riesgo de bloqueo');
+        // 🚫 Sin duplicados: el mismo número no puede estar en dos sesiones (saldría todo dos veces)
+        if (otrasSesiones(D).some(o => o.numero() === numero)) ctx.falla(409, 'Ese WhatsApp ya está vinculado en otra cuenta de AsunaChat');
+        numeroPedido = numero;
         // 🛡️ Pedir muchos códigos seguidos es de lo que más llama la atención de WhatsApp
         while (pedidosCodigo.length && Date.now() - pedidosCodigo[0] > 60 * 60_000) pedidosCodigo.shift();
         if (pedidosCodigo.length >= 3) ctx.falla(429, 'Ya pediste 3 códigos en la última hora. Espera un rato para no arriesgar el número.');
@@ -1100,18 +1137,18 @@ function rutas(ruta, soloOwner) {
         borrarSesion();   // vincular empieza de cero (sin historial)
         let codigo;
         try { codigo = await conectar(numero); }
-        catch (e) { estado = 'sin_vincular'; generacion++; try { sock?.end?.(undefined); } catch { } ctx.falla(502, 'No se pudo pedir el código: ' + e.message); }
+        catch (e) { estado = 'sin_vincular'; numeroPedido = null; generacion++; try { sock?.end?.(undefined); } catch { } ctx.falla(502, 'No se pudo pedir el código: ' + e.message); }
         return { codigo, minutos: 3 };
     });
 
     // 👥 Mis contactos de WhatsApp (los de la agenda del celular) para empezar un chat
-    ruta('GET', '/api/owner/whatsapp/contactos', ({ yo }) => {
+    ruta('GET', base + '/contactos', ({ yo }) => {
         soloOwner(yo);
         return { contactos: q('SELECT jid, nombre, numero FROM wa_contactos ORDER BY nombre COLLATE NOCASE LIMIT 3000').all()
             .map(c => ({ jid: c.jid, nombre: c.nombre, numero: c.numero ? '+' + c.numero : null })) };
     });
     // 💬 Abrir (o crear) el chat de AsunaChat con un contacto de WhatsApp
-    ruta('POST', '/api/owner/whatsapp/abrir', ({ yo, cuerpo }) => {
+    ruta('POST', base + '/abrir', ({ yo, cuerpo }) => {
         soloOwner(yo);
         const jid = String(cuerpo.jid || '');
         if (!q('SELECT 1 FROM wa_contactos WHERE jid = ?').get(jid)) ctx.falla(404, 'Ese contacto no está en tu agenda de WhatsApp');
@@ -1121,21 +1158,163 @@ function rutas(ruta, soloOwner) {
     });
 
     // 🔌 Desvincular: se cierra la sesión. Los chats ya guardados se quedan en AsunaChat (como historial).
-    ruta('POST', '/api/owner/whatsapp/desvincular', async ({ yo }) => {
+    ruta('POST', base + '/desvincular', async ({ yo }) => {
         soloOwner(yo);
-        clearTimeout(temporizador);
-        const s = sock; generacion++; sock = null;
-        try { await s?.logout?.(); } catch { }
-        try { s?.end?.(undefined); } catch { }
-        borrarSesion();
-        estado = 'sin_vincular'; numeroPropio = null; codigoActual = null;
+        await apagar();
         return { ok: true };
     });
 }
 
+/** 🔌 Cierra la sesión de WhatsApp (sale de "Dispositivos vinculados") y borra sus credenciales. Los chats se quedan. */
+async function apagar() {
+    clearTimeout(temporizador); clearTimeout(vigia);
+    const s = sock; generacion++; sock = null;
+    try { await s?.logout?.(); } catch { }
+    try { s?.end?.(undefined); } catch { }
+    borrarSesion();
+    todosFueraDeLinea();
+    estado = 'sin_vincular'; numeroPropio = null; numeroPedido = null; codigoActual = null;
+}
+
+return {
+    D, iniciar, rutas, apagar, subirEstado, estadoEnvio, audioLlamada, videoLlamada, antesDeEnviar, reenviar, leido, reaccion, borrado, editado,
+    presenciaOwner, suscribir, escribiendo, nombrarMenciones, nombreLegible, mencionesSalientes,
+    estado: () => estado, numero: () => numeroPropio || numeroPedido,
+    _reset: () => { baileys = null; },
+};
+}
+
+// ==========================================
+// 🧪 Cuentas de prueba con su propio WhatsApp (pocas: el VPS es de 1 núcleo y 2 GB)
+// - Solo el Owner da o quita el permiso (usuarios.wa_vincular), desde el panel 👑 › Cuentas.
+// - Cada cuenta permitida tiene SU sesión: si una se cae, reconecta sola sin tocar las demás.
+// - Máximo WA_MAX_SESIONES sesiones contando la del Owner (3 si no se dice otra cosa).
+// ==========================================
+const owner = crearSesion(0);
+const invitadas = new Map();   // id de la cuenta → su sesión
+const MAX_SESIONES = Math.max(1, parseInt(process.env.WA_MAX_SESIONES, 10) || 3);
+let base = null;               // el ctx de servidor.js
+const q0 = (sql) => base.db.prepare(sql);
+const otrasSesiones = (D) => [owner, ...invitadas.values()].filter(s => s.D !== D);
+const permitido = (uid) => !!uid && !!q0('SELECT 1 FROM usuarios WHERE id = ? AND wa_vincular = 1 AND IFNULL(suspendido, 0) = 0').get(uid);
+/** La sesión de una cuenta de prueba (se arma la primera vez que hace falta). */
+function invitada(uid) {
+    let s = invitadas.get(uid);
+    if (s) return s;
+    if (!permitido(uid)) return null;
+    if (invitadas.size + 1 >= MAX_SESIONES) base.falla(429, 'Ya hay demasiados WhatsApp vinculados en el servidor. Intenta más tarde.');
+    s = crearSesion(uid);
+    invitadas.set(uid, s);
+    s.iniciar(base);
+    return s;
+}
+/** De quién es un chat de WhatsApp: su sesión (o null si la cuenta ya no tiene permiso). */
+function sesionDeChat(chat) {
+    const d = chat && ('wa_dueno' in chat ? chat.wa_dueno : q0('SELECT wa_dueno FROM chats WHERE id = ?').get(chat.id)?.wa_dueno);
+    return d ? invitadas.get(d) || null : owner;
+}
+const sesionDeMensaje = (msj) => sesionDeChat({ id: msj.chat_id });
+/** ¿Es una cuenta "de WhatsApp"? → de quién es (su dueño ve sus estados). null = cuenta normal. */
+function duenoDe(uid) {
+    const u = q0('SELECT wa_jid, wa_dueno FROM usuarios WHERE id = ?').get(uid);
+    return u?.wa_jid ? (u.wa_dueno || base.idDueno()) : null;
+}
+
+function iniciar(c) {
+    base = c;
+    owner.iniciar(c);   // (hace las columnas e índices nuevos)
+    // Las cuentas de prueba que ya estaban vinculadas se vuelven a conectar solas
+    for (const { id } of q0('SELECT id FROM usuarios WHERE wa_vincular = 1 AND IFNULL(suspendido, 0) = 0 ORDER BY id').all()) {
+        if (!fs.existsSync(path.join(c.DATOS, 'whatsapp', 'u' + id, 'sesion', 'creds.json'))) continue;
+        try { invitada(id); } catch (e) { console.log('[WhatsApp] Cuenta de prueba sin sesión:', e.message); }
+    }
+}
+
+function rutas(ruta, soloOwner) {
+    owner.rutas(ruta, soloOwner);   // 👑 las de siempre: /api/owner/whatsapp/…
+
+    // 🧪 /api/whatsapp/…: lo mismo, pero para la cuenta de prueba que entra (cada una ve y maneja SOLO su WhatsApp)
+    const manejadores = new Map(), rutasDe = new WeakMap();
+    const lado = crearSesion(-1);   // (solo para saber qué rutas hay; no se conecta nunca)
+    lado.rutas((metodo, camino) => manejadores.set(metodo + ' ' + camino, true), () => { }, '');
+    for (const llave of manejadores.keys()) {
+        const [metodo, sub] = llave.split(' ');
+        ruta(metodo, '/api/whatsapp' + sub, (args) => {
+            const { yo } = args;
+            if (base.idDueno() === yo.id) base.falla(400, 'Tu WhatsApp está en el panel 👑 › Mi WhatsApp');
+            if (!permitido(yo.id)) base.falla(403, 'Tu cuenta no tiene permiso para vincular WhatsApp');
+            const s = invitada(yo.id);
+            let h = rutasDe.get(s);
+            if (!h) {
+                h = new Map();
+                s.rutas((m, c, f) => h.set(m + ' ' + c, f), (quien) => { if (quien.id !== s.D) base.falla(403, 'No es tu WhatsApp'); }, '');
+                rutasDe.set(s, h);
+            }
+            return h.get(llave)(args);
+        });
+    }
+
+    // 👑 Dar o quitar el permiso (por id o por @usuario)
+    ruta('POST', '/api/owner/whatsapp/permitir', async ({ yo, cuerpo }) => {
+        soloOwner(yo);
+        const u = cuerpo.usuario_id ? q0('SELECT * FROM usuarios WHERE id = ?').get(parseInt(cuerpo.usuario_id, 10) || 0)
+            : q0('SELECT * FROM usuarios WHERE usuario = ?').get(String(cuerpo.usuario || '').trim().replace(/^@/, '').toLowerCase());
+        if (!u || u.wa_jid) base.falla(404, 'Esa cuenta no existe');
+        if (u.id === base.idDueno()) base.falla(400, 'Tu WhatsApp ya está en 👑 › Mi WhatsApp');
+        const dar = cuerpo.permitir !== false;
+        if (dar && !u.wa_vincular && q0('SELECT COUNT(*) n FROM usuarios WHERE wa_vincular = 1').get().n + 1 >= MAX_SESIONES)
+            base.falla(429, `Máximo ${MAX_SESIONES - 1} cuenta(s) de prueba con WhatsApp (el servidor es pequeño)`);
+        q0('UPDATE usuarios SET wa_vincular = ? WHERE id = ?').run(dar ? 1 : 0, u.id);
+        if (!dar) { const s = invitadas.get(u.id); invitadas.delete(u.id); if (s) await s.apagar(); }   // se desvincula y se borran sus credenciales
+        base.avisar(u.id, { tipo: 'whatsapp_permiso', permitido: dar });
+        return { ok: true, usuario: u.usuario, permitido: dar };
+    });
+    ruta('GET', '/api/owner/whatsapp/permitidos', ({ yo }) => {
+        soloOwner(yo);
+        return { max: MAX_SESIONES - 1, cuentas: q0('SELECT id, usuario, nombre FROM usuarios WHERE wa_vincular = 1 ORDER BY id').all()
+            .map(u => ({ ...u, estado: invitadas.get(u.id)?.estado() || 'sin_vincular' })) };
+    });
+}
+
+/** Estado de envío de un mensaje propio de WhatsApp (busca en la sesión de cada quien). */
+function estadoEnvio(mid) {
+    const e = owner.estadoEnvio(mid);
+    if (e || !invitadas.size) return e;
+    for (const s of invitadas.values()) { const x = s.estadoEnvio(mid); if (x) return x; }
+    return null;
+}
+/** 🟢 Alguien abrió o cerró AsunaChat: si tiene WhatsApp vinculado, sale "en línea" allá también. */
+function presencia(uid, activa) {
+    if (uid === base?.idDueno()) return owner.presenciaOwner(activa);
+    invitadas.get(uid)?.presenciaOwner(activa);
+}
+function antesDeEnviar(chat, yo) {
+    const s = sesionDeChat(chat);
+    if (!s) base.falla(409, 'Ese WhatsApp ya no está vinculado');
+    return s.antesDeEnviar(chat, yo);
+}
+const conSesion = (f) => (chat, ...r) => { const s = sesionDeChat(chat); return s ? s[f](chat, ...r) : undefined; };
+const conSesionMsj = (f) => (msj, ...r) => { const s = sesionDeMensaje(msj); return s ? s[f](msj, ...r) : undefined; };
+/** 🏷️ "@número" → "@Nombre": con los contactos del WhatsApp DUEÑO de ese chat (nunca con los de otro). */
+function nombrarMenciones(texto, chatId) {
+    if (!chatId || !invitadas.size) return owner.nombrarMenciones(texto);
+    const s = sesionDeChat({ id: chatId });
+    return s ? s.nombrarMenciones(texto) : { texto, etiquetas: [] };
+}
+
 module.exports = {
-    nombreLegible,
-    mencionesSalientes,
-    iniciar, rutas, subirEstado, estadoEnvio, audioLlamada, videoLlamada, antesDeEnviar, reenviar, leido, reaccion, borrado, editado, presenciaOwner, suscribir, escribiendo, esDeWhatsApp, nombrarMenciones,
-    _pruebas: { cambiarCarga: (f) => { cargar = f; baileys = null; }, cambiarMedia: (f) => { bajarMedia = f; }, sinPausas: () => { PAUSA_CONSULTAS = 0; }, cambiarVoip: (f) => { cargarVoip = f; voip = null; }, estado: () => estado },
+    nombreLegible: owner.nombreLegible,
+    mencionesSalientes: owner.mencionesSalientes,
+    iniciar, rutas, estadoEnvio, presencia, antesDeEnviar, nombrarMenciones, duenoDe,
+    subirEstado: owner.subirEstado, audioLlamada: owner.audioLlamada, videoLlamada: owner.videoLlamada, presenciaOwner: owner.presenciaOwner,
+    reenviar: conSesion('reenviar'), leido: conSesion('leido'), suscribir: conSesion('suscribir'), escribiendo: conSesion('escribiendo'),
+    reaccion: conSesionMsj('reaccion'), borrado: conSesionMsj('borrado'), editado: conSesionMsj('editado'),
+    esDeWhatsApp: (uid) => !!duenoDe(uid),
+    tieneWhatsApp: (uid) => invitadas.has(uid),
+    _pruebas: {
+        cambiarCarga: (f) => { cargar = f; for (const s of [owner, ...invitadas.values()]) s._reset(); },
+        cambiarMedia: (f) => { bajarMediaF = f; }, sinPausas: () => { PAUSA_CONSULTAS = 0; },
+        cambiarVoip: (f) => { cargarVoip = f; voip = null; }, estado: () => owner.estado(),
+        sesion: (uid) => invitadas.get(uid), max: () => MAX_SESIONES,
+    },
 };

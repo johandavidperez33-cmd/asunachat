@@ -151,9 +151,18 @@ class PanelOwnerActivity : Activity() {
     /** ⚙️ Qué hacer con una cuenta: suspender/reactivar o eliminar para siempre. */
     private fun opcionesCuenta(u: JSONObject) {
         val susp = u.optBoolean("suspendido")
-        Ui.acciones(this, u.optString("nombre"), listOf(
+        val wa = u.optBoolean("wa_vincular")
+        val opciones = mutableListOf(
             Triple(R.drawable.ic_bloquear, if (susp) "Reactivar la cuenta" else "Suspender la cuenta", if (susp) Ui.VERDE else Ui.ROJO),
-            Triple(R.drawable.ic_borrar, "Eliminar la cuenta", Ui.ROJO))) { i -> if (i == 0) suspender(u, !susp) else eliminar(u) }
+            Triple(R.drawable.ic_borrar, "Eliminar la cuenta", Ui.ROJO))
+        if (!u.optBoolean("whatsapp")) opciones.add(Triple(R.drawable.ic_link, if (wa) "Quitar permiso de vincular WhatsApp" else "Permitir vincular WhatsApp (prueba)", if (wa) Ui.ROJO else Ui.VERDE))
+        Ui.acciones(this, u.optString("nombre"), opciones) { i -> when (i) { 0 -> suspender(u, !susp); 1 -> eliminar(u); else -> permisoWhatsApp(u, !wa) } }
+    }
+    /** 📱 Dar o quitar a una cuenta el botón «Vincular WhatsApp» (en sus Ajustes). Al quitarlo se desvincula su WhatsApp. */
+    private fun permisoWhatsApp(u: JSONObject, dar: Boolean) {
+        val hacer = { enFondo({ Api.post("/api/owner/whatsapp/permitir", "usuario_id" to u.optInt("id"), "permitir" to dar) }) {
+            Ui.aviso(this, if (dar) "📱 @${u.optString("usuario")} ya puede vincular su WhatsApp (Ajustes › Vincular WhatsApp)" else "Permiso quitado: su WhatsApp se desvinculó") } }
+        if (dar) hacer() else Ui.confirmar(this, "Quitar permiso de WhatsApp", "Se desvincula el WhatsApp de @${u.optString("usuario")}. Sus chats que ya llegaron se quedan como historial. Tu WhatsApp no se toca.", "Quitar") { hacer() }
     }
     private fun eliminar(u: JSONObject) = Ui.confirmar(this, "🗑️ Eliminar a ${u.optString("nombre")}",
         "La cuenta @${u.optString("usuario")} se borra para siempre: pierde su nombre, foto y número, sale de sus grupos y no podrá volver a entrar. No se puede deshacer.", "Eliminar") {

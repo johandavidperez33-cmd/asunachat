@@ -51,6 +51,7 @@ jobs:
           npm install --omit=dev --no-audit --no-fund --loglevel=error
           node prueba.js
           node --test prueba-whatsapp.js
+          node --test prueba-whatsapp-multi.js
 
       - name: Preparar la llave del servidor
         if: steps.secretos.outputs.listo == 'si'

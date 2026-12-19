@@ -15,10 +15,19 @@ import android.widget.ScrollView
 import org.json.JSONObject
 
 /**
- * 📱 WhatsApp vinculado (solo el owner): vincula tu WhatsApp con un código, como WhatsApp Web.
+ * 📱 WhatsApp vinculado: vincula tu WhatsApp con un código, como WhatsApp Web.
  * Después, cada chat de WhatsApp sale en la lista normal de AsunaChat. No trae el historial: solo lo nuevo.
+ * Lo usa el owner (panel 👑) y las cuentas de prueba a las que el owner les dio permiso (Ajustes › Vincular WhatsApp);
+ * cada una con SU propio WhatsApp, separado del de las demás.
  */
 class WhatsAppActivity : Activity() {
+    companion object {
+        /** ¿Esta cuenta puede abrir esta pantalla? (el owner, o una cuenta de prueba con permiso) */
+        fun puede(): Boolean = Api.yo.optBoolean("creador") || Api.yo.optBoolean("wa_vincular")
+        /** Rutas del servidor: las del panel 👑 para el owner; las suyas para una cuenta de prueba. */
+        fun base(): String = if (Api.yo.optBoolean("creador")) "/api/owner/whatsapp" else "/api/whatsapp"
+    }
+    private val prueba get() = !Api.yo.optBoolean("creador")
     private lateinit var cuerpo: FrameLayout
     private lateinit var tituloBarra: android.widget.TextView
     private var esperandoCodigo = false
@@ -29,13 +38,14 @@ class WhatsAppActivity : Activity() {
     private val oyente: (JSONObject) -> Unit = { e ->
         when (e.optString("tipo")) {
             "whatsapp_estado" -> mostrar()
+            "whatsapp_permiso" -> if (!e.optBoolean("permitido")) runOnUiThread { Ui.aviso(this, "El owner quitó el permiso de WhatsApp"); finish() }
         }
     }
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Api.iniciar(this)
-        if (Api.yo.optBoolean("creador") != true) { finish(); return }
+        if (!puede()) { finish(); return }
         val raiz = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF0B0B0E.toInt()) }
         val (barra, t) = Ui.barra(this, "📱 WhatsApp")
         tituloBarra = t
@@ -56,7 +66,7 @@ class WhatsAppActivity : Activity() {
     /** Según el estado: falta instalar · vincular · esperando el código · lista de chats. */
     private fun mostrar(): Unit = enFondo({
         // Servidor sin actualizar: la ruta no existe todavía (404) → aviso claro en vez de pantalla negra
-        try { Api.get("/api/owner/whatsapp") } catch (e: Api.Error) { if (e.codigo == 404) JSONObject().put("viejo", true) else throw e }
+        try { Api.get(base()) } catch (e: Api.Error) { if (e.codigo == 404) JSONObject().put("viejo", true) else throw e }
     }) { st ->
         val estado = st.optString("estado")
         val antes = esperandoCodigo
@@ -87,8 +97,15 @@ class WhatsAppActivity : Activity() {
         c.addView(Ui.boton(this, "Pedir código") {
             val n = numero.text.toString().filter { it.isDigit() }
             if (n.length < 8) { Ui.aviso(this, "Escribe el número completo con el código del país"); return@boton }
-            Ui.aviso(this, "Pidiendo el código a WhatsApp…")
-            enFondo({ Api.post("/api/owner/whatsapp/vincular", "numero" to n) }) { r -> esperandoCodigo = true; principal.postDelayed(revisar, 2000); pantallaCodigo(r.optString("codigo")) }
+            val pedir = {
+                Ui.aviso(this, "Pidiendo el código a WhatsApp…")
+                enFondo({ if (prueba) Api.post(base() + "/vincular", "numero" to n, "acepto" to true) else Api.post(base() + "/vincular", "numero" to n) }) { r -> esperandoCodigo = true; principal.postDelayed(revisar, 2000); pantallaCodigo(r.optString("codigo")) }
+            }
+            // ⚠️ Cuenta de prueba: primero el aviso del riesgo de bloqueo (sin aceptarlo, el servidor no da código)
+            if (prueba) Ui.confirmar(this, "⚠️ Antes de vincular",
+                "WhatsApp no permite oficialmente conectar apps como AsunaChat. Se conecta como un WhatsApp Web y con cuidado (sin envíos masivos ni respuestas automáticas), pero WhatsApp podría bloquear ese número, por un tiempo o para siempre.\n\nÚsalo solo con un número que aceptes arriesgar y con permiso de su dueño.",
+                "Entiendo, vincular") { pedir() }
+            else pedir()
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 12) })
         c.addView(nota("⚠️ WhatsApp no permite oficialmente estas conexiones. Se conecta como un WhatsApp Web y con cuidado (sin envíos masivos), pero el riesgo de bloqueo no es cero.", 12f),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 16) })
@@ -111,7 +128,7 @@ class WhatsAppActivity : Activity() {
     }
 
     /** 👥 Los contactos de la agenda de WhatsApp: tocar uno abre (o crea) su chat en AsunaChat. */
-    private fun contactos(): Unit = enFondo({ Api.get("/api/owner/whatsapp/contactos").getJSONArray("contactos") }) { lista ->
+    private fun contactos(): Unit = enFondo({ Api.get(base() + "/contactos").getJSONArray("contactos") }) { lista ->
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         var d: android.app.Dialog? = null
         fun pintar(filtro: String) {
@@ -129,7 +146,7 @@ class WhatsAppActivity : Activity() {
                     if (numero.isNotEmpty()) addView(Ui.texto(context, numero, 12.5f, Ui.GRIS))
                 }, LinearLayout.LayoutParams(0, -2, 1f))
                 f.setOnClickListener {
-                    enFondo({ Api.post("/api/owner/whatsapp/abrir", "jid" to ct.optString("jid")) }) { r ->
+                    enFondo({ Api.post(base() + "/abrir", "jid" to ct.optString("jid")) }) { r ->
                         d?.dismiss(); startActivity(android.content.Intent(this, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id"))) }
                 }
                 col.addView(f)
@@ -156,15 +173,15 @@ class WhatsAppActivity : Activity() {
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 16) })
         // 📸 Mis estados de AsunaChat también como estados de WhatsApp (los ven tus contactos)
         val estados = st.optBoolean("estadosAWhatsApp")
-        c.addView(Ui.boton(this, if (estados) "📸 Mis estados también salen en WhatsApp: SÍ" else "📸 Mis estados también salen en WhatsApp: NO", false) {
-            enFondo({ Api.post("/api/owner/whatsapp/estados", "activo" to !estados) }) { r ->
+        if (!prueba) c.addView(Ui.boton(this, if (estados) "📸 Mis estados también salen en WhatsApp: SÍ" else "📸 Mis estados también salen en WhatsApp: NO", false) {
+            enFondo({ Api.post(base() + "/estados", "activo" to !estados) }) { r ->
                 Ui.aviso(this, if (r.optBoolean("estadosAWhatsApp")) "📸 Tus próximos estados también salen en WhatsApp" else "Tus estados quedan solo en AsunaChat"); mostrar() }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 10) })
         c.addView(Ui.boton(this, "Ir a mis chats") { startActivity(android.content.Intent(this, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)); finish() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 16) })
         c.addView(Ui.boton(this, "Desvincular WhatsApp", false) {
             Ui.confirmar(this, "Desvincular WhatsApp", "AsunaChat deja de recibir y mandar tus mensajes de WhatsApp. Los chats que ya llegaron se quedan como historial.", "Desvincular") {
-                enFondo({ Api.post("/api/owner/whatsapp/desvincular") }) { mostrar() } }
+                enFondo({ Api.post(base() + "/desvincular") }) { mostrar() } }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 10) })
         c.addView(nota("⚠️ WhatsApp no permite oficialmente estas conexiones. Se conecta como un WhatsApp Web y con cuidado, pero el riesgo de bloqueo no es cero.", 12f),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 16) })
