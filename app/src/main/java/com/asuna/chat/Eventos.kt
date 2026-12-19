@@ -125,6 +125,8 @@ object Eventos {
     private fun repartir(e: JSONObject) {
         when(e.optString("tipo")) {
             "publicacion" -> Notificaciones.publicacion(app,e)
+            "wa_llamada" -> Notificaciones.llamadaWhatsApp(app, e)
+            "wa_llamada_fin" -> Notificaciones.finLlamadaWhatsApp(app)
             "instantanea","estado","hola" -> if(Api.prefs.getBoolean("precargar",true)) Api.enFondoSimple {
                 CacheEstados.anticipar(app,Api.get("/api/estados").getJSONArray("estados"))
                 CacheEstados.anticipar(app,Api.get("/api/instantaneas").getJSONArray("recibidas"))

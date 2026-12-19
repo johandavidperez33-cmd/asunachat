@@ -10,7 +10,7 @@ const whatsapp = require('./whatsapp');
 
 // 🎭 Baileys de mentira
 let falso = null;
-const enviados = [], leidos = [], presencias = [], suscritos = [];
+const enviados = [], leidos = [], presencias = [], suscritos = [], rechazadas = [];
 const JPG = Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex');
 whatsapp._pruebas.cambiarMedia(async () => JPG);
 whatsapp._pruebas.sinPausas();
@@ -34,6 +34,7 @@ whatsapp._pruebas.cambiarCarga(async () => ({
                 return { key };
             },
             readMessages: async (keys) => { leidos.push(...keys); },
+            rejectCall: async (id, de) => { rechazadas.push([id, de]); },
             groupMetadata: async () => ({ subject: 'Familia' }),
             profilePictureUrl: async () => null,
             logout: async () => { }, end() { },
@@ -267,6 +268,19 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     await pausa(40);
     assert.equal((await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.find(m => m.id === odio.id).borrado, true);
     assert.equal((await pedir('GET', `owner/borrado/${odio.id}`, owner)).texto, 'te odio');
+
+    // 📞 Llamadas de WhatsApp: aviso, perdida en el chat y rechazar desde la app
+    const ultimoTexto = async () => (await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.at(-1).texto;
+    falso.ev.emit('call', [{ id: 'C1', from: '573204215813@s.whatsapp.net', status: 'offer', isVideo: false, offline: false }]);
+    falso.ev.emit('call', [{ id: 'C1', from: '573204215813@s.whatsapp.net', status: 'timeout' }]);
+    assert.equal(await ultimoTexto(), '📞 Llamada perdida de WhatsApp');
+    falso.ev.emit('call', [{ id: 'C2', from: '573204215813@s.whatsapp.net', status: 'offer', isVideo: true, offline: false }]);
+    await pedir('POST', 'owner/whatsapp/rechazar', otro, { id: 'C2' }, 403);
+    await pedir('POST', 'owner/whatsapp/rechazar', owner, { id: 'C2' });
+    assert.deepEqual(rechazadas.at(-1), ['C2', '573204215813@s.whatsapp.net']);
+    falso.ev.emit('call', [{ id: 'C2', from: '573204215813@s.whatsapp.net', status: 'reject' }]);
+    assert.equal(await ultimoTexto(), '📞 Rechazaste una videollamada de WhatsApp');
+    await pedir('POST', 'owner/whatsapp/rechazar', owner, { id: 'C2' }, 404);
 
     // 🔌 Desvinculado: no deja mandar (y no guarda el mensaje); los chats quedan como historial
     await pedir('POST', 'owner/whatsapp/desvincular', owner, {});
