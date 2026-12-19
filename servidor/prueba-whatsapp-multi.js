@@ -81,6 +81,17 @@ test('WhatsApp en una cuenta de prueba: aislado del Owner', async t => {
     const tercero = await pedir('POST', 'registro', null, { usuario: 'tercero', nombre: 'Tercero', clave: 'secreta1', telefono: '573001112255', correo: 'tercero@gmail.com' });
     const cuarto = await pedir('POST', 'registro', null, { usuario: 'cuarto', nombre: 'Cuarto', clave: 'secreta1', telefono: '573001112266', correo: 'cuarto@gmail.com' });
 
+    // 👥 Panel › Cuentas: solo cuentas de AsunaChat (las personas de WhatsApp no salen ni tapan a las de verdad)
+    const revisarCuentas = async () => {
+        const todas = (await pedir('GET', 'owner/usuarios', owner)).usuarios;
+        assert.ok(todas.every(u => !u.whatsapp), 'sin personas de WhatsApp en Cuentas');
+        assert.ok(todas.some(u => u.usuario === 'minion'));
+        const busca = (await pedir('GET', 'owner/usuarios?q=%40minion', owner)).usuarios;
+        assert.equal(busca[0].usuario, 'minion', 'buscar @minion la encuentra primero');
+        assert.ok(busca.every(u => !u.whatsapp));
+    };
+    await revisarCuentas();
+
     // 🔒 Sin permiso: ni la pantalla ni el código. Y solo el Owner da permisos.
     assert.equal((await pedir('GET', 'yo', minion)).yo.wa_vincular, false);
     await pedir('GET', 'whatsapp', minion, null, 403);
@@ -93,10 +104,14 @@ test('WhatsApp en una cuenta de prueba: aislado del Owner', async t => {
     abrir(sockDe(0));
     await esperar(async () => (await pedir('GET', 'owner/whatsapp', owner)).estado === 'conectado', 'Owner conectado');
 
+    const conPermiso = async () => (await pedir('GET', 'owner/usuarios?q=minion', owner)).usuarios.find(u => u.usuario === 'minion').wa_vincular;
+    assert.equal(await conPermiso(), false);
+
     // ✅ El Owner le da permiso a @minion por su nombre de usuario
     const p = await pedir('POST', 'owner/whatsapp/permitir', owner, { usuario: '@Minion' });
     assert.equal(p.usuario, 'minion');
     assert.equal((await pedir('GET', 'yo', minion)).yo.wa_vincular, true, 'la app ya le muestra el botón');
+    assert.equal(await conPermiso(), true, 'en Cuentas sale con 📱');
     assert.equal((await pedir('GET', 'yo', owner)).yo.wa_vincular, false, 'el Owner sigue usando su panel 👑');
     const st0 = await pedir('GET', 'whatsapp', minion);
     assert.equal(st0.estado, 'sin_vincular');
@@ -231,4 +246,9 @@ test('WhatsApp en una cuenta de prueba: aislado del Owner', async t => {
     const antes2 = enviados.length;
     await pedir('POST', `chats/${lauraO.id}/mensajes`, owner, { texto: 'owner al final' });
     await esperar(() => enviados.slice(antes2).some(x => x.c.text === 'owner al final' && x.carpeta === cO), 'el Owner sigue mandando');
+
+    // (con muchos contactos de WhatsApp del Owner, Cuentas sigue mostrando a minion)
+    sockDe(0).ev.emit('messages.upsert', { type: 'notify', messages: Array.from({ length: 60 }, (_, i) => ({ key: { remoteJid: '5730055' + String(i).padStart(5, '0') + '@s.whatsapp.net', id: 'M' + i, fromMe: false }, pushName: 'Minion ' + i, message: { conversation: 'hola' }, messageTimestamp: 1 })) });
+    await esperar(async () => (await pedir('GET', 'chats', owner)).chats.length >= 62, '60 chats más del Owner');
+    await revisarCuentas();
 });

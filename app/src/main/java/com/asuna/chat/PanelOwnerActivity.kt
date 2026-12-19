@@ -182,12 +182,12 @@ class PanelOwnerActivity : Activity() {
                 f.addView(Ui.avatar(this, 38, u.optString("nombre"), u.optString("foto").ifEmpty { null }))
                 f.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 10), 0, 0, 0)
                     addView(Ui.texto(context, "", 15f, Color.WHITE, true).apply { text = Ui.conInsignia(context, u.optString("nombre"), u) })
-                    addView(Ui.texto(context, "@${u.optString("usuario")}" + (if (u.optInt("reportes") > 0) " · 🚩 ${u.optInt("reportes")}" else "") + (if (u.optBoolean("suspendido")) " · 🚫 suspendida" else ""), 12f, Ui.GRIS))
+                    addView(Ui.texto(context, "@${u.optString("usuario")}" + (if (u.optInt("reportes") > 0) " · 🚩 ${u.optInt("reportes")}" else "") + (if (u.optBoolean("suspendido")) " · 🚫 suspendida" else "") + (if (u.optBoolean("wa_vincular")) " · 📱 WhatsApp" else ""), 12f, Ui.GRIS))
                 }, LinearLayout.LayoutParams(0, -2, 1f))
                 if (!u.optBoolean("creador")) f.setOnClickListener { d?.dismiss(); opcionesCuenta(u) }
                 c.addView(f)
             }
-            d = Ui.dialogo(this, "👥 Cuentas", ScrollView(this).apply { addView(c) }, null, "Cerrar", subtitulo = "Toca una cuenta para suspenderla o eliminarla", alto = 460)
+            d = Ui.dialogo(this, "👥 Cuentas", ScrollView(this).apply { addView(c) }, null, "Cerrar", subtitulo = "Toca una cuenta para suspenderla, eliminarla o darle WhatsApp", alto = 460)
         }
     }
 
