@@ -511,8 +511,9 @@ open class ChatActivity : Activity() {
         chat.optJSONObject("racha")?.takeIf { it.optBoolean("activa") }?.let { titulo.append(" 🔥 ${it.optInt("dias")}") }
         fotoBarra.removeAllViews()
         fotoBarra.addView(Ui.avatar(this, 40, chat.optString("nombre"), chat.optString("foto").ifEmpty { null }))
-        chat.optJSONObject("otro")?.takeIf { chat.optString("tipo") != "grupo" }?.let { o ->
-            fotoBarra.addView(View(this).apply { background = Ui.fondo(if (o.optBoolean("enLinea")) 0xFF2ECC71.toInt() else 0xFFFF453A.toInt(), Ui.dp(context, 6).toFloat()).apply { setStroke(Ui.dp(context, 2), Ui.PANEL) } },
+        // 🟢 Punto verde solo si está en línea (sin punto rojo cuando no lo está, como en WhatsApp)
+        chat.optJSONObject("otro")?.takeIf { chat.optString("tipo") != "grupo" && it.optBoolean("enLinea") }?.let { _ ->
+            fotoBarra.addView(View(this).apply { background = Ui.fondo(0xFF2ECC71.toInt(), Ui.dp(context, 6).toFloat()).apply { setStroke(Ui.dp(context, 2), Ui.PANEL) } },
                 FrameLayout.LayoutParams(Ui.dp(this, 12), Ui.dp(this, 12), Gravity.BOTTOM or Gravity.END))
         }
         subtituloBase = if (chat.optString("tipo") == "grupo") {
@@ -694,6 +695,12 @@ open class ChatActivity : Activity() {
                         }
                     }
                 })
+            } else if (foto != null && foto.endsWith(".webp", true) && m.optJSONObject("archivo") == null && android.os.Build.VERSION.SDK_INT >= 28) {
+                // 🎞️ GIF de WhatsApp (llega como WebP animado): se mueve solo dentro de la burbuja, sin descargar nada
+                caja.addView(StickerAsunaView(this, foto).apply {
+                    tag = "medio"; background = Ui.fondo(0xFF202026.toInt(), Ui.dp(context, 12).toFloat()); clipToOutline = true
+                    setOnClickListener { startActivityForResult(Intent(this@ChatActivity, FotoActivity::class.java).putExtra("foto", foto).putExtra("mensaje", m.optInt("id")), 60) }
+                }, LinearLayout.LayoutParams(Ui.dp(this, 240), Ui.dp(this, 240)))
             } else if (foto != null) {
                 Imagenes.iniciar(this)
                 val a = m.optJSONObject("archivo")
@@ -2453,7 +2460,8 @@ private class StickerAsunaView(ctx: android.content.Context, private val foto: S
                     setImageDrawable(imagen)
                     if (imagen is android.graphics.drawable.AnimatedImageDrawable) {
                         imagen.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
-                        if (isShown && windowVisibility == View.VISIBLE) imagen.start()
+                        // Se arranca siempre que ya esté en pantalla (si no, el aviso de "visible" llegó antes y quedaba quieto)
+                        if (isAttachedToWindow) imagen.start()
                     }
                 } else {
                     Imagenes.cargar(foto, 512) { bmp ->

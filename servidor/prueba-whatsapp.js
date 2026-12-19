@@ -216,6 +216,24 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     falso.ev.emit('presence.update', { id: '573204215813@s.whatsapp.net', presences: { '573204215813@s.whatsapp.net': { lastKnownPresence: 'unavailable', lastSeen: ts } } });
     assert.equal((await pedir('GET', 'chats', owner)).chats.find(c => c.id === mary[0].id).otro.enLinea, false);
 
+    // 🕒 "últ. vez" nunca más vieja que su último mensaje
+    falso.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '573204215813@s.whatsapp.net', id: 'L4', fromMe: false }, pushName: 'Mary', message: { conversation: 'hola amor' }, messageTimestamp: ts + 600 }] });
+    await pausa(40);
+    assert.equal((await pedir('GET', 'chats', owner)).chats.find(c => c.id === mary[0].id).otro.ultimaVez, (ts + 600) * 1000, 'últ. vez = hora de su mensaje');
+
+    // ✓ → ✓✓ gris → ✓✓ azul, con los avisos de WhatsApp
+    const yaIban = enviados.length;
+    const mio = (await pedir('POST', `chats/${mary[0].id}/mensajes`, owner, { texto: 'hola bb dime' })).mensaje;
+    for (let i = 0; i < 100 && enviados.length === yaIban; i++) await pausa(50);   // (sale con una pausa de "escribiendo…")
+    const waId = enviados.at(-1).o.messageId;
+    const marcas = async () => (await pedir('GET', 'chats', owner)).chats.find(c => c.id === mary[0].id);
+    assert.ok((await marcas()).entregadoPorTodos < mio.id, '✓ recién enviado');
+    falso.ev.emit('messages.update', [{ key: { remoteJid: '573204215813@s.whatsapp.net', id: waId, fromMe: true }, update: { status: 3 } }]);
+    assert.equal((await marcas()).entregadoPorTodos, mio.id, '✓✓ gris: le llegó');
+    assert.ok((await marcas()).leidoPorTodos < mio.id, 'todavía no leído');
+    falso.ev.emit('messages.update', [{ key: { remoteJid: '777@lid', id: waId, fromMe: true }, update: { status: 4 } }]);
+    assert.equal((await marcas()).leidoPorTodos, mio.id, '✓✓ azul: lo leyó (aunque llegue con lid)');
+
     // 🔌 Desvinculado: no deja mandar (y no guarda el mensaje); los chats quedan como historial
     await pedir('POST', 'owner/whatsapp/desvincular', owner, {});
     assert.equal((await pedir('GET', 'owner/whatsapp', owner)).estado, 'sin_vincular');
