@@ -152,11 +152,17 @@ async function conectar(numeroParaCodigo = null) {
     s.ev.on('message-receipt.update', (us) => { if (mia === generacion) for (const x of us || []) { try { if (x?.key?.fromMe && x.receipt?.userJid) alRecibo(x.key, x.receipt.userJid, x.receipt.readTimestamp || x.receipt.playedTimestamp ? 'leido' : 'entregado'); } catch { } } });
     s.ev.on('lid-mapping.update', (m) => { if (mia === generacion) for (const x of [].concat(m || [])) { try { if (x?.lid && x?.pn) aprenderLid(x.lid, x.pn); } catch { } } });
 
-    // 📥 Mensajes en orden (uno detrás de otro, aunque bajar una foto tarde)
-    let fila = Promise.resolve();
+    // 📥 Mensajes en orden DENTRO de cada chat (aunque bajar una foto tarde), pero cada chat por su lado:
+    //    un sticker o GIF pesado en un grupo ya no hace esperar a los mensajes de los demás chats
+    const filas = new Map();
     s.ev.on('messages.upsert', ({ messages }) => {
         if (mia !== generacion) return;
-        for (const m of messages || []) fila = fila.then(() => alLlegar(m)).catch(e => console.log('[WhatsApp] Mensaje no guardado:', e.message));
+        for (const m of messages || []) {
+            const k = m.key?.remoteJid || '';
+            const sigue = (filas.get(k) || Promise.resolve()).then(() => alLlegar(m)).catch(e => console.log('[WhatsApp] Mensaje no guardado:', e.message));
+            filas.set(k, sigue);
+            sigue.then(() => { if (filas.get(k) === sigue) filas.delete(k); });
+        }
     });
     return codigo;
 }
@@ -634,7 +640,7 @@ async function enviarAWhatsApp(chat, m) {
     // ✍️ Como una persona: "escribiendo…" y una pausa corta según lo largo del mensaje
     const voz = m.archivo?.tipo === 'voz';
     try { await sock.sendPresenceUpdate(voz ? 'recording' : 'composing', jid); } catch { }
-    await espera(Math.min(600 + texto.length * 25, 2500));
+    await espera(Math.min(300 + texto.length * 12, 1200));   // (corta: lo justo para parecer una persona)
     const enviado = await sock.sendMessage(jid, contenido, opciones);
     try { await sock.sendPresenceUpdate('paused', jid); } catch { }
     if (enviado?.key?.id && enviado.key.id !== id)   // por si WhatsApp le puso otro id
