@@ -1360,7 +1360,7 @@ ruta('POST', '/api/reportar', ({ yo, cuerpo }) => {
 function soloOwner(yo) { if (!esCreador(yo.id)) falla(403, 'Solo el owner de AsunaChat puede hacer eso'); }
 // 📱 WhatsApp vinculado del Owner (como WhatsApp Web): ver servidor/whatsapp.js
 const whatsapp = require('./whatsapp');
-whatsapp.iniciar({ db, avisar, avisarChat, idDueno, cambiarPresencia, enLinea, DATOS, FOTOS, ARCHIVOS, falla, cifrarClave, guardarFoto, guardarMensaje, mensajeParaApp, reaccionesDe, avisoSistema });
+whatsapp.iniciar({ guardarBorrado, db, avisar, avisarChat, idDueno, cambiarPresencia, enLinea, DATOS, FOTOS, ARCHIVOS, falla, cifrarClave, guardarFoto, guardarMensaje, mensajeParaApp, reaccionesDe, avisoSistema });
 whatsapp.rutas(ruta, soloOwner);
 /** Pruebas de un reporte: SOLO lo que la persona que reportó ya podía ver (mensajes de chats donde está). */
 function pruebas(r) {
@@ -1462,10 +1462,9 @@ ruta('POST', '/api/owner/eliminar-cuenta', ({ yo, cuerpo }) => {
     return { ok: true };
 });
 // 🛡️ Mensajes eliminados en chats de AsunaChat: el owner los puede revisar 30 días (por si hay reportes).
-//    Los de WhatsApp no se guardan. Pasados 30 días se borran del todo (texto y archivos).
+//    También los que te borran en WhatsApp (ya te habían llegado). Pasados 30 días se borran del todo (texto y archivos).
 const DIAS_BORRADOS = 30;
 function guardarBorrado(m, quien) {
-    if (q('SELECT wa_jid FROM chats WHERE id = ?').get(m.chat_id)?.wa_jid) return false;
     if (!m.texto && !m.foto && !m.archivo) return false;
     q('INSERT OR REPLACE INTO borrados (mensaje_id, texto, foto, archivo, archivo_nombre, archivo_tipo, archivo_mime, borrado_por, borrado_en) VALUES (?,?,?,?,?,?,?,?,?)')
         .run(m.id, m.texto || null, m.foto || null, m.archivo || null, m.archivo_nombre || null, m.archivo_tipo || null, m.archivo_mime || null, quien, ahora());
@@ -1482,7 +1481,7 @@ setInterval(() => { try { limpiarBorrados(); } catch (e) { console.error('Borrad
 ruta('GET', '/api/owner/borrado/(\\d+)', ({ yo, params }) => {
     soloOwner(yo);
     const b = q('SELECT b.*, u.nombre por FROM borrados b LEFT JOIN usuarios u ON u.id = b.borrado_por WHERE b.mensaje_id = ?').get(parseInt(params[1], 10) || 0);
-    if (!b) falla(404, 'Ese mensaje no se guardó (era de WhatsApp, de antes de esta función o de hace más de 30 días)');
+    if (!b) falla(404, 'Ese mensaje no se guardó (era de antes de esta función o de hace más de 30 días)');
     return { texto: b.texto || '', foto: b.foto || null, borradoPor: b.por || '', borradoEn: b.borrado_en,
         archivo: b.archivo ? { url: b.archivo, nombre: b.archivo_nombre || 'archivo', tipo: b.archivo_tipo || 'documento', mime: b.archivo_mime || '' } : null };
 });

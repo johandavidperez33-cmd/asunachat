@@ -245,7 +245,9 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     const vista = (await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.at(-1);
     assert.equal(vista.unaVez, true, 'llega como "ver una vez"');
 
-    // 📸 Mis estados también en WhatsApp (solo si lo prendo)
+    // 📸 Mis estados también en WhatsApp (prendido de entrada; se puede apagar)
+    assert.equal((await pedir('GET', 'owner/whatsapp', owner)).estadosAWhatsApp, true, 'prendido de entrada');
+    await pedir('POST', 'owner/whatsapp/estados', owner, { activo: false });
     const antesE = enviados.length;
     await pedir('POST', 'estados', owner, { texto: 'hola mundo' });
     await pausa(60);
@@ -257,6 +259,14 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     const miEstado = enviados.find(e => e.jid === 'status@broadcast');
     assert.equal(miEstado?.c.text, 'ya en WhatsApp');
     assert.ok(miEstado.o.statusJidList.length > 0, 'con la lista de quién lo ve');
+    // Los que te borran en WhatsApp también se pueden ver
+    falso.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '573204215813@s.whatsapp.net', id: 'B1', fromMe: false }, message: { conversation: 'te odio' }, messageTimestamp: ts + 900 }] });
+    await pausa(40);
+    const odio = (await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.find(m => m.texto === 'te odio');
+    falso.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '573204215813@s.whatsapp.net', id: 'B2', fromMe: false }, message: { protocolMessage: { type: 0, key: { id: 'B1' } } }, messageTimestamp: ts + 901 }] });
+    await pausa(40);
+    assert.equal((await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.find(m => m.id === odio.id).borrado, true);
+    assert.equal((await pedir('GET', `owner/borrado/${odio.id}`, owner)).texto, 'te odio');
 
     // 🔌 Desvinculado: no deja mandar (y no guarda el mensaje); los chats quedan como historial
     await pedir('POST', 'owner/whatsapp/desvincular', owner, {});
@@ -277,7 +287,4 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     await pedir('POST', `mensajes/${hola.id}/borrar`, otro, {});
     await pedir('GET', `owner/borrado/${hola.id}`, otro, undefined, 403);
     assert.equal((await pedir('GET', `owner/borrado/${hola.id}`, owner)).texto, 'hola amigos');
-    // Los de WhatsApp no se guardan
-    const deWa = (await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.find(m => m.de?.id === owner.id || m.texto === 'hola bb dime');
-    if (deWa) await pedir('GET', `owner/borrado/${deWa.id}`, owner, undefined, 404);
 });

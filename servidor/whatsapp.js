@@ -309,6 +309,7 @@ async function alLlegar(m) {
         const fila = q('SELECT mensaje_id FROM wa_ids WHERE jid = ? AND wa_id = ?').get(jid, c.protocolMessage.key?.id);
         const msj = fila?.mensaje_id && q('SELECT * FROM mensajes WHERE id = ?').get(fila.mensaje_id);
         if (msj && !msj.borrado) {
+            ctx.guardarBorrado?.(msj, msj.usuario_id);   // 🛡️ el owner lo puede ver 30 días (ya le había llegado)
             q('UPDATE mensajes SET borrado = 1, menciones = NULL, texto = NULL, foto = NULL, archivo = NULL WHERE id = ?').run(msj.id);
             ctx.avisarChat(msj.chat_id, { tipo: 'borrado', chat: msj.chat_id, id: msj.id });
         }
@@ -366,7 +367,8 @@ async function alLlegar(m) {
 }
 
 // ---------- 📸 Mis estados también en WhatsApp ----------
-const estadosAWhatsApp = () => q("SELECT valor FROM wa_ajustes WHERE clave = 'estados'").get()?.valor === '1';
+// (prendido siempre, salvo que el owner lo apague en Mi WhatsApp)
+const estadosAWhatsApp = () => q("SELECT valor FROM wa_ajustes WHERE clave = 'estados'").get()?.valor !== '0';
 let ultimoEstado = 0;
 /** El owner subió un estado en AsunaChat: si lo pidió, sale también como estado de WhatsApp (lo ven tus contactos). */
 async function subirEstado(e) {
@@ -521,8 +523,8 @@ function alPresencia({ id, presences }) {
 function presenciaOwner(activa) {
     if (!activa) todosFueraDeLinea();   // sin la app abierta WhatsApp no manda el "en línea" de nadie
     if (estado !== 'conectado' || !sock) return;
-    // Con la app abierta: se pide el "en línea" de tus 10 chats privados más recientes (de a uno, con pausa)
-    if (activa) for (const c of q("SELECT c.id, c.wa_jid FROM chats c WHERE c.wa_jid LIKE '%@s.whatsapp.net' ORDER BY (SELECT MAX(id) FROM mensajes WHERE chat_id = c.id) DESC LIMIT 10").all())
+    // Con la app abierta: se pide el "en línea" de tus 15 chats privados más recientes (de a uno, con pausa)
+    if (activa) for (const c of q("SELECT c.id, c.wa_jid FROM chats c WHERE c.wa_jid LIKE '%@s.whatsapp.net' ORDER BY (SELECT MAX(id) FROM mensajes WHERE chat_id = c.id) DESC LIMIT 15").all())
         enFila(() => suscribir(c));
     const s = sock; Promise.resolve().then(() => s.sendPresenceUpdate(activa ? 'available' : 'unavailable')).catch(() => {});
 }
@@ -534,6 +536,8 @@ function suscribir(chat) {
     suscritos.set(chat.wa_jid, Date.now());
     Promise.resolve().then(() => sock.presenceSubscribe(chat.wa_jid)).catch(() => {});
 }
+// 🔁 WhatsApp deja de mandar el "en línea" de la gente al rato: con la app abierta se vuelve a pedir cada 5½ min
+setInterval(() => { try { if (estado === 'conectado' && sock && ctx?.enLinea?.(ctx.idDueno())) presenciaOwner(true); } catch { } }, 330_000).unref();
 const escribiendoHace = new Map();
 /** El Owner está escribiendo en AsunaChat: en WhatsApp sale "escribiendo…" (máx. cada 4 s). */
 function escribiendo(chat) {
