@@ -238,6 +238,17 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     const textosGrupo = (await pedir('GET', `chats/${grupoWa.id}/mensajes`, owner)).mensajes.map(m => m.texto);
     assert.ok(textosGrupo.includes('📢 Mencionó este grupo en su estado\n“feliz día”'), 'la mención del grupo se ve');
     assert.ok(textosGrupo.includes('🟢 Estado del grupo\nhola grupo'), 'el estado del grupo se ve marcado');
+    // 🔘 El código de #code llega con botón "Copiar código" (interactiveMessage): antes no salía en AsunaChat
+    falso.ev.emit('messages.upsert', { type: 'notify', messages: [
+        { key: { remoteJid: '1203@g.us', participant: '573005550000@s.whatsapp.net', id: 'GB1', fromMe: false }, pushName: 'Asuna',
+            message: { interactiveMessage: { body: { text: '🔑 Tu código: *ABCD-1234*' }, nativeFlowMessage: { buttons: [{ name: 'cta_copy', buttonParamsJson: JSON.stringify({ display_text: 'Copiar código', copy_code: 'ABCD1234' }) }] } } }, messageTimestamp: ts + 5 },
+        { key: { remoteJid: '1203@g.us', participant: '573005550000@s.whatsapp.net', id: 'GB2', fromMe: false }, pushName: 'Asuna',
+            message: { viewOnceMessage: { message: { interactiveMessage: { body: { text: 'Toca para copiar' }, nativeFlowMessage: { buttons: [{ name: 'cta_copy', buttonParamsJson: JSON.stringify({ copy_code: 'ZZZZ9999' }) }] } } } } }, messageTimestamp: ts + 6 },
+    ] });
+    await pausa(60);
+    const textosBot = (await pedir('GET', `chats/${grupoWa.id}/mensajes`, owner)).mensajes.map(m => m.texto);
+    assert.ok(textosBot.includes('🔑 Tu código: *ABCD-1234*'), 'el código con botón se ve (sin repetirlo)');
+    assert.ok(textosBot.includes('Toca para copiar\n📋 ZZZZ9999'), 'si el código solo está en el botón, se agrega al texto');
     const deOtro = await pedir('GET', 'estados', otro);
     assert.equal((Array.isArray(deOtro) ? deOtro : deOtro.estados || []).filter(x => !x.mio).length, 0, 'nadie más ve los estados de WhatsApp');
     falso.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: 'status@broadcast', participant: '573005550000@s.whatsapp.net', id: 'E3' }, message: { protocolMessage: { type: 0, key: { id: 'E2' } } } }] });

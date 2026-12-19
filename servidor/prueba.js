@@ -406,7 +406,15 @@ servidor.listen(0, async () => {
         revisar((await api('POST', '/api/yo/nota', { nota: 'Maratón 🍿' }, a.token)).yo?.nota === 'Maratón 🍿', 'poner nota');
         const chs = await api('GET', '/api/chats', null, b.token);
         revisar(chs.chats.some(c => c.otro?.nota === 'Maratón 🍿'), 'la nota sale en los chats del otro');
+        // 💭 Reaccionar a la nota de otro (antes la ruta no existía: "No se pudo guardar la reacción")
+        const rutaNota = `/api/notas/${a.yo.id}/actividad`;
+        revisar((await api('POST', rutaNota, {}, b.token)).reaccion === null, 'nota: sin reacción al abrirla');
+        revisar((await api('POST', rutaNota, { emoji: '🔥' }, b.token)).reaccion === '🔥', 'nota: reaccionar');
+        revisar((await api('POST', rutaNota, {}, b.token)).reaccion === '🔥', 'nota: la reacción queda guardada');
+        revisar((await api('POST', rutaNota, { emoji: '' }, b.token)).reaccion === null, 'nota: quitar la reacción');
+        revisar((await api('POST', rutaNota, { emoji: '❤️' }, a.token)).codigo === 200, 'nota: la propia no explota');
         revisar((await api('POST', '/api/yo/nota', { nota: '' }, a.token)).yo?.nota === null, 'quitar nota');
+        revisar((await api('POST', rutaNota, { emoji: '🔥' }, b.token)).codigo === 404, 'nota: sin nota no se reacciona');
         // (la instantánea vieja encima de la nota se quitó: ahora son las de /api/instantaneas)
         await api('POST', '/api/yo/instantanea', { foto: png.toString('base64') }, a.token);
         revisar(!(await api('GET', '/api/chats', null, b.token)).chats.some(c => c.otro?.instantanea), 'ya no sale la instantánea vieja encima de la nota');

@@ -483,7 +483,7 @@ async function alLlegar(m) {
     // Si el Owner había salido del chat o lo vació, vuelve a entrar (como en WhatsApp: llega un mensaje y reaparece)
     q("INSERT OR IGNORE INTO miembros (chat_id, usuario_id, rol, unido) VALUES (?, ?, ?, ?)").run(chat.id, ctx.idDueno(), grupo ? 'admin' : 'miembro', Date.now());
     if (grupo && !yo) q("INSERT OR IGNORE INTO miembros (chat_id, usuario_id, unido) VALUES (?,?,?)").run(chat.id, uid, Date.now());
-    const citado = (c.extendedTextMessage || c.imageMessage || c.videoMessage || c.audioMessage || c.documentMessage || c.stickerMessage)?.contextInfo?.stanzaId;
+    const citado = (c.extendedTextMessage || c.imageMessage || c.videoMessage || c.audioMessage || c.documentMessage || c.stickerMessage || c.interactiveMessage || c.buttonsMessage || c.templateMessage?.hydratedTemplate || c.listMessage)?.contextInfo?.stanzaId;
     const respondeA = citado ? q('SELECT mensaje_id FROM wa_ids WHERE jid = ? AND wa_id = ?').get(jid, citado)?.mensaje_id || null : null;
     const msj = ctx.guardarMensaje(chat.id, uid, contenido.texto || '', contenido.foto || null, 0, respondeA, contenido.arch || null, contenido.sticker ? 1 : 0, contenido.unaVez && (contenido.foto || contenido.arch) ? 1 : 0);
     q('UPDATE wa_ids SET mensaje_id = ?, texto = ? WHERE jid = ? AND wa_id = ?').run(msj.id, contenido.texto || null, jid, String(key.id));
@@ -741,7 +741,32 @@ function textoDe(c) {
     if (c.contactsArrayMessage) return '👥 Contactos: ' + (c.contactsArrayMessage.contacts || []).map(x => x.displayName).join(', ');
     const enc = c.pollCreationMessage || c.pollCreationMessageV2 || c.pollCreationMessageV3;
     if (enc) return '📊 ' + (enc.name || 'Encuesta') + '\n' + (enc.options || []).map(o => '• ' + o.optionName).join('\n');
-    return null;
+    return textoDeBotones(c);
+}
+
+/** 🔘 Mensajes con botones (los que mandan los bots, p. ej. el código de #code con "Copiar código").
+ * (19 dic 2026) Antes no se guardaban: en el grupo se veía el ⏳ del bot pero el código nunca salía en AsunaChat. */
+function textoDeBotones(c) {
+    const im = c.interactiveMessage;
+    if (im) {
+        let t = [im.header?.title, im.body?.text, im.footer?.text].filter(Boolean).join('\n');
+        for (const b of im.nativeFlowMessage?.buttons || []) {
+            let p = {}; try { p = JSON.parse(b.buttonParamsJson || '{}'); } catch { }
+            const codigo = p.copy_code != null ? String(p.copy_code) : '';
+            if (codigo && !t.replace(/[-\s*]/g, '').includes(codigo.replace(/[-\s*]/g, ''))) t += (t ? '\n' : '') + '📋 ' + codigo;
+            else if (p.url && !t.includes(p.url)) t += (t ? '\n' : '') + '🔗 ' + (p.display_text ? p.display_text + ': ' : '') + p.url;
+        }
+        return t || null;
+    }
+    const bm = c.buttonsMessage;
+    if (bm) return [bm.text || bm.contentText, bm.footerText].filter(Boolean).join('\n') || null;
+    const tm = c.templateMessage?.hydratedTemplate || c.templateMessage?.hydratedFourRowTemplate;
+    if (tm) return [tm.hydratedTitleText, tm.hydratedContentText, tm.hydratedFooterText].filter(Boolean).join('\n') || null;
+    const lm = c.listMessage;
+    if (lm) return [lm.title, lm.description, lm.footerText].filter(Boolean).join('\n') || null;
+    const r = c.buttonsResponseMessage?.selectedDisplayText || c.templateButtonReplyMessage?.selectedDisplayText
+        || c.listResponseMessage?.title || c.interactiveResponseMessage?.body?.text;
+    return r || null;
 }
 
 /** Lo que se guarda en AsunaChat: texto, foto (también stickers) o archivo (video, audio, nota de voz, documento). */

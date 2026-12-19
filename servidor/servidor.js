@@ -1815,6 +1815,23 @@ ruta('POST', '/api/yo/nota', ({ yo, cuerpo }) => {
     q('UPDATE usuarios SET nota = ?, nota_musica = ?, nota_creado = ? WHERE id = ?').run(nota || null, nota ? musica : null, ahora(), yo.id);
     return { yo: publico(q('SELECT * FROM usuarios WHERE id = ?').get(yo.id)) };
 });
+// 💭 Reaccionar a la nota de otro (como Instagram). Sin "emoji" = solo leer mi reacción; "" = quitarla.
+// La reacción va pegada a ESA nota (nota_creado): si el dueño publica otra nota, empieza vacía.
+// (19 dic 2026) La app ya llamaba a esta ruta pero no existía en el servidor: salía "No se pudo guardar la reacción".
+db.exec('CREATE TABLE IF NOT EXISTS nota_reacciones (dueno_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, nota_creado INTEGER NOT NULL, reaccion TEXT, creado INTEGER NOT NULL, PRIMARY KEY (dueno_id, usuario_id))');
+ruta('POST', '/api/notas/(\\d+)/actividad', ({ yo, params, cuerpo }) => {
+    const d = q('SELECT id, nota, nota_creado FROM usuarios WHERE id = ?').get(parseInt(params[1], 10) || 0);
+    if (!d || !d.nota || !(d.nota_creado > Date.now() - DIA)) falla(404, 'Esa nota ya no existe');
+    if (d.id === yo.id) return { reaccion: null };
+    if (!sinBloqueo(yo.id, d.id)) falla(403, 'Existe un bloqueo');
+    const fila = q('SELECT reaccion FROM nota_reacciones WHERE dueno_id = ? AND usuario_id = ? AND nota_creado = ?').get(d.id, yo.id, d.nota_creado);
+    if (!Object.prototype.hasOwnProperty.call(cuerpo || {}, 'emoji')) return { reaccion: fila?.reaccion || null };
+    const emoji = String(cuerpo.emoji ?? '').trim().slice(0, 16);
+    if (!emoji) { q('DELETE FROM nota_reacciones WHERE dueno_id = ? AND usuario_id = ?').run(d.id, yo.id); return { reaccion: null }; }
+    q('INSERT INTO nota_reacciones (dueno_id, usuario_id, nota_creado, reaccion, creado) VALUES (?,?,?,?,?) ON CONFLICT(dueno_id, usuario_id) DO UPDATE SET nota_creado = excluded.nota_creado, reaccion = excluded.reaccion, creado = excluded.creado')
+        .run(d.id, yo.id, d.nota_creado, emoji, ahora());
+    return { reaccion: emoji };
+});
 ruta('POST', '/api/yo/instantanea', ({ yo, cuerpo }) => {
     const vieja = q('SELECT instantanea FROM usuarios WHERE id = ?').get(yo.id)?.instantanea;
     const foto = cuerpo.foto ? guardarFoto(cuerpo.foto) : null;
