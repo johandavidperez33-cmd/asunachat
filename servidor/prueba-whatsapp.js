@@ -245,6 +245,12 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     await pausa(60);
     const vista = (await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.at(-1);
     assert.equal(vista.unaVez, true, 'llega como "ver una vez"');
+    // 🎤 Audio de una vez: llega para oírlo una vez en AsunaChat
+    falso.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '573204215813@s.whatsapp.net', id: 'V2', fromMe: false }, message: { viewOnceMessageV2: { message: { audioMessage: { viewOnce: true, ptt: true, mimetype: 'audio/mp4' } } } }, messageTimestamp: ts + 801 }] });
+    let oida;
+    for (let i = 0; i < 40; i++) { oida = (await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.at(-1); if (oida.archivo) break; await pausa(50); }
+    assert.equal(oida.unaVez, true, 'audio llega como "una vez"');
+    assert.equal(oida.archivo?.tipo, 'voz', 'con el audio para oír');
 
     // 📸 Mis estados también en WhatsApp (prendido de entrada; se puede apagar)
     assert.equal((await pedir('GET', 'owner/whatsapp', owner)).estadosAWhatsApp, true, 'prendido de entrada');
