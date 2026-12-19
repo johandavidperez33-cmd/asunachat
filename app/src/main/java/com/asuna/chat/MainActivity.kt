@@ -832,7 +832,7 @@ class MainActivity : Activity() {
         if (nota != null) colFoto.addView(burbujaNota(nota, 9.5f, 66))
         f.addView(colFoto, LinearLayout.LayoutParams(if (nota != null) Ui.dp(this, 62) else Ui.dp(this, 52), -2))
         colFoto.addView(FrameLayout(this).apply {
-            addView(Ui.avatar(context, 52, nombre, foto).apply { if (this is TextView) background = Ui.fondo(0xFF141414.toInt(), Ui.dp(context, 26).toFloat()) })
+            addView(Ui.avatar(context, 52, nombre, foto))   // sin foto: inicial con color, como WhatsApp
             if (enLinea == true) addView(View(context).apply {
                 background = Ui.fondo(0xFF2ECC71.toInt(), Ui.dp(context, 7).toFloat()).apply { setStroke(Ui.dp(context, 2), Color.BLACK) }
             }, FrameLayout.LayoutParams(Ui.dp(context, 14), Ui.dp(context, 14), Gravity.BOTTOM or Gravity.END))
