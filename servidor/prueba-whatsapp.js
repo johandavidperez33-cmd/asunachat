@@ -193,11 +193,34 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     const est2 = await pedir('GET', 'estados', owner);
     assert.equal((est2.estados || []).filter(x => x.usuario.nombre === 'Ana').length, 0, 'si lo borra en WhatsApp, se borra aquí');
 
+    // 🔗 La misma persona con lid y con número: se une en un solo chat
+    falso.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '777@lid', id: 'L1', fromMe: false }, pushName: 'Mary', message: { conversation: 'hols' }, messageTimestamp: ts + 20 }] });
+    await pausa(40);
+    falso.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '573204215813@s.whatsapp.net', id: 'L2', fromMe: false }, pushName: 'Mary', message: { conversation: 'otra vez' }, messageTimestamp: ts + 21 }] });
+    await pausa(40);
+    let todos = (await pedir('GET', 'chats', owner)).chats;
+    assert.equal(todos.filter(c => c.nombre === 'Mary').length, 2, 'antes de saber que son la misma, salen dos');
+    falso.ev.emit('lid-mapping.update', { lid: '777@lid', pn: '573204215813@s.whatsapp.net' });
+    await pausa(20);
+    todos = (await pedir('GET', 'chats', owner)).chats;
+    const mary = todos.filter(c => c.nombre === 'Mary');
+    assert.equal(mary.length, 1, 'ahora sale una sola');
+    assert.deepEqual((await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.map(m => m.texto), ['hols', 'otra vez']);
+    falso.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '777@lid', id: 'L3', fromMe: false }, pushName: 'Mary', message: { conversation: 'y ya' }, messageTimestamp: ts + 22 }] });
+    await pausa(40);
+    assert.equal((await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.length, 3, 'lo nuevo con lid llega al mismo chat');
+
+    // 🟢 En línea dura hasta que WhatsApp avisa que se fue
+    falso.ev.emit('presence.update', { id: '573204215813@s.whatsapp.net', presences: { '573204215813@s.whatsapp.net': { lastKnownPresence: 'available' } } });
+    assert.equal((await pedir('GET', 'chats', owner)).chats.find(c => c.id === mary[0].id).otro.enLinea, true);
+    falso.ev.emit('presence.update', { id: '573204215813@s.whatsapp.net', presences: { '573204215813@s.whatsapp.net': { lastKnownPresence: 'unavailable', lastSeen: ts } } });
+    assert.equal((await pedir('GET', 'chats', owner)).chats.find(c => c.id === mary[0].id).otro.enLinea, false);
+
     // 🔌 Desvinculado: no deja mandar (y no guarda el mensaje); los chats quedan como historial
     await pedir('POST', 'owner/whatsapp/desvincular', owner, {});
     assert.equal((await pedir('GET', 'owner/whatsapp', owner)).estado, 'sin_vincular');
     await pedir('POST', `chats/${laura.id}/mensajes`, owner, { texto: 'hola' }, 409);
-    assert.equal((await pedir('GET', 'chats', owner)).chats.length, 3, 'los chats se quedan como historial');
+    assert.equal((await pedir('GET', 'chats', owner)).chats.length, 4, 'los chats se quedan como historial');
     // 🛡️ Máx. 3 códigos por hora (ya se pidió 1)
     for (let i = 0; i < 2; i++) { await pedir('POST', 'owner/whatsapp/vincular', owner, { numero: '573009998877' }); await pedir('POST', 'owner/whatsapp/desvincular', owner, {}); }
     await pedir('POST', 'owner/whatsapp/vincular', owner, { numero: '573009998877' }, 429);

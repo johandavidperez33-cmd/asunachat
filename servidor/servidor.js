@@ -194,9 +194,9 @@ if (!process.env.SIN_ACTUALIZACIONES) { setTimeout(revisarVersionApp, 5000).unre
 // ---------- 🧩 Ayudantes ----------
 const presenciaActiva = new Map();
 const enLinea = (uid) => (presenciaActiva.get(uid) || 0) > Date.now() || uid === IA_ID;
-function cambiarPresencia(uid, activa) {
+function cambiarPresencia(uid, activa, dura = 35000) {
     const antes = presenciaActiva.has(uid);
-    if (activa) presenciaActiva.set(uid, Date.now() + 35000);
+    if (activa) presenciaActiva.set(uid, Date.now() + dura);   // (WhatsApp avisa al salir: ahí se pide más tiempo)
     else presenciaActiva.delete(uid);
     if (antes === activa) return;
     const t = ahora();
