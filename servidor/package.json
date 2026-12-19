@@ -3,6 +3,8 @@
   "private": true,
   "description": "Servidor de AsunaChat. Solo WhatsApp vinculado (whatsapp.js) usa un paquete extra: baileys.",
   "dependencies": {
-    "baileys": "7.2.4"
+    "baileys": "7.2.4",
+    "baileys-voip": "0.1.2",
+    "node-datachannel": "0.33.7"
   }
 }

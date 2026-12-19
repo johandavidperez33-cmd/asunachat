@@ -14,6 +14,21 @@ const enviados = [], leidos = [], presencias = [], suscritos = [], rechazadas = 
 const JPG = Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex');
 whatsapp._pruebas.cambiarMedia(async () => JPG);
 whatsapp._pruebas.sinPausas();
+// 🎙️ baileys-voip falso: una llamada que se puede contestar, con audio de ida y vuelta
+const { PassThrough } = require('stream');
+let gestor, llamadaFalsa, micFalso;
+whatsapp._pruebas.cambiarVoip(async () => ({
+    StreamType: { Raw: 'raw' }, CallStatus: { Active: 'active', Ended: 'ended' },
+    createCallManager: () => (gestor = new EventEmitter()),
+    createAudioPlayer: () => ({ play(r) { micFalso = r; } }),
+    createAudioResource: (st) => st,
+}));
+function nuevaLlamadaFalsa(id) {
+    llamadaFalsa = Object.assign(new EventEmitter(), { id, peer: '573204215813@s.whatsapp.net', colgada: false, silencio: false,
+        voz: new PassThrough(), subscribe() { }, receiver: { subscribe: () => llamadaFalsa.voz },
+        setMuted: async (m) => { llamadaFalsa.silencio = m; }, hangup: async () => { llamadaFalsa.colgada = true; } });
+    return llamadaFalsa;
+}
 whatsapp._pruebas.cambiarCarga(async () => ({
     Browsers: { windows: (b) => ['Windows', b, '10'] },
     DisconnectReason: { loggedOut: 401, restartRequired: 515 },
@@ -92,8 +107,9 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     ] });
     await pausa(80);
 
-    // 💬 Salen en la lista NORMAL de chats del Owner
-    const { chats } = await pedir('GET', 'chats', owner);
+    // 💬 Salen en la lista NORMAL de chats del Owner (el nombre del grupo se pide aparte: se espera a que llegue)
+    let chats = (await pedir('GET', 'chats', owner)).chats;
+    for (let i = 0; i < 40 && chats.find(c => c.tipo === 'grupo')?.nombre !== 'Familia'; i++) { await pausa(25); chats = (await pedir('GET', 'chats', owner)).chats; }
     assert.equal(chats.length, 2, 'la misma persona no sale dos veces y los estados no entran');
     const laura = chats.find(c => c.tipo === 'privado');
     assert.equal(laura.nombre, 'Laura');
@@ -205,6 +221,7 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     await pausa(20);
     todos = (await pedir('GET', 'chats', owner)).chats;
     const mary = todos.filter(c => c.nombre === 'Mary');
+    assert.equal(mary[0]?.whatsapp, true, 'el chat dice que es de WhatsApp (para el botón de llamar)');
     assert.equal(mary.length, 1, 'ahora sale una sola');
     assert.deepEqual((await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.map(m => m.texto), ['hols', 'otra vez']);
     falso.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '777@lid', id: 'L3', fromMe: false }, pushName: 'Mary', message: { conversation: 'y ya' }, messageTimestamp: ts + 22 }] });
@@ -287,6 +304,37 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     falso.ev.emit('call', [{ id: 'C2', from: '573204215813@s.whatsapp.net', status: 'reject' }]);
     assert.equal(await ultimoTexto(), '📞 Rechazaste una videollamada de WhatsApp');
     await pedir('POST', 'owner/whatsapp/rechazar', owner, { id: 'C2' }, 404);
+
+    // 🎙️ Contestar una llamada de voz desde AsunaChat: el audio va y viene por el servidor
+    gestor.emit('incoming', { id: 'C3', isGroup: false, accept: async () => nuevaLlamadaFalsa('C3') });
+    falso.ev.emit('call', [{ id: 'C3', from: '573204215813@s.whatsapp.net', status: 'offer', isVideo: false, offline: false }]);
+    await pedir('POST', 'owner/whatsapp/llamada/contestar', otro, { id: 'C3' }, 403);
+    assert.equal((await pedir('POST', 'owner/whatsapp/llamada/contestar', owner, { id: 'C3' })).id, 'C3');
+    llamadaFalsa.emit('stateChange', {}, { status: 'active' });
+    const ctrl = new AbortController();
+    const voz = await fetch(url('wa-audio/C3'), { headers: { Authorization: 'Bearer ' + owner.token }, signal: ctrl.signal });
+    assert.equal(voz.status, 200);
+    const lector = voz.body.getReader();
+    llamadaFalsa.voz.write(Buffer.from([1, 2, 3, 4]));
+    assert.deepEqual([...(await lector.read()).value], [1, 2, 3, 4], 'la voz de la otra persona llega a la app');
+    const oido = [];
+    micFalso.on('data', (d) => oido.push(...d));
+    await fetch(url('wa-audio/C3'), { method: 'POST', body: Buffer.from([9, 8, 7]), headers: { Authorization: 'Bearer ' + owner.token } });
+    assert.deepEqual(oido, [9, 8, 7], 'mi micrófono llega a WhatsApp');
+    const sinPermiso = await fetch(url('wa-audio/C3'), { headers: { Authorization: 'Bearer ' + otro.token } });
+    assert.equal(sinPermiso.status, 403);
+    await pedir('POST', 'owner/whatsapp/llamada/silencio', owner, { id: 'C3', silencio: true });
+    assert.equal(llamadaFalsa.silencio, true);
+    await pedir('POST', 'owner/whatsapp/llamada/colgar', owner, { id: 'C3' });
+    ctrl.abort();
+    assert.equal(llamadaFalsa.colgada, true);
+    assert.match(await ultimoTexto(), /^📞 Llamada de WhatsApp · 0:0\d$/);
+    // Llamar desde AsunaChat
+    gestor.place = async () => nuevaLlamadaFalsa('C4');
+    assert.equal((await pedir('POST', 'owner/whatsapp/llamada/llamar', owner, { chat: mary[0].id })).id, 'C4');
+    await pedir('POST', 'owner/whatsapp/llamada/llamar', owner, { chat: mary[0].id }, 409);   // ya hay una
+    llamadaFalsa.emit('stateChange', {}, { status: 'ended' });
+    assert.equal(await ultimoTexto(), '📞 Llamada de WhatsApp sin contestar');
 
     // 🔌 Desvinculado: no deja mandar (y no guarda el mensaje); los chats quedan como historial
     await pedir('POST', 'owner/whatsapp/desvincular', owner, {});

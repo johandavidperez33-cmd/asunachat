@@ -438,7 +438,7 @@ function chatParaApp(chat, uid) {
     return { id: chat.id, tipo: chat.tipo, nombre, foto: chat.tipo === 'privado' ? otro?.foto || null : chat.foto || null,
         otro, miembros: n, rol: yo ? (esAdmin(chat.id, uid) ? 'admin' : yo.rol) : null, ultimo, sinLeer, leidoPorTodos, entregadoPorTodos,
         racha: grupo ? rachaGrupo(chat.id) : null,
-        descripcion: grupo ? chat.descripcion || '' : '', ajustes, solicitudes };
+        descripcion: grupo ? chat.descripcion || '' : '', ajustes, solicitudes, whatsapp: !!chat.wa_jid };
 }
 
 class Problema extends Error { constructor(codigo, msg) { super(msg); this.codigo = codigo; } }
@@ -2144,6 +2144,13 @@ const servidor = http.createServer(async (req, res) => {
             const abi = ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'].includes(url.searchParams.get('abi')) ? '-' + url.searchParams.get('abi') : '';
             res.writeHead(302, { Location: `https://github.com/johandavidperez33-cmd/asunachat/releases/download/apk/asunachat${abi}.apk` });
             return res.end();
+        }
+        // 🎙️ Audio en vivo de una llamada de WhatsApp (solo el owner)
+        const waAudio = url.pathname.match(/^\/api\/wa-audio\/([A-Za-z0-9_.:-]{1,80})$/);
+        if (waAudio && (req.method === 'GET' || req.method === 'POST')) {
+            const yo = usuarioDelToken(token);
+            if (!yo || yo.id !== idDueno()) return responder(res, 403, { error: 'Solo el owner' });
+            return whatsapp.audioLlamada(req, res, waAudio[1]);
         }
         if (req.method === 'POST' && url.pathname === '/api/subir') {
             const yo = usuarioDelToken(token);
