@@ -205,7 +205,7 @@ function cambiarPresencia(uid, activa, dura = 35000) {
     const t = ahora();
     if (!activa) q('UPDATE usuarios SET ultima_vez = ? WHERE id = ?').run(t, uid);
     for (const contacto of contactosDe(uid)) avisar(contacto, { tipo: 'presencia', usuario: uid, enLinea: activa, ultimaVez: t });
-    if (uid === idDueno()) require('./whatsapp').presenciaOwner(activa);   // 📱 en WhatsApp también (solo con la app abierta)
+    require('./whatsapp').presencia(uid, activa);   // 📱 en WhatsApp también (solo con la app abierta; Owner o cuenta de prueba con WhatsApp)
 }
 setInterval(() => { for (const [uid, vence] of presenciaActiva) if (vence <= Date.now()) cambiarPresencia(uid, false); }, 3000).unref();
 // ✔️ El creador de AsunaChat (la primera cuenta que se creó, sin contar a Asuna IA): chulito azul y etiqueta "Creador"
@@ -244,7 +244,7 @@ const publico = (u) => u && { id: u.id, usuario: u.usuario, nombre: u.nombre, fo
     instantanea: null };   // (el sistema viejo de instantáneas se reemplazó por /api/instantaneas)
 const DIA = 24 * 60 * 60 * 1000;
 // 📱 Mis datos (incluye MI teléfono; a los demás nunca se les muestra el número de nadie)
-const mio = (u) => u && { ...publico(u), telefono: u.telefono || null, correo: u.correo || null };
+const mio = (u) => u && { ...publico(u), telefono: u.telefono || null, correo: u.correo || null, wa_vincular: !!u.wa_vincular && !esCreador(u.id) };   // 📱 el Owner le dio permiso de vincular su WhatsApp
 /** Deja el número solo con dígitos y con código de país: "+57 300 123 4567" → "573001234567". */
 function telefonoValido(v) {
     const t = String(v ?? '').replace(/[\s\-().]/g, '').replace(/^\+/, '').replace(/^00/, '');
@@ -291,7 +291,8 @@ function puedeVerInst(i, quien) {
 }
 function puedeVerEstados(dueno, quien) {
     if (dueno === quien) return true;
-    if (require('./whatsapp').esDeWhatsApp(dueno)) return quien === idDueno();   // 📱 estados de WhatsApp: solo el Owner
+    const deWa = require('./whatsapp').duenoDe(dueno);
+    if (deWa) return quien === deWa;   // 📱 estados de WhatsApp: solo el dueño de ese WhatsApp (el Owner o su cuenta de prueba)
     const modo = q('SELECT priv_estados p FROM usuarios WHERE id = ?').get(dueno)?.p || 'todos';
     const enLista = !!q('SELECT 1 FROM priv_estados WHERE usuario_id = ? AND otro_id = ?').get(dueno, quien);
     if (modo === 'contactos') return !!q('SELECT 1 FROM contactos WHERE usuario_id = ? AND contacto_id = ?').get(dueno, quien);
@@ -329,18 +330,18 @@ function menciones(chat, autor, contenido) {
     return ids.length ? JSON.stringify(ids) : null;
 }
 // 🏷️ Grupos de WhatsApp: "@92638753640543" se muestra como "@Nombre" (como en WhatsApp)
-function conEtiquetas(texto) {
+function conEtiquetas(texto, chatId) {
     if (!texto || !/@(\d{6,}|wa[0-9a-z])/i.test(texto)) return { texto, etiquetas: [] };
-    try { return require('./whatsapp').nombrarMenciones(texto); } catch { return { texto, etiquetas: [] }; }
+    try { return require('./whatsapp').nombrarMenciones(texto, chatId); } catch { return { texto, etiquetas: [] }; }
 }
 function mensajeParaApp(m) {
     if (!m) return null;
-    const eti = m.borrado ? { texto: '', etiquetas: [] } : conEtiquetas(m.texto || '');
+    const eti = m.borrado ? { texto: '', etiquetas: [] } : conEtiquetas(m.texto || '', m.chat_id);
     const u = m.usuario_id ? q('SELECT * FROM usuarios WHERE id = ?').get(m.usuario_id) : null;
     let resp = null;
     if (m.responde_a) {
         const r = q('SELECT m.*, u.nombre FROM mensajes m LEFT JOIN usuarios u ON u.id = m.usuario_id WHERE m.id = ?').get(m.responde_a);
-        if (r) resp = { id: r.id, usuario: r.usuario_id || null, nombre: r.nombre || '', texto: r.borrado ? '🚫 Mensaje eliminado' : (conEtiquetas(r.texto).texto || (r.foto ? (r.sticker ? '🌟 Sticker' : '📷 Foto') : r.archivo ? (r.archivo_tipo === 'voz' ? '🎤 Nota de voz' : '📎 ' + (r.archivo_nombre || 'Archivo')) : '')) };
+        if (r) resp = { id: r.id, usuario: r.usuario_id || null, nombre: r.nombre || '', texto: r.borrado ? '🚫 Mensaje eliminado' : (conEtiquetas(r.texto, r.chat_id).texto || (r.foto ? (r.sticker ? '🌟 Sticker' : '📷 Foto') : r.archivo ? (r.archivo_tipo === 'voz' ? '🎤 Nota de voz' : '📎 ' + (r.archivo_nombre || 'Archivo')) : '')) };
     }
     return { id: m.id, chat: m.chat_id, de: u && { id: u.id, usuario: u.usuario, nombre: u.nombre, foto: u.foto || null, ...insignias(u.id) },
         editado: m.borrado ? 0 : (m.editado || 0), menciones: !m.borrado && m.menciones ? JSON.parse(m.menciones) : [],
@@ -1455,7 +1456,7 @@ ruta('GET', '/api/owner/usuarios', ({ yo, url }) => {
     const t = String(url.searchParams.get('q') || '').trim().toLowerCase().replace(/[%_]/g, '');
     const filas = t ? q('SELECT * FROM usuarios WHERE usuario LIKE ? OR nombre LIKE ? ORDER BY id DESC LIMIT 50').all(`%${t}%`, `%${t}%`)
         : q('SELECT * FROM usuarios ORDER BY id DESC LIMIT 50').all();
-    return { usuarios: filas.map(u => ({ ...publico(u), suspendido: !!u.suspendido, creado: u.creado,
+    return { usuarios: filas.map(u => ({ ...publico(u), suspendido: !!u.suspendido, creado: u.creado, wa_vincular: !!u.wa_vincular, whatsapp: !!u.wa_jid,
         reportes: q("SELECT COUNT(*) n FROM reportes WHERE tipo = 'usuario' AND objetivo = ?").get(u.id).n })) };
 });
 ruta('POST', '/api/owner/suspender', ({ yo, cuerpo }) => {
@@ -1849,7 +1850,7 @@ ruta('POST', '/api/estados', ({ yo, cuerpo }) => {
 ruta('GET', '/api/estados', ({ yo }) => {
     const desde = ahora() - DIA, gente = [yo.id, ...contactosDe(yo.id).filter(uid => puedeVerEstados(uid, yo.id))];
     // 📱 Estados de WhatsApp de tus contactos (aunque no tengas chat con ellos)
-    if (esCreador(yo.id)) for (const { usuario_id } of q('SELECT DISTINCT e.usuario_id FROM estados e JOIN usuarios u ON u.id = e.usuario_id WHERE u.wa_jid IS NOT NULL AND e.creado > ?').all(desde))
+    if (esCreador(yo.id) || whatsapp.tieneWhatsApp(yo.id)) for (const { usuario_id } of q('SELECT DISTINCT e.usuario_id FROM estados e JOIN usuarios u ON u.id = e.usuario_id WHERE u.wa_jid IS NOT NULL AND IFNULL(u.wa_dueno, 0) = ? AND e.creado > ?').all(esCreador(yo.id) ? 0 : yo.id, desde))
         if (!gente.includes(usuario_id)) gente.push(usuario_id);
     const lista = [];
     for (const uid of gente) {

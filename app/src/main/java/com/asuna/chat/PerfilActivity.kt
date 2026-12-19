@@ -34,6 +34,16 @@ class PerfilActivity : Activity() {
         raiz.addView(ScrollView(this).apply { addView(col) }, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(raiz)
         pintar()
+        // 🔄 Por si el owner acaba de dar (o quitar) el permiso de WhatsApp: se pregunta al servidor
+        Thread {
+            val yo = try { Api.get("/api/yo").getJSONObject("yo") } catch (_: Exception) { return@Thread }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                val antes = Api.yo.optBoolean("wa_vincular")
+                Api.yo = Api.yo.put("wa_vincular", yo.optBoolean("wa_vincular"))
+                if (antes != yo.optBoolean("wa_vincular") && categoria == null) pintar()
+            }
+        }.start()
     }
 
     private fun pintar() {
@@ -44,6 +54,10 @@ class PerfilActivity : Activity() {
                     categoria = titulo; pintar()
                 }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@PerfilActivity, 10) })
             }
+            // 📱 Solo si el owner le dio permiso a esta cuenta: vincular SU WhatsApp (sus chats salen aquí, separados)
+            if (Api.yo.optBoolean("wa_vincular") && !Api.yo.optBoolean("creador"))
+                col.addView(tarjeta(R.drawable.ic_link, "Vincular WhatsApp", "Tus chats de WhatsApp dentro de Asuna") {
+                    startActivity(Intent(this, WhatsAppActivity::class.java)) }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@PerfilActivity, 10) })
             return
         }
         col.addView(Ui.boton(this, "‹ Todas las categorías", false) { categoria = null; pintar() })

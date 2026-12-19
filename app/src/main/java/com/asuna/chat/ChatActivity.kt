@@ -954,7 +954,7 @@ open class ChatActivity : Activity() {
     /** 🔁 Volver a mandar a WhatsApp un mensaje que no salió (⚠️). */
     private fun reintentarWhatsApp(id: Int) {
         mensajes[id]?.put("envio", "enviando"); pintarChecks(id)
-        enFondo({ Api.post("/api/owner/whatsapp/reintentar", "id" to id) }, alCaer = {
+        enFondo({ Api.post(WhatsAppActivity.base() + "/reintentar", "id" to id) }, alCaer = {
             mensajes[id]?.put("envio", "error"); pintarChecks(id); Ui.aviso(this, "Sin conexión, intenta otra vez")
         }) { }
     }
