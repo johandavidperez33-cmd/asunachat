@@ -580,7 +580,7 @@ open class ChatActivity : Activity() {
         if (vistas.containsKey(id) || id <= AccionesChat.vaciadoHasta(this, chatId)) return
         mensajes[id] = m
         Eventos.descargarAdjunto(this, m)
-        val v = burbuja(m)
+        val v = burbujaSegura(m)
         vistas[id] = v
         if (alInicio) {
             lista.addView(v, 0)
@@ -620,6 +620,13 @@ open class ChatActivity : Activity() {
         val detalle = primera.substringAfter("a tu estado").trim().ifEmpty { "Estado" }
         val resto = if (reac) primera.substringBefore(" Reaccionó").trim() else t.substringAfter('\n', "").trim()
         return Triple(detalle, resto, reac)
+    }
+
+    /** 🛡️ Un mensaje que no se puede dibujar (dato raro o sin memoria) sale como aviso y no cierra el chat. */
+    private fun burbujaSegura(m: JSONObject): View = try { burbuja(m) } catch (e: Throwable) {
+        if (e is OutOfMemoryError) Imagenes.liberar(true)
+        Ui.texto(this, "⚠️ No se pudo mostrar este mensaje", 13f, Ui.GRIS).apply {
+            gravity = Gravity.CENTER; setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 6)) }
     }
 
     private fun burbuja(m0: JSONObject): View {
@@ -1197,7 +1204,7 @@ open class ChatActivity : Activity() {
         val m = mensajes[id] ?: return
         val viejo = vistas[id] ?: return
         val pos = lista.indexOfChild(viejo); if (pos < 0) return
-        lista.removeView(viejo); val nuevo = burbuja(m); vistas[id] = nuevo; lista.addView(nuevo, pos)
+        lista.removeView(viejo); val nuevo = burbujaSegura(m); vistas[id] = nuevo; lista.addView(nuevo, pos)
         pintarChecks(id)
     }
 
@@ -2507,18 +2514,33 @@ private class StickerAsunaView(ctx: android.content.Context, private val foto: S
     private companion object {
         val lectores = java.util.concurrent.Executors.newFixedThreadPool(2)
     }
+    // 🎞️ Un grupo con muchos stickers animados cerraba la app (todos se decodificaban y se movían a la vez).
+    //    Ahora cada sticker se decodifica la primera vez que se ve y solo se mueve mientras está en pantalla.
+    private var pedido = false
+    private val marco = android.graphics.Rect()
+    private val alDesplazar = android.view.ViewTreeObserver.OnScrollChangedListener { revisar() }
+    private var observador: android.view.ViewTreeObserver? = null
 
     init {
         scaleType = ScaleType.FIT_CENTER
         contentDescription = "Sticker"
         setImageDrawable(null)
-        if (android.os.Build.VERSION.SDK_INT >= 28 && foto.endsWith(".webp", true)) {
-            cargarWebp()
-        } else {
-            Imagenes.cargar(foto, 512) { imagen ->
-                if (imagen != null) setImageBitmap(imagen)
-                else setImageResource(android.R.drawable.ic_dialog_alert)
-            }
+    }
+
+    private fun enPantalla() = isAttachedToWindow && isShown && getGlobalVisibleRect(marco)
+
+    /** Al aparecer: se carga (una vez) y se anima; al salir de la pantalla: se detiene. */
+    private fun revisar() {
+        val ver = enPantalla()
+        if (ver && !pedido) { pedido = true; cargar() }
+        val animacion = drawable as? android.graphics.drawable.Animatable ?: return
+        if (ver && !animacion.isRunning) animacion.start() else if (!ver && animacion.isRunning) animacion.stop()
+    }
+
+    private fun cargar() {
+        if (android.os.Build.VERSION.SDK_INT >= 28 && foto.endsWith(".webp", true)) cargarWebp()
+        else Imagenes.cargar(foto, 512) { imagen ->
+            if (imagen != null) setImageBitmap(imagen) else setImageResource(android.R.drawable.ic_dialog_alert)
         }
     }
 
@@ -2532,21 +2554,20 @@ private class StickerAsunaView(ctx: android.content.Context, private val foto: S
                 val lado = maxOf(info.size.width, info.size.height)
                 if (lado > 512) decoder.setTargetSampleSize((lado + 511) / 512)
             }
+            // 🛡️ Throwable: también la falta de memoria (antes cerraba la app entera)
             val imagen = try {
                 archivo?.takeIf { it.isFile }?.let { decodificar(it.readBytes()) }
-            } catch (_: Exception) { null } ?: try {
+            } catch (_: Throwable) { null } ?: try {
                 val datos = Api.bytes("/fotos/$foto")
-                decodificar(datos).also {
-                    try { archivo?.writeBytes(datos) } catch (_: Exception) { }
-                }
-            } catch (_: Exception) { null }
+                try { archivo?.writeBytes(datos) } catch (_: Exception) { }
+                decodificar(datos)
+            } catch (_: Throwable) { null }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 if (imagen != null) {
                     setImageDrawable(imagen)
                     if (imagen is android.graphics.drawable.AnimatedImageDrawable) {
                         imagen.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
-                        // Se arranca siempre que ya esté en pantalla (si no, el aviso de "visible" llegó antes y quedaba quieto)
-                        if (isAttachedToWindow) imagen.start()
+                        if (enPantalla()) imagen.start()
                     }
                 } else {
                     Imagenes.cargar(foto, 512) { bmp ->
@@ -2558,13 +2579,24 @@ private class StickerAsunaView(ctx: android.content.Context, private val foto: S
         }
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        observador = viewTreeObserver.also { it.addOnScrollChangedListener(alDesplazar) }
+        post { revisar() }
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        if (changed) post { revisar() }
+    }
+
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
-        val animacion = drawable as? android.graphics.drawable.Animatable ?: return
-        if (isVisible) animacion.start() else animacion.stop()
+        post { revisar() }
     }
 
     override fun onDetachedFromWindow() {
+        observador?.takeIf { it.isAlive }?.removeOnScrollChangedListener(alDesplazar); observador = null
         (drawable as? android.graphics.drawable.Animatable)?.stop()
         super.onDetachedFromWindow()
     }

@@ -390,6 +390,7 @@ object Imagenes {
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, op)
                 var m = 1; while (op.outWidth / m > ladoMax * 2 || op.outHeight / m > ladoMax * 2) m *= 2
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = m })?.also { cache.put(clave, it) }
+            } catch (_: OutOfMemoryError) { cache.evictAll(); null   // 🛡️ sin memoria: se suelta lo guardado y la app sigue
             } catch (_: Exception) { null }
             val l = synchronized(esperando) { esperando.remove(clave) } ?: emptyList()
             principal.post { l.forEach { it(bmp) } }
