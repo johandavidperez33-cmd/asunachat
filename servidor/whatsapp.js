@@ -227,6 +227,32 @@ function aprenderLid(lid0, pn0) {
 }
 
 /** La cuenta "de WhatsApp" de una persona (se crea la primera vez). */
+/** 🏷️ Etiquetas de WhatsApp: el texto trae "@92638753640543" (el número o el lid de la persona).
+ *  Se cambia por "@Nombre", como en WhatsApp. Devuelve { texto, etiquetas } (etiquetas = lo que se pinta en azul). */
+function nombreDeMencion(num) {
+    const lid = num + '@lid', pn = lidANumero.get(lid) || (num + '@s.whatsapp.net');
+    const yo = [sock?.user?.id, sock?.user?.lid].filter(Boolean).map(j => String(j).split('@')[0].split(':')[0]);
+    if (yo.includes(num)) { const d = ctx.idDueno(); const n = d && q('SELECT nombre FROM usuarios WHERE id = ?').get(d)?.nombre; if (n) return n; }
+    for (const j of [pn, lid]) {
+        const n = q('SELECT nombre FROM wa_contactos WHERE jid = ? AND nombre IS NOT NULL').get(j)?.nombre
+            || q('SELECT nombre FROM usuarios WHERE wa_jid = ?').get(j)?.nombre;
+        if (n) return n;
+    }
+    return lidANumero.has(lid) ? '+' + numeroDe(pn) : null;   // sin nombre guardado: su número (si se sabe)
+}
+function nombrarMenciones(texto) {
+    const etiquetas = [];
+    if (!texto || !/@\d{6,}/.test(texto)) return { texto, etiquetas };
+    const nuevo = String(texto).replace(/(^|[^\p{L}\p{N}_@])@(\d{6,20})(?!\d)/gu, (todo, antes, num) => {
+        const n = nombreDeMencion(num);
+        if (!n) return todo;
+        const e = '@' + String(n).trim();
+        if (!etiquetas.includes(e)) etiquetas.push(e);
+        return antes + e;
+    });
+    return { texto: nuevo, etiquetas };
+}
+
 function persona(jid, nombre) {
     // El nombre con que lo tienes guardado en tu agenda gana al que la persona se puso en WhatsApp
     nombre = q('SELECT nombre FROM wa_contactos WHERE jid = ? AND nombre IS NOT NULL').get(jid)?.nombre || nombre;
@@ -308,6 +334,11 @@ async function alLlegar(m) {
         if (!j || !String(j).endsWith('@lid')) continue;
         const pn = alt && String(alt).endsWith('@s.whatsapp.net') ? alt : await numeroDelLid(j);
         if (pn) aprenderLid(j, pn);
+    }
+    // 🏷️ Personas etiquetadas con su lid: se aprende su número para poder poner su nombre
+    for (const j of [].concat(Object.values(m.message ? desenvolver(m.message) || {} : {}).map(x => x?.contextInfo?.mentionedJid || []).flat()).slice(0, 20)) {
+        if (!String(j).endsWith('@lid') || lidANumero.has(normal(j))) continue;
+        const pn = await numeroDelLid(j); if (pn) aprenderLid(j, pn);
     }
     if (key.remoteJid === 'status@broadcast') return estadoDeWhatsApp(m);
     const jid = conNumero(key.remoteJid, key.remoteJidAlt);
@@ -902,6 +933,6 @@ function rutas(ruta, soloOwner) {
 }
 
 module.exports = {
-    iniciar, rutas, subirEstado, audioLlamada, antesDeEnviar, reenviar, leido, reaccion, borrado, editado, presenciaOwner, suscribir, escribiendo, esDeWhatsApp,
+    iniciar, rutas, subirEstado, audioLlamada, antesDeEnviar, reenviar, leido, reaccion, borrado, editado, presenciaOwner, suscribir, escribiendo, esDeWhatsApp, nombrarMenciones,
     _pruebas: { cambiarCarga: (f) => { cargar = f; baileys = null; }, cambiarMedia: (f) => { bajarMedia = f; }, sinPausas: () => { PAUSA_CONSULTAS = 0; }, cambiarVoip: (f) => { cargarVoip = f; voip = null; }, estado: () => estado },
 };

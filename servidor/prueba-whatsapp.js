@@ -228,6 +228,12 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     await pausa(40);
     assert.equal((await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.length, 3, 'lo nuevo con lid llega al mismo chat');
 
+    // 🏷️ Etiquetas: "@lid" se muestra con el nombre (como en WhatsApp); si no se sabe quién es, queda igual
+    falso.ev.emit('lid-mapping.update', { lid: '92638753640543@lid', pn: '573204215813@s.whatsapp.net' });
+    assert.deepEqual(whatsapp.nombrarMenciones('@92638753640543 @66447724278002 esté?'),
+        { texto: '@Mary @66447724278002 esté?', etiquetas: ['@Mary'] });
+    assert.deepEqual(whatsapp.nombrarMenciones('correo a@92638753640543'), { texto: 'correo a@92638753640543', etiquetas: [] });
+
     // 🟢 En línea dura hasta que WhatsApp avisa que se fue
     falso.ev.emit('presence.update', { id: '573204215813@s.whatsapp.net', presences: { '573204215813@s.whatsapp.net': { lastKnownPresence: 'available' } } });
     assert.equal((await pedir('GET', 'chats', owner)).chats.find(c => c.id === mary[0].id).otro.enLinea, true);
