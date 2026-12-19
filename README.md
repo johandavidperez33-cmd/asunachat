@@ -13,3 +13,15 @@ App de chat (Android) con servidor propio: cuentas, chats privados, grupos con a
 - `app/` → app Android (Kotlin). GitHub Actions la compila y la publica en la release `apk`.
 
 _Prueba de actualización automática (17/12/2026, 2)._
+
+## 🚀 Subida automática al servidor
+
+Una sola vez, en el servidor (como root):
+
+```
+curl -fsSL https://raw.githubusercontent.com/johandavidperez33-cmd/asunachat/claude/gallant-cray-x6jfz4/servidor/conectar-github.sh | bash
+```
+
+Muestra una llave y la IP: guárdalas en GitHub (Settings → Secrets and variables → Actions) como
+`SERVIDOR_LLAVE` y `SERVIDOR_IP`. Desde ahí, al unir un cambio del servidor, GitHub lo prueba y
+corre `instalar.sh` en el servidor solo. La llave solo puede actualizar AsunaChat.

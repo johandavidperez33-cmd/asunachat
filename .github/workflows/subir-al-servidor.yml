@@ -1,0 +1,79 @@
+# ==========================================================================
+#  🚀 SUBIR ASUNACHAT AL SERVIDOR (solo)
+#  Cuando un cambio del servidor llega a la rama principal (el Owner toca "Merge"),
+#  esto prueba el servidor y, si da 🟢, entra al servidor y corre instalar.sh.
+#  Si la prueba da 🔴, NO sube nada. También se puede correr a mano:
+#  pestaña "Actions" → "Subir al servidor" → "Run workflow".
+#  Necesita los secretos SERVIDOR_LLAVE y SERVIDOR_IP (ver servidor/conectar-github.sh).
+# ==========================================================================
+name: Subir al servidor
+
+on:
+  push:
+    branches: [claude/gallant-cray-x6jfz4]
+    paths: ["servidor/**", ".github/workflows/subir-al-servidor.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: subir-al-servidor
+  cancel-in-progress: false
+
+jobs:
+  subir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: ¿Ya está conectado el servidor?
+        id: secretos
+        env:
+          LLAVE: ${{ secrets.SERVIDOR_LLAVE }}
+          IP: ${{ secrets.SERVIDOR_IP }}
+        run: |
+          if [ -z "$LLAVE" ] || [ -z "$IP" ]; then
+            echo "::notice::Todavía no está conectado el servidor (faltan SERVIDOR_LLAVE y SERVIDOR_IP). Ver servidor/conectar-github.sh. No se sube nada."
+            echo "listo=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "listo=si" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.secretos.outputs.listo == 'si'
+
+      - uses: actions/setup-node@v4
+        if: steps.secretos.outputs.listo == 'si'
+        with:
+          node-version: "22"
+
+      - name: Probar el servidor
+        if: steps.secretos.outputs.listo == 'si'
+        working-directory: servidor
+        run: |
+          npm install --omit=dev --no-audit --no-fund --loglevel=error
+          node prueba.js
+          node --test prueba-whatsapp.js
+
+      - name: Preparar la llave del servidor
+        if: steps.secretos.outputs.listo == 'si'
+        env:
+          LLAVE: ${{ secrets.SERVIDOR_LLAVE }}
+          IP: ${{ secrets.SERVIDOR_IP }}
+        run: |
+          mkdir -p ~/.ssh
+          # (se quitan los saltos de línea de Windows por si la llave se pegó desde el Bloc de notas)
+          printf '%s\n' "$LLAVE" | tr -d '\r' > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          if ! ssh-keygen -y -f ~/.ssh/id_ed25519 >/dev/null 2>&1; then
+            echo "::error::SERVIDOR_LLAVE está mal pegada: debe ir completa, desde -----BEGIN OPENSSH PRIVATE KEY----- hasta -----END OPENSSH PRIVATE KEY-----."
+            exit 1
+          fi
+          ssh-keyscan -T 15 -H "$(echo "$IP" | tr -d '\r ')" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Actualizar AsunaChat en el servidor
+        if: steps.secretos.outputs.listo == 'si'
+        env:
+          IP: ${{ secrets.SERVIDOR_IP }}
+        run: |
+          IP=$(echo "$IP" | tr -d '\r ')
+          ANTES=$(ssh -o BatchMode=yes "root@$IP" version) || { echo "::error::El servidor no dejó entrar a GitHub. ¿Se corrió servidor/conectar-github.sh? ¿El servidor está prendido?"; exit 1; }
+          echo "Servidor tenía: $ANTES · GitHub tiene: $GITHUB_SHA"
+          ssh -o BatchMode=yes "root@$IP" actualizar

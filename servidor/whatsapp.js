@@ -130,6 +130,7 @@ async function conectar(numeroParaCodigo = null) {
                 return;
             }
             estado = 'desconectado';
+            todosFueraDeLinea();
             avisarOwner({ tipo: 'whatsapp_estado', estado });
             clearTimeout(temporizador);
             // 🛡️ Reconexión suave: espera creciente (5 s, 10 s… hasta 5 min) y un poco al azar, como un navegador de verdad
@@ -145,6 +146,7 @@ async function conectar(numeroParaCodigo = null) {
     s.ev.on('contacts.update', alContactos);
     // 🟢 "en línea", "escribiendo…" y "grabando…" de los demás
     s.ev.on('presence.update', (p) => { if (mia === generacion) { try { alPresencia(p); } catch { } } });
+    s.ev.on('lid-mapping.update', (m) => { if (mia === generacion) for (const x of [].concat(m || [])) { try { if (x?.lid && x?.pn) aprenderLid(x.lid, x.pn); } catch { } } });
 
     // 📥 Mensajes en orden (uno detrás de otro, aunque bajar una foto tarde)
     let fila = Promise.resolve();
@@ -166,7 +168,45 @@ const esGrupo = (j) => /@g\.us$/.test(j || '');
 const numeroDe = (j) => (String(j || '').endsWith('@s.whatsapp.net') ? String(j).split('@')[0].split(':')[0] : null);
 const normal = (j) => (baileys?.jidNormalizedUser ? baileys.jidNormalizedUser(j) : String(j || '').replace(/:\d+@/, '@'));
 /** Con número de teléfono cuando se conoce (así la misma persona no sale dos veces). */
-const conNumero = (j, alt) => normal(alt && String(alt).endsWith('@s.whatsapp.net') ? alt : j);
+const conNumero = (j, alt) => { const n = normal(alt && String(alt).endsWith('@s.whatsapp.net') ? alt : j); return lidANumero.get(n) || n; };
+
+const lidANumero = new Map();   // persona@lid → número@s.whatsapp.net (lo que se va aprendiendo)
+/** Baileys guarda qué número tiene cada lid: se le pregunta cuando un mensaje llega sin número. */
+async function numeroDelLid(lid) {
+    const n = lidANumero.get(normal(lid));
+    if (n) return n;
+    try { const pn = await sock?.signalRepository?.lidMapping?.getPNForLID?.(normal(lid)); return pn ? normal(pn) : null; } catch { return null; }
+}
+/** Se aprendió que [lid] es [pn]: si la persona ya salía dos veces (una con lid y otra con número), se une en una sola. */
+function aprenderLid(lid0, pn0) {
+    const lid = normal(lid0), pn = normal(String(pn0).replace(/:\d+@/, '@'));
+    if (!lid.endsWith('@lid') || !pn.endsWith('@s.whatsapp.net') || lidANumero.get(lid) === pn) return;
+    lidANumero.set(lid, pn);
+    const dueno = ctx.idDueno();
+    const uL = q('SELECT id FROM usuarios WHERE wa_jid = ?').get(lid), uP = q('SELECT id FROM usuarios WHERE wa_jid = ?').get(pn);
+    const cL = q('SELECT id FROM chats WHERE wa_jid = ?').get(lid), cP = q('SELECT id FROM chats WHERE wa_jid = ?').get(pn);
+    if (!uL && !cL) return;
+    const destinoU = uP?.id || uL?.id;
+    // 💬 Chats: el del lid se pasa al del número (o se queda con el número si era el único)
+    if (cL && cP) {
+        q('UPDATE mensajes SET chat_id = ? WHERE chat_id = ?').run(cP.id, cL.id);
+        q('DELETE FROM chats WHERE id = ?').run(cL.id);
+    } else if (cL) {
+        q('UPDATE chats SET wa_jid = ?, clave_privado = CASE WHEN tipo = ? THEN ? ELSE clave_privado END WHERE id = ?')
+            .run(pn, 'privado', [dueno, destinoU].sort((a, b) => a - b).join('-'), cL.id);
+    }
+    // 👤 Personas: la del lid se pasa a la del número
+    if (uL && uP) {
+        q('UPDATE mensajes SET usuario_id = ? WHERE usuario_id = ?').run(uP.id, uL.id);
+        q('UPDATE OR IGNORE reacciones SET usuario_id = ? WHERE usuario_id = ?').run(uP.id, uL.id);
+        q('UPDATE OR IGNORE miembros SET usuario_id = ? WHERE usuario_id = ?').run(uP.id, uL.id);
+        q('UPDATE estados SET usuario_id = ? WHERE usuario_id = ?').run(uP.id, uL.id);
+        q('DELETE FROM usuarios WHERE id = ?').run(uL.id);
+    } else if (uL) q('UPDATE usuarios SET wa_jid = ? WHERE id = ?').run(pn, uL.id);
+    q('UPDATE OR IGNORE wa_ids SET jid = ? WHERE jid = ?').run(pn, lid);
+    q('DELETE FROM wa_ids WHERE jid = ?').run(lid);
+    ctx.avisar(dueno, { tipo: 'chat', chat: cP?.id || cL?.id || 0 });
+}
 
 /** La cuenta "de WhatsApp" de una persona (se crea la primera vez). */
 function persona(jid, nombre) {
@@ -245,9 +285,13 @@ function desenvolver(msg) {
 
 async function alLlegar(m) {
     const key = m.key || {};
+    // 🔗 Una persona puede llegar con su "lid" (id oculto) o con su número: se une todo en el número, para que no salga dos veces
+    for (const [j, alt] of [[key.remoteJid, key.remoteJidAlt], [key.participant, key.participantAlt]]) {
+        if (!j || !String(j).endsWith('@lid')) continue;
+        const pn = alt && String(alt).endsWith('@s.whatsapp.net') ? alt : await numeroDelLid(j);
+        if (pn) aprenderLid(j, pn);
+    }
     if (key.remoteJid === 'status@broadcast') return estadoDeWhatsApp(m);
-    if (key.remoteJidAlt && String(key.remoteJid).endsWith('@lid')) lidANumero.set(normal(key.remoteJid), normal(key.remoteJidAlt));
-    if (key.participantAlt && String(key.participant).endsWith('@lid')) lidANumero.set(normal(key.participant), normal(key.participantAlt));
     const jid = conNumero(key.remoteJid, key.remoteJidAlt);
     if (!esPersona(jid) && !esGrupo(jid)) return;      // sin estados, canales ni listas de difusión
     const c = desenvolver(m.message);
@@ -377,10 +421,9 @@ function convertir(datos, args, ext) {
 }
 
 // ---------- 👥 Contactos ----------
-const lidANumero = new Map();   // persona@lid → número@s.whatsapp.net (lo que se va aprendiendo)
 function guardarContacto(c) {
     const pn = c.phoneNumber && String(c.phoneNumber).includes('@') ? c.phoneNumber : (c.phoneNumber ? String(c.phoneNumber).replace(/\D/g, '') + '@s.whatsapp.net' : null);
-    if (pn && c.id && String(c.id).endsWith('@lid')) lidANumero.set(normal(c.id), normal(pn));
+    if (pn && c.id && String(c.id).endsWith('@lid')) aprenderLid(c.id, pn);
     const jid = normal(pn || lidANumero.get(normal(c.id)) || c.id);
     if (!esPersona(jid)) return;
     const nombre = c.name ? String(c.name).slice(0, 60) : null;   // solo el nombre de TU agenda (no el que se pone cada quien)
@@ -390,6 +433,9 @@ function guardarContacto(c) {
 }
 
 // ---------- 🟢 Presencia ----------
+const enLineaWA = new Set();   // cuentas de WhatsApp que ahora salen en línea
+/** Todos fuera de línea (WhatsApp se desconectó o el Owner cerró la app: ya no llegan avisos). */
+function todosFueraDeLinea() { for (const id of enLineaWA) ctx.cambiarPresencia(id, false); enLineaWA.clear(); }
 const persAhora = (j) => { const n = normal(j); return q('SELECT id, nombre FROM usuarios WHERE wa_jid = ?').get(lidANumero.get(n) || n) || q('SELECT id, nombre FROM usuarios WHERE wa_jid = ?').get(n); };
 function alPresencia({ id, presences }) {
     const chatJid = normal(lidANumero.get(normal(id)) || id);
@@ -399,9 +445,14 @@ function alPresencia({ id, presences }) {
         if (!u) continue;
         const estadoP = p?.lastKnownPresence;
         if (estadoP === 'unavailable') {
+            enLineaWA.delete(u.id);
             ctx.cambiarPresencia(u.id, false);
             if (p.lastSeen) q('UPDATE usuarios SET ultima_vez = ? WHERE id = ?').run(Number(p.lastSeen) * 1000, u.id);
-        } else if (estadoP) ctx.cambiarPresencia(u.id, true);
+        } else if (estadoP) {
+            // WhatsApp avisa cuando la persona se va: hasta entonces sigue "en línea" (máx. 10 min sin noticias)
+            enLineaWA.add(u.id);
+            ctx.cambiarPresencia(u.id, true, 10 * 60_000);
+        }
         if ((estadoP === 'composing' || estadoP === 'recording') && chat)
             ctx.avisar(ctx.idDueno(), { tipo: 'escribiendo', chat: chat.id, usuario: u.id, nombre: (estadoP === 'recording' ? '🎤 ' : '') + u.nombre });
     }
@@ -409,7 +460,11 @@ function alPresencia({ id, presences }) {
 /** El Owner abrió o cerró AsunaChat: en WhatsApp sale "en línea" solo mientras la app está abierta (como WhatsApp Web).
  *  Al cerrarla vuelve a "no disponible", así el celular vuelve a sonar con los mensajes. */
 function presenciaOwner(activa) {
+    if (!activa) todosFueraDeLinea();   // sin la app abierta WhatsApp no manda el "en línea" de nadie
     if (estado !== 'conectado' || !sock) return;
+    // Con la app abierta: se pide el "en línea" de tus 10 chats privados más recientes (de a uno, con pausa)
+    if (activa) for (const c of q("SELECT c.id, c.wa_jid FROM chats c WHERE c.wa_jid LIKE '%@s.whatsapp.net' ORDER BY (SELECT MAX(id) FROM mensajes WHERE chat_id = c.id) DESC LIMIT 10").all())
+        enFila(() => suscribir(c));
     const s = sock; Promise.resolve().then(() => s.sendPresenceUpdate(activa ? 'available' : 'unavailable')).catch(() => {});
 }
 const suscritos = new Map();   // jid → cuándo se pidió su "en línea" (máx. una vez cada 5 min)

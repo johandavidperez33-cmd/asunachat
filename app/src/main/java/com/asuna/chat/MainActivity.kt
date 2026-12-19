@@ -747,8 +747,9 @@ class MainActivity : Activity() {
         f.addView(colFoto, LinearLayout.LayoutParams(Ui.dp(this, 58), -2))
         colFoto.addView(FrameLayout(this).apply {
             addView(Ui.avatar(context, 48, nombre, foto))
-            if (enLinea != null) addView(View(context).apply {
-                background = Ui.fondo(if (enLinea) 0xFF2ECC71.toInt() else 0xFFFF453A.toInt(), Ui.dp(context, 7).toFloat()).apply { setStroke(Ui.dp(context, 2), 0xFF141416.toInt()) }
+            // 🟢 Solo el punto verde cuando la persona está en línea (sin punto rojo cuando no lo está, como WhatsApp)
+            if (enLinea == true) addView(View(context).apply {
+                background = Ui.fondo(0xFF2ECC71.toInt(), Ui.dp(context, 7).toFloat()).apply { setStroke(Ui.dp(context, 2), 0xFF141416.toInt()) }
             }, FrameLayout.LayoutParams(Ui.dp(context, 14), Ui.dp(context, 14), Gravity.BOTTOM or Gravity.END))
         })
         val medio = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 8), 0) }
