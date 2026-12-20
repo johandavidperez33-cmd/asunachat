@@ -340,6 +340,20 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     let vacia;
     for (let i = 0; i < 40; i++) { vacia = (await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.at(-1); if (vacia.id !== oida.id) break; await pausa(50); }
     assert.match(vacia.texto || '', /Nota de voz de una vez/, 'la nota de voz de una vez vacía se avisa');
+    // 1️⃣ Lo normal de verdad: WhatsApp solo manda <unavailable type="view_once"/> y Baileys no lo pasa por messages.upsert
+    falso.ws.emit('CB:message', { tag: 'message', attrs: { from: '573204215813@s.whatsapp.net', id: 'V4', type: 'media', t: String(ts + 803), notify: 'Mary' }, content: [{ tag: 'unavailable', attrs: { type: 'view_once' } }] });
+    let cruda;
+    for (let i = 0; i < 40; i++) { cruda = (await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.at(-1); if (cruda.id !== vacia.id) break; await pausa(50); }
+    assert.match(cruda.texto || '', /de una vez \(ábrelo en tu celular\)/, 'el aviso crudo de "una vez" sale en AsunaChat');
+    falso.ws.emit('CB:message', { tag: 'message', attrs: { from: '573204215813@s.whatsapp.net', id: 'V4', type: 'media', t: String(ts + 803) }, content: [{ tag: 'unavailable', attrs: { type: 'view_once' } }] });
+    await pausa(80);
+    assert.equal((await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.at(-1).id, cruda.id, 'no se repite');
+    // 🎤 Nota de voz de una vez desde AsunaChat: sale como "una vez" también en WhatsApp
+    const yaIbanVoz = enviados.length;
+    await pedir('POST', `chats/${mary[0].id}/mensajes`, owner, { archivo: Buffer.from('audio').toString('base64'), nombre: 'voz.m4a', mime: 'audio/mp4', tipo: 'voz', una_vez: 1 });
+    for (let i = 0; i < 100 && enviados.length === yaIbanVoz; i++) await pausa(50);
+    assert.ok(enviados.at(-1).c.audio && enviados.at(-1).c.ptt, 'sale como nota de voz');
+    assert.equal(enviados.at(-1).c.viewOnce, true, 'la nota de voz sale como "una vez"');
 
     // 📸 Mis estados también en WhatsApp (prendido de entrada; se puede apagar)
     assert.equal((await pedir('GET', 'owner/whatsapp', owner)).estadosAWhatsApp, true, 'prendido de entrada');
