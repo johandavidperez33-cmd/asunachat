@@ -702,10 +702,10 @@ ruta('POST','/api/agenda',({yo,cuerpo})=>{
     const lista=Array.isArray(cuerpo.huellas)?cuerpo.huellas.slice(0,3000).map(String).filter(h=>/^[0-9a-f]{64}$/.test(h)):[];
     const hora=Math.floor(Date.now()/3600000), c=consultasAgenda.get(yo.id);
     const n=c&&c.hora===hora?c.n+1:1;
-    if(n>20) falla(429,'Demasiadas consultas, intenta en un rato');
+    if(n>60) falla(429,'Demasiadas consultas, intenta en un rato');
     consultasAgenda.set(yo.id,{hora,n});
     const pedidas=new Set(lista);
-    const usuarios=q('SELECT id,nombre,usuario,foto,telefono FROM usuarios WHERE id!=? AND telefono IS NOT NULL').all(yo.id)
+    const usuarios=q('SELECT id,nombre,usuario,foto,telefono FROM usuarios WHERE id!=? AND telefono IS NOT NULL AND wa_jid IS NULL AND COALESCE(suspendido,0)=0 ORDER BY nombre COLLATE NOCASE').all(yo.id)
         .filter(u=>pedidas.has(huellaTelefono(u.telefono))&&sinBloqueo(yo.id,u.id))
         .map(u=>{
             // Si tienes su número guardado en el celular, es tu contacto: le escribes directo, sin solicitud
