@@ -836,7 +836,7 @@ function otroMiembro(chat, cuerpo) {
 
 ruta('GET', '/api/chats/(\\d+)', ({ yo, params }) => {
     const chat = chatDe(params, yo);
-    const gente = q('SELECT u.id, u.usuario, u.nombre, m.rol FROM miembros m JOIN usuarios u ON u.id = m.usuario_id WHERE m.chat_id = ? ORDER BY m.rol, u.nombre')
+    const gente = q('SELECT u.id, u.usuario, u.nombre, u.foto, u.info, u.ultima_vez, m.rol FROM miembros m JOIN usuarios u ON u.id = m.usuario_id WHERE m.chat_id = ? ORDER BY m.rol, u.nombre')
         .all(chat.id).map(u => ({ ...publico(u), rol: esCreador(u.id) ? 'owner' : u.rol }));
     return { chat: chatParaApp(chat, yo.id), miembros: gente, invitacion: chat.invitacion };
 });

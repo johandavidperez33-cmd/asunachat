@@ -536,6 +536,10 @@ servidor.listen(0, async () => {
                 r.on('error', mal); r.end(JSON.stringify({ usuario: 'eva', nombre: 'Eva', clave: 'secreta5', telefono: '573007777123', correo: 'eva@prueba.com' }));
             });
             await api('POST', `/api/chats/${grupo}/agregar`, { usuario: 'eva' }, a.token);
+            // 👤 Perfil desde el grupo: la lista de miembros trae la info del perfil
+            await api('POST', '/api/yo/perfil', { nombre: 'Eva', usuario: 'eva', info: 'Hola, soy Eva' }, eva.token);
+            const evaEnGrupo = (await api('GET', `/api/chats/${grupo}`, null, b.token)).miembros.find(x => x.id === eva.yo.id);
+            revisar(evaEnGrupo?.info === 'Hola, soy Eva' && 'foto' in evaEnGrupo, 'el perfil del miembro trae su información');
             revisar((await api('POST', '/api/privado', { usuario: 'eva' }, b.token)).codigo === 403, 'fuera del grupo sigue pidiendo solicitud');
             const deGrupo = await api('POST', '/api/privado', { usuario: 'eva', grupo_id: grupo, usuario_id: eva.yo.id }, b.token);
             revisar(deGrupo.chat?.otro?.id === eva.yo.id, 'privado desde el grupo sin solicitud');
