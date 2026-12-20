@@ -246,6 +246,13 @@ open class ChatActivity : Activity() {
             addView(Ui.icono(context, R.drawable.ic_borrar, Ui.ROJO, 22).apply { visibility = View.GONE; setPadding(Ui.dp(context, 10), 0, 0, 0); setOnClickListener { terminarVoz(enviar = false); Ui.aviso(this@ChatActivity, "Nota de voz borrada") } }.also { basura = it },
                 LinearLayout.LayoutParams(Ui.dp(context, 32), Ui.dp(context, 22)))
             addView(Ui.texto(context, "", 14f, Ui.GRIS).apply { setPadding(Ui.dp(context, 8), 0, 0, 0) }.also { candado = it })
+            // 1️⃣ Con la grabación bloqueada: tocar para que la nota de voz se oiga una sola vez (como WhatsApp)
+            addView(Ui.texto(context, "1", 13f, Ui.GRIS, true).apply {
+                gravity = Gravity.CENTER; visibility = View.GONE; contentDescription = "Oír una vez"
+                background = Ui.fondo(0x00000000, Ui.dp(context, 13).toFloat()).apply { setStroke(Ui.dp(context, 1), Ui.GRIS) }
+                setOnClickListener { vozUnaVez = !vozUnaVez; pintarVozUnaVez()
+                    Ui.aviso(this@ChatActivity, if (vozUnaVez) "1️⃣ Se podrá oír una sola vez" else "Nota de voz normal") }
+            }.also { botonVozUnaVez = it }, LinearLayout.LayoutParams(Ui.dp(context, 26), Ui.dp(context, 26)).apply { leftMargin = Ui.dp(context, 8) })
         }
         abajo.addView(cajaGrabando, abajo.indexOfChild(cajaCampo) + 1, LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f))
         this.cajaCampo = cajaCampo
@@ -1490,8 +1497,8 @@ open class ChatActivity : Activity() {
         val tipo = mapOf(10 to "image/*", 11 to "video/*", 12 to "audio/*", 13 to "*/*", 15 to "image/*")[codigo]!!
         // 🎥 Videos: se pueden escoger varios a la vez
         if (codigo == 11) try { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("video/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), codigo); return } catch (_: Exception) {}
-        // 1️⃣ "1 vez": foto o video
-        if (codigo == 15) try { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")), codigo); return } catch (_: Exception) {}
+        // 1️⃣ "1 vez": foto, video o audio
+        if (codigo == 15) try { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*", "audio/*")), codigo); return } catch (_: Exception) {}
         // Fotos y videos: la galería del celular
         if (codigo == 10 || codigo == 11 || codigo == 15) {
             val donde = if (codigo == 11) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -1532,6 +1539,9 @@ open class ChatActivity : Activity() {
         }
         val uri = data?.data ?: data?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri ?: (if (req == 14) fotoCamara else null) ?: return
         if (req !in 10..15) return
+        // 🎤 Audio de una vez: sale directo (no pasa por el editor de fotos, que no sabe mostrar audio)
+        if (req == 15 && contentResolver.getType(uri)?.startsWith("audio") == true) {
+            enviarArchivo(uri, 12, conUsuarios(campo.text.toString().trim()).also { campo.setText("") }, 1); return }
         if (req == 10 || req == 11 || req == 14 || req == 15) {
             // Vista previa con editor, como WhatsApp
             startActivityForResult(Intent(this, PreviaActivity::class.java).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -1654,6 +1664,12 @@ open class ChatActivity : Activity() {
 
     private var bloqueada = false
     private var soltarBloqueo = false
+    private var vozUnaVez = false
+    private lateinit var botonVozUnaVez: TextView
+    private fun pintarVozUnaVez() {
+        botonVozUnaVez.setTextColor(if (vozUnaVez) Ui.NEGRO else Ui.GRIS)
+        botonVozUnaVez.background = Ui.fondo(if (vozUnaVez) Ui.ROSA else 0x00000000, Ui.dp(this, 13).toFloat()).apply { if (!vozUnaVez) setStroke(Ui.dp(this@ChatActivity, 1), Ui.GRIS) }
+    }
     private var yInicio = 0f
     private fun tocarEnviar(e: android.view.MotionEvent) {
         // Que el scroll no se robe el dedo mientras se graba
@@ -1728,6 +1744,7 @@ open class ChatActivity : Activity() {
         pildora?.let { p -> pildora = null; p.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(180).withEndAction { raiz.removeView(p) }.start() }
         textoCancelar.text = "Toca 🗑 para borrar"
         basura.visibility = View.VISIBLE
+        vozUnaVez = false; pintarVozUnaVez(); botonVozUnaVez.visibility = View.VISIBLE
         (getSystemService(VIBRATOR_SERVICE) as? android.os.Vibrator)?.vibrate(android.os.VibrationEffect.createOneShot(25, 80))
     }
 
@@ -1757,6 +1774,7 @@ open class ChatActivity : Activity() {
     private fun terminarVoz(enviar: Boolean) {
         val g = grabadora ?: return
         grabadora = null; reloj.removeCallbacks(tic)
+        val unaVezVoz = vozUnaVez; vozUnaVez = false; botonVozUnaVez.visibility = View.GONE
         bloqueada = false; basura.visibility = View.GONE; candado.text = ""; candado.translationY = 0f; textoCancelar.text = "‹ desliza para cancelar"
         iconoEnviar.setImageResource(if (campo.text.isNullOrBlank()) R.drawable.ic_mic else R.drawable.ic_enviar)
         botonEnviar.animate().scaleX(1f).scaleY(1f).translationX(0f).setDuration(120).start()
@@ -1768,7 +1786,7 @@ open class ChatActivity : Activity() {
         val f = archivoVoz ?: return
         if (!enviar || !ok || dur < 800) { f.delete(); if (enviar && dur < 800) Ui.aviso(this, "Mantén presionado para grabar"); return }
         val seg = (dur / 1000).toInt().coerceAtLeast(1)
-        enFondo({ Adjunto(android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP), "voz_$seg.m4a", "audio/mp4", "voz").also { f.delete() } }) { enviar("", null, it) }
+        enFondo({ Adjunto(android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP), "voz_$seg.m4a", "audio/mp4", "voz").also { f.delete() } }) { enviar("", null, it, veces = if (unaVezVoz) 1 else 0) }
     }
 
     /** Burbuja de nota de voz: ▶, barritas que se llenan al sonar y la duración. */

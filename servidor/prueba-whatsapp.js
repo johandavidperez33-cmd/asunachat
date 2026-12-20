@@ -335,6 +335,11 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     for (let i = 0; i < 40; i++) { oida = (await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.at(-1); if (oida.archivo) break; await pausa(50); }
     assert.equal(oida.unaVez, true, 'audio llega como "una vez"');
     assert.equal(oida.archivo?.tipo, 'voz', 'con el audio para oír');
+    // 1️⃣ Nota de voz de una vez que WhatsApp manda vacía al vinculado: antes no salía nada, ahora queda el aviso
+    falso.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '573204215813@s.whatsapp.net', id: 'V3', fromMe: false }, message: { viewOnceMessageV2Extension: {} }, messageTimestamp: ts + 802 }] });
+    let vacia;
+    for (let i = 0; i < 40; i++) { vacia = (await pedir('GET', `chats/${mary[0].id}/mensajes`, owner)).mensajes.at(-1); if (vacia.id !== oida.id) break; await pausa(50); }
+    assert.match(vacia.texto || '', /Nota de voz de una vez/, 'la nota de voz de una vez vacía se avisa');
 
     // 📸 Mis estados también en WhatsApp (prendido de entrada; se puede apagar)
     assert.equal((await pedir('GET', 'owner/whatsapp', owner)).estadosAWhatsApp, true, 'prendido de entrada');

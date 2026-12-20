@@ -67,6 +67,10 @@ class PilaInstantaneas(c: Context) : FrameLayout(c) {
 }
 
 class InstantaneasActivity : androidx.activity.ComponentActivity() {
+    /** 🔇 Las instantáneas se ven sin sonido y no cortan la música que esté sonando. */
+    private fun mudo(v: android.widget.VideoView) {
+        if (android.os.Build.VERSION.SDK_INT >= 26) v.setAudioFocusRequest(android.media.AudioManager.AUDIOFOCUS_NONE)
+    }
     private lateinit var raiz: FrameLayout
     private var recibidas = JSONArray()
     private var indice = 0
@@ -133,8 +137,9 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
                             override fun onViewAttachedToWindow(v: View) {}
                             override fun onViewDetachedFromWindow(v: View) { reproductor.stopPlayback() }
                         })
+                        mudo(reproductor)
                         reproductor.setVideoURI(android.net.Uri.fromFile(archivo))
-                        reproductor.setOnPreparedListener { reproductor.start() }
+                        reproductor.setOnPreparedListener { it.setVolume(0f, 0f); reproductor.start() }
                     }
                 }
             } else {
@@ -343,7 +348,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         boton.background = Ui.fondo(Color.RED,d(100).toFloat())
         try {
             val pendiente = video.output.prepareRecording(this, opciones)
-            if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) pendiente.withAudioEnabled()
+            // 🔇 Las instantáneas no llevan sonido: el vídeo se graba sin micrófono
             grabacion = pendiente.start(androidx.core.content.ContextCompat.getMainExecutor(this)) { evento ->
                 when (evento) {
                     is androidx.camera.video.VideoRecordEvent.Start -> {
@@ -370,8 +375,9 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         raiz.setBackgroundColor(Color.BLACK)
         val video = android.widget.VideoView(this)
         raiz.addView(video, FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
+        mudo(video)
         video.setVideoURI(android.net.Uri.fromFile(f))
-        video.setOnPreparedListener { p -> p.isLooping = true; video.start() }
+        video.setOnPreparedListener { p -> p.isLooping = true; p.setVolume(0f, 0f); video.start() }
         raiz.addView(barraArriba("Vista previa del vídeo", "Máximo 6 segundos").apply {
             ((this as? android.view.ViewGroup)?.getChildAt(0))?.setOnClickListener { video.stopPlayback(); f.delete(); fin() }
         }, FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
@@ -507,7 +513,8 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
                         override fun onViewAttachedToWindow(view:View) {}
                         override fun onViewDetachedFromWindow(view:View) { v.stopPlayback() }
                     })
-                    v.setVideoURI(android.net.Uri.fromFile(f)); v.setOnPreparedListener { it.isLooping = true; v.start() }
+                    mudo(v)
+                    v.setVideoURI(android.net.Uri.fromFile(f)); v.setOnPreparedListener { it.isLooping = true; it.setVolume(0f, 0f); v.start() }
                 }
             }
         }
