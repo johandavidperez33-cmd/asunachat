@@ -105,7 +105,23 @@ for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez 
     ['usuarios', 'correo TEXT'], ['usuarios', 'codigo_rec TEXT']]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
 }
-const q = (sql) => db.prepare(sql);
+// ⚡ Cada consulta se prepara UNA sola vez y se reutiliza (prepararla en cada pedido era lo que más CPU gastaba).
+//    Tope de 1.000 por si alguna consulta se arma con texto variable.
+const preparadas = new Map();
+const q = (sql) => {
+    let st = preparadas.get(sql);
+    if (!st) { if (preparadas.size >= 1000) preparadas.clear(); st = db.prepare(sql); preparadas.set(sql, st); }
+    return st;
+};
+// 🔎 Índices para búsquedas que antes recorrían la tabla entera (fotos de perfil, archivos, correo al entrar, sesiones, estados)
+db.exec(`CREATE INDEX IF NOT EXISTS idx_mensajes_archivo ON mensajes(archivo) WHERE archivo IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_usuarios_foto ON usuarios(foto) WHERE foto IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_usuarios_correo ON usuarios(correo) WHERE correo IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_sesiones_usuario ON sesiones(usuario_id);
+CREATE INDEX IF NOT EXISTS idx_estados_usuario ON estados(usuario_id, id);
+CREATE INDEX IF NOT EXISTS idx_estados_creado ON estados(creado);
+CREATE INDEX IF NOT EXISTS idx_instantaneas_usuario ON instantaneas(usuario_id, id);
+CREATE INDEX IF NOT EXISTS idx_instantaneas_creado ON instantaneas(creado);`);
 // 🙋 Solicitudes para entrar a grupos que piden aprobación
 db.exec('CREATE TABLE IF NOT EXISTS solicitudes (chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, creado INTEGER NOT NULL, PRIMARY KEY (chat_id, usuario_id))');
 // 📱 Un número de teléfono = una sola cuenta (como WhatsApp)
@@ -144,16 +160,48 @@ function frenadoRec(ip) {
     return lista.length >= 10;
 }
 function anotarIntentoRec(ip) { (intentosRec.get(ip) || intentosRec.set(ip, []).get(ip)).push(ahora()); }
+// 🧹 Cada 10 min se olvidan los intentos viejos (antes estas listas crecían sin fin con cada IP nueva)
+setInterval(() => {
+    const t = ahora();
+    for (const m of [intentos, intentosRec]) for (const [ip, lista] of m) if (!lista.some(x => t - x < 10 * 60 * 1000)) m.delete(ip);
+}, 10 * 60 * 1000).unref();
 
 // ---------- 📡 Tiempo real ----------
 const conexiones = new Map(); // usuario_id -> Set(res)
+// ⚡ Los avisos de un mismo momento se juntan y salen en UNA sola escritura por celular
+//    (al enviar a un grupo salen "mensaje", "entregado" y "leído" seguidos: antes eran 3 escrituras por miembro).
+const porEnviar = new Map();   // res -> texto pendiente
+let envioProgramado = false;
+// 🐢 Celular que no recibe (internet muerto pero sin cerrar): si se le acumula más de 1 MB, se corta y la app se reconecta sola
+const MAX_PENDIENTE = 1024 * 1024;
+function vaciarEnvios() {
+    envioProgramado = false;
+    for (const [res, texto] of porEnviar) {
+        if (res.destroyed || res.writableEnded) continue;
+        if (res.writableLength > MAX_PENDIENTE) { res.destroy(); continue; }
+        res.write(texto);
+    }
+    porEnviar.clear();
+}
+function escribirEvento(res, texto) {
+    const antes = porEnviar.get(res);
+    porEnviar.set(res, antes ? antes + texto : texto);
+    if (!envioProgramado) { envioProgramado = true; setImmediate(vaciarEnvios); }
+}
+const textoEvento = (evento) => `data: ${JSON.stringify(evento)}\n\n`;
+function avisarTexto(usuarioId, texto) {
+    const s = conexiones.get(usuarioId);
+    if (s) for (const res of s) escribirEvento(res, texto);
+}
 function avisar(usuarioId, evento) {
-    for (const res of conexiones.get(usuarioId) || []) res.write(`data: ${JSON.stringify(evento)}\n\n`);
+    if (conexiones.has(usuarioId)) avisarTexto(usuarioId, textoEvento(evento));
 }
 function avisarChat(chatId, evento) {
-    for (const { usuario_id } of q('SELECT usuario_id FROM miembros WHERE chat_id = ?').all(chatId)) avisar(usuario_id, evento);
+    let texto = null;   // el evento se convierte a texto una sola vez para todo el grupo
+    for (const { usuario_id } of q('SELECT usuario_id FROM miembros WHERE chat_id = ?').all(chatId))
+        if (conexiones.has(usuario_id)) avisarTexto(usuario_id, texto ??= textoEvento(evento));
 }
-setInterval(() => { for (const s of conexiones.values()) for (const res of s) res.write(': latido\n\n'); }, 10000).unref();
+setInterval(() => { for (const s of conexiones.values()) for (const res of s) escribirEvento(res, ': latido\n\n'); }, 10000).unref();
 
 // 🚀 Actualizaciones al instante: el servidor mira cada minuto si GitHub publicó una versión nueva de la app
 //    y se lo avisa en ese momento a todos los celulares conectados (ellos la bajan e instalan solos).
@@ -388,7 +436,10 @@ function guardarMensaje(chatId, usuarioId, texto, foto, sistema = 0, respondeA =
     // ✓✓ A quien tiene la app conectada el mensaje le llegó en este instante: queda "entregado"
     if (!sistema) {
         const llegaron = q('SELECT usuario_id FROM miembros WHERE chat_id = ? AND usuario_id != ?').all(chatId, usuarioId ?? 0).filter(x => conexiones.has(x.usuario_id));
-        for (const x of llegaron) q('UPDATE miembros SET entregado = MAX(entregado, ?) WHERE chat_id = ? AND usuario_id = ?').run(m.id, chatId, x.usuario_id);
+        const marcar = q('UPDATE miembros SET entregado = MAX(entregado, ?) WHERE chat_id = ? AND usuario_id = ?');
+        if (llegaron.length > 1) db.exec('BEGIN');   // una sola escritura al disco para todo el grupo
+        try { for (const x of llegaron) marcar.run(m.id, chatId, x.usuario_id); }
+        finally { if (llegaron.length > 1) db.exec('COMMIT'); }
         if (llegaron.length) avisarChat(chatId, { tipo: 'entregado', chat: chatId });
     }
     return m;
@@ -710,6 +761,7 @@ ruta('GET','/api/descubrir',({yo,url})=>{
 // 📇 Agenda del celular: la app manda el SHA-256 de los últimos 10 dígitos de cada número guardado
 // (nunca los números) y aquí se responde quiénes de esos tienen cuenta. Límite de consultas para que no se abuse.
 const consultasAgenda = new Map();
+setInterval(() => { const h = Math.floor(Date.now() / 3600000); for (const [u, c] of consultasAgenda) if (c.hora !== h) consultasAgenda.delete(u); }, 10 * 60 * 1000).unref();
 const huellaTelefono = (t) => crypto.createHash('sha256').update(String(t || '').replace(/\D/g, '').slice(-10)).digest('hex');
 ruta('POST','/api/agenda',({yo,cuerpo})=>{
     const lista=Array.isArray(cuerpo.huellas)?cuerpo.huellas.slice(0,3000).map(String).filter(h=>/^[0-9a-f]{64}$/.test(h)):[];
@@ -854,7 +906,7 @@ ruta('GET', '/api/chats/(\\d+)', ({ yo, params }) => {
     return { chat: chatParaApp(chat, yo.id), miembros: gente, invitacion: chat.invitacion };
 });
 
-ruta('POST', '/api/chats/(\\\\d+)/racha', ({ yo, params, cuerpo }) => {
+ruta('POST', '/api/chats/(\\d+)/racha', ({ yo, params, cuerpo }) => {
     const chat=chatDe(params,yo); soloAdmin(chat,yo);
     if(chat.tipo!=='grupo' || typeof cuerpo.activa!=='boolean') falla(400,'Ajuste de racha inválido');
     q('INSERT INTO racha_config VALUES(?,?) ON CONFLICT(chat_id) DO UPDATE SET activa=excluded.activa').run(chat.id,cuerpo.activa?1:0);
@@ -872,6 +924,7 @@ function textoDelChat(chatId, limite) {
     }).filter(x => x.linea.trim());
 }
 const iaChatUltimo = new Map();   // usuario → último pedido (para no gastar la IA sin control)
+setInterval(() => { const t = ahora(); for (const [u, h] of iaChatUltimo) if (t - h > 60000) iaChatUltimo.delete(u); }, 10 * 60 * 1000).unref();
 ruta('POST', '/api/chats/(\\d+)/ia', async ({ yo, params, cuerpo }) => {
     const chat = chatDe(params, yo);
     const accion = String(cuerpo.accion || '');
@@ -2016,6 +2069,8 @@ ruta('POST', '/api/estados/(\\d+)/borrar', ({ yo, params }) => {
 });
 // ---------- 📸 Instantáneas (como Instagram): foto rápida, sin editar, se borra al verla y dura 24 h ----------
 require('./espacios')({db,q,ruta,falla,esAdmin,miembro,avisar,tomarSubida,ahora});
+// 🔎 Al conectarse cada celular se buscan sus avisos de canales: con este índice no se recorre la tabla entera
+db.exec('CREATE INDEX IF NOT EXISTS idx_avisos_espacio_uid ON avisos_espacio(uid, post)');
 if (!q('PRAGMA table_info(instantaneas)').all().some(c=>c.name==='video')) db.exec('ALTER TABLE instantaneas ADD COLUMN video TEXT');
 function limpiarInst(i) {
     borrarFoto(i.foto);
@@ -2093,6 +2148,10 @@ limpiarVencidos();
 setInterval(limpiarVencidos, 60 * 1000).unref();
 
 // ---------- 🌐 Servidor HTTP ----------
+/** 📤 Manda un archivo del disco; si falla a mitad (se borró, disco), se corta esa respuesta sin tumbar nada. */
+function mandarArchivo(res, archivo) {
+    require('stream').pipeline(fs.createReadStream(archivo), res, () => {});
+}
 function responder(res, codigo, datos) {
     res.writeHead(codigo, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(datos));
@@ -2200,7 +2259,7 @@ const servidor = http.createServer(async (req, res) => {
             const archivo=path.join(FOTOS,u.foto);
             if(!fs.existsSync(archivo))return responder(res,404,{error:'No disponible'});
             res.writeHead(200,{'Content-Type':u.foto.endsWith('.png')?'image/png':u.foto.endsWith('.webp')?'image/webp':'image/jpeg','Cache-Control':'private, no-store'});
-            return fs.createReadStream(archivo).pipe(res);
+            return mandarArchivo(res, archivo);
         }
         // 🖼️ Fotos: nombre aleatorio largo (imposible de adivinar)
         const foto = url.pathname.match(/^\/fotos\/([A-Za-z0-9_-]+\.(jpg|png|webp))$/);
@@ -2213,7 +2272,7 @@ const servidor = http.createServer(async (req, res) => {
             const archivo = path.join(FOTOS, foto[1]);
             if (!fs.existsSync(archivo)) return responder(res, 404, { error: 'Esta foto ya no está en el servidor (tenía más de 90 días)' });
             res.writeHead(200, { 'Content-Type': foto[2] === 'png' ? 'image/png' : foto[2] === 'webp' ? 'image/webp' : 'image/jpeg', 'Cache-Control': perfil ? 'private, no-store' : 'public, max-age=31536000' });
-            return fs.createReadStream(archivo).pipe(res);
+            return mandarArchivo(res, archivo);
         }
         // 📎 Archivos (videos, audios, documentos): también con nombre aleatorio imposible de adivinar
         const arch = url.pathname.match(/^\/archivos\/([A-Za-z0-9_-]+\.[a-z0-9]{1,8})$/);
@@ -2222,7 +2281,7 @@ const servidor = http.createServer(async (req, res) => {
             if (!fs.existsSync(archivo)) return responder(res, 404, { error: 'Este archivo ya no está en el servidor (tenía más de 90 días)' });
             const fila = q('SELECT archivo_mime FROM mensajes WHERE archivo = ?').get(arch[1]);
             res.writeHead(200, { 'Content-Type': fila?.archivo_mime || 'application/octet-stream', 'Content-Length': fs.statSync(archivo).size, 'Cache-Control': 'public, max-age=31536000' });
-            return fs.createReadStream(archivo).pipe(res);
+            return mandarArchivo(res, archivo);
         }
         // 📦 APK de la última versión (con reanudación por partes)
         const apk = url.pathname.match(/^\/apk\/(\d+)\/(asunachat-[a-z0-9_-]+\.apk)$/);
@@ -2310,6 +2369,9 @@ const servidor = http.createServer(async (req, res) => {
 
 if (require.main === module) {
     servidor.requestTimeout = 30 * 60 * 1000;   // subidas grandes (videos 4K) con internet lento
+    // 🔁 Conexiones con Caddy abiertas más tiempo que las de Caddy (evita errores 502 sueltos al reutilizarlas)
+    servidor.keepAliveTimeout = 125 * 1000;
+    servidor.headersTimeout = 130 * 1000;
     servidor.listen(PUERTO, () => console.log(`💬 AsunaChat escuchando en el puerto ${PUERTO} (datos en ${DATOS})`));
     const apagar = () => { servidor.close(); try { db.close(); } catch {} process.exit(0); };
     process.on('SIGTERM', apagar); process.on('SIGINT', apagar);

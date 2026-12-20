@@ -412,11 +412,19 @@ object Imagenes {
         hilos.execute {
             val bmp = try {
                 val f = CacheEstados.foto(foto) ?: archivo(foto)
-                val bytes = if (f != null && f.exists()) f.readBytes() else Api.bytes("/fotos/$foto").also { b -> try { f?.writeBytes(b) } catch (_: Exception) { } }
                 val op = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, op)
-                var m = 1; while (op.outWidth / m > ladoMax * 2 || op.outHeight / m > ladoMax * 2) m *= 2
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = m })?.also { cache.put(clave, it) }
+                val bmp0 = if (f != null && f.exists()) {
+                    // 🧠 Ya está en el celular: se lee directo del archivo (sin copiar la foto entera a la memoria antes)
+                    BitmapFactory.decodeFile(f.path, op)
+                    var m = 1; while (op.outWidth / m > ladoMax * 2 || op.outHeight / m > ladoMax * 2) m *= 2
+                    BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = m })
+                } else {
+                    val bytes = Api.bytes("/fotos/$foto").also { b -> try { f?.writeBytes(b) } catch (_: Exception) { } }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, op)
+                    var m = 1; while (op.outWidth / m > ladoMax * 2 || op.outHeight / m > ladoMax * 2) m *= 2
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = m })
+                }
+                bmp0?.also { cache.put(clave, it) }
             } catch (_: OutOfMemoryError) { cache.evictAll(); null   // 🛡️ sin memoria: se suelta lo guardado y la app sigue
             } catch (_: Exception) { null }
             val l = synchronized(esperando) { esperando.remove(clave) } ?: emptyList()

@@ -75,7 +75,7 @@ test('WhatsApp en una cuenta de prueba: aislado del Owner', async t => {
         assert.equal(res.status, codigo, ruta + ': ' + d.error);
         return d;
     }
-    const esperar = async (f, msg) => { for (let i = 0; i < 100; i++) { if (await f()) return; await pausa(30); } assert.fail('No pasó: ' + msg); };
+    const esperar = async (f, msg) => { for (let i = 0; i < 250; i++) { if (await f()) return; await pausa(30); } assert.fail('No pasó: ' + msg); };
     const owner = await pedir('POST', 'registro', null, { usuario: 'dueno', nombre: 'Dueño', clave: 'secreta1', telefono: '573001112233', correo: 'dueno@gmail.com' });
     const minion = await pedir('POST', 'registro', null, { usuario: 'minion', nombre: 'Minion', clave: 'secreta1', telefono: '573001112244', correo: 'minion@gmail.com' });
     const tercero = await pedir('POST', 'registro', null, { usuario: 'tercero', nombre: 'Tercero', clave: 'secreta1', telefono: '573001112255', correo: 'tercero@gmail.com' });

@@ -38,10 +38,11 @@ object Eventos {
         vigilarRed()
         hilo = Thread {
             var espera = 300L
+            var fallos = 0
             while (activo && mia == generacion) {
                 try {
                     val (c2, lector) = Api.eventos()
-                    con = c2; espera = 300L
+                    con = c2; espera = 300L; fallos = 0
                     while (activo && mia == generacion) {
                         val linea = lector.readLine() ?: break
                         if (!linea.startsWith("data: ")) continue
@@ -51,8 +52,11 @@ object Eventos {
                 } catch (e: Api.Error) {
                     if (e.codigo == 401) { activo = false; break }
                 } catch (_: Throwable) { }   // (también falta de memoria: el hilo sigue vivo y reconecta)
-                try { Thread.sleep(espera) } catch (_: InterruptedException) { }
-                espera = minOf(espera * 2, 3000L)   // se reconecta rápido (máx. 3 s)
+                // 🎲 Un poco de azar: si el servidor se reinicia, no vuelven todos los celulares en el mismo milisegundo
+                try { Thread.sleep(espera / 2 + (Math.random() * espera).toLong()) } catch (_: InterruptedException) { }
+                // Se reconecta rápido (máx. 3 s); si sigue fallando un buen rato (servidor caído), espera hasta 15 s para no gastar batería
+                fallos++
+                espera = minOf(espera * 2, if (fallos < 8) 3000L else 15000L)
             }
         }.apply { isDaemon = true; start() }
     }

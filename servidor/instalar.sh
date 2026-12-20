@@ -39,9 +39,12 @@ cat > /etc/systemd/system/asunachat.service <<UNIDAD
 [Unit]
 Description=AsunaChat
 After=network.target
+# 🔁 Que systemd nunca deje de reiniciarlo, aunque se caiga varias veces seguidas
+StartLimitIntervalSec=0
 [Service]
 WorkingDirectory=/opt/asunachat/servidor
-ExecStart=$(command -v node) --no-warnings servidor.js
+# 🧠 Memoria de JavaScript con tope (800 MB, por debajo de MemoryMax): limpia antes y no llega a que lo maten de golpe
+ExecStart=$(command -v node) --no-warnings --max-old-space-size=800 servidor.js
 Environment=PUERTO=8200
 Environment=DATOS=/var/lib/asunachat
 Environment=MALLOC_ARENA_MAX=2
@@ -51,6 +54,10 @@ Restart=always
 RestartSec=3
 # 🧠 Hasta 1,2 GB de los 2 GB del VPS (con 400 MB se reiniciaba con varias subidas a la vez y todos se desconectaban)
 MemoryMax=1200M
+# 📡 Cada celular conectado usa un "archivo abierto": el tope normal (1.024) cortaba a la gente pasando de ~1.000 conectados
+LimitNOFILE=65535
+# ⏱️ Al reiniciar, si no se apaga en 15 s se fuerza (así vuelve rápido)
+TimeoutStopSec=15
 [Install]
 WantedBy=multi-user.target
 UNIDAD
