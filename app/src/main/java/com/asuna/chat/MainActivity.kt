@@ -1530,21 +1530,41 @@ class MainActivity : Activity() {
             try { startActivity(Intent(Intent.ACTION_INSERT, android.provider.ContactsContract.Contacts.CONTENT_URI)) } catch (_: Exception) { agregandoContacto = false; Ui.aviso(this, "No se pudo abrir Contactos") } }
         enFondo({
             val nombres = HashMap<String, String>()   // huella -> nombre como lo tienes guardado
+            val sha = java.security.MessageDigest.getInstance("SHA-256")
+            fun huella(d: String) = sha.digest(d.takeLast(10).toByteArray()).joinToString("") { "%02x".format(it) }
+            // País del celular (SIM, red o idioma) para completar los números guardados sin código de país,
+            // ej. "987 654 321" en Perú -> +51987654321. Así coinciden con el número de la cuenta.
+            val pais = try { (getSystemService(TELEPHONY_SERVICE) as android.telephony.TelephonyManager).let { t -> t.simCountryIso.ifBlank { t.networkCountryIso } } } catch (_: Exception) { "" }
+                .ifBlank { java.util.Locale.getDefault().country }.uppercase()
             contentResolver.query(android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER, android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME), null, null, null)?.use { cur ->
+                arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER, android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    android.provider.ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER), null, null, null)?.use { cur ->
                 while (cur.moveToNext()) {
-                    val digitos = (cur.getString(0) ?: "").filter { it.isDigit() }
+                    val crudo = cur.getString(0) ?: ""
+                    val digitos = crudo.filter { it.isDigit() }
                     if (digitos.length < 7) continue
-                    val h = java.security.MessageDigest.getInstance("SHA-256").digest(digitos.takeLast(10).toByteArray()).joinToString("") { "%02x".format(it) }
-                    nombres.putIfAbsent(h, cur.getString(1) ?: "")
+                    val nombre = cur.getString(1) ?: ""
+                    // Se prueban las formas del mismo número (tal cual, la que guarda Android y la completada con el país);
+                    // solo viajan las huellas, nunca el número.
+                    val e164 = cur.getString(2)?.ifBlank { null }
+                        ?: (if (pais.length == 2) try { android.telephony.PhoneNumberUtils.formatNumberToE164(crudo, pais) } catch (_: Exception) { null } else null)
+                    for (d in listOfNotNull(digitos, e164?.filter { it.isDigit() }).distinct())
+                        if (d.length >= 7) nombres.putIfAbsent(huella(d), nombre)
                 }
             }
             // Si el servidor todavía no tiene esta función (404) se muestra un aviso en vez de quedarse "Buscando…"
-            val us = if (nombres.isEmpty()) org.json.JSONArray() else try { Api.post("/api/agenda", "huellas" to org.json.JSONArray(nombres.keys.take(3000))).getJSONArray("usuarios") } catch (e: Api.Error) { if (e.codigo == 404) null else throw e }
-            nombres to us
-        }) { (nombres, us) ->
+            // Se pide por partes (el servidor acepta hasta 3000 huellas por consulta) para que salgan todos
+            var aviso: String? = null
+            val us = org.json.JSONArray(); val vistos = HashSet<Int>()
+            for (parte in nombres.keys.chunked(3000)) {
+                val r = try { Api.post("/api/agenda", "huellas" to org.json.JSONArray(parte)).getJSONArray("usuarios") }
+                    catch (e: Api.Error) { aviso = when (e.codigo) { 404 -> "El servidor todavía no tiene esta función. Pronto estará lista."; 429 -> "Abriste esta lista muchas veces. Intenta en un rato."; else -> throw e }; break }
+                for (i in 0 until r.length()) r.getJSONObject(i).let { if (vistos.add(it.optInt("id"))) us.put(it) }
+            }
+            Triple(nombres, us, aviso)
+        }) { (nombres, us, aviso) ->
             res.removeAllViews()
-            if (us == null) { res.addView(Ui.texto(this, "El servidor todavía no tiene esta función. Pronto estará lista.", 14f, Ui.GRIS)); return@enFondo }
+            if (aviso != null && us.length() == 0) { res.addView(Ui.texto(this, aviso, 14f, Ui.GRIS)); return@enFondo }
             if (us.length() == 0) res.addView(Ui.texto(this, "Ninguno de tus contactos tiene AsunaChat todavía. ¡Invítalos!", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
             for (i in 0 until us.length()) {
                 val u = us.getJSONObject(i)
