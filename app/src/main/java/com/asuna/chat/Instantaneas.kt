@@ -368,8 +368,55 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         } catch (_: Exception) { restaurar(); ocupada = false; f.delete(); Ui.aviso(this, "No pude grabar el vídeo") }
     }
 
+    // ✨ Filtros de efecto (Espiral, Desplazamiento, Vintage, Ojo de pez), igual que en los estados
+    private var filtro = Filtros.NORMAL
+    private var reproductorFiltro: androidx.media3.exoplayer.ExoPlayer? = null
+    private fun soltarReproductor() { reproductorFiltro?.release(); reproductorFiltro = null }
+    override fun onDestroy() { soltarReproductor(); super.onDestroy() }
+    override fun onPause() { super.onPause(); reproductorFiltro?.pause() }
+    override fun onResume() { super.onResume(); reproductorFiltro?.play() }
+
+    /** Tira de chips con los filtros; [elegir] se llama al tocar uno distinto. */
+    private fun tiraFiltros(elegir: (Int) -> Unit): View {
+        val fila = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(d(12), 0, d(12), 0) }
+        val chips = mutableListOf<TextView>()
+        fun pintar() = chips.forEachIndexed { j, c -> c.background = Ui.fondo(if (j == filtro) 0xE6FFFFFF.toInt() else 0x66000000, d(16).toFloat()); c.setTextColor(if (j == filtro) Ui.NEGRO else Color.WHITE) }
+        Filtros.NOMBRES.forEachIndexed { i, n ->
+            val chip = Ui.texto(this, "${Filtros.EMOJIS[i]} $n", 13f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; setPadding(d(14), d(8), d(14), d(8))
+                setOnClickListener { if (filtro != i) { filtro = i; pintar(); elegir(i) } }
+            }
+            chips += chip
+            fila.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = d(6) })
+        }
+        pintar()
+        return android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(fila) }
+    }
+
+    /** Video de la vista previa en bucle y sin sonido; con filtro se ve ya aplicado (Media3). */
+    @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+    private fun videoConFiltro(f: java.io.File, simple: android.widget.VideoView) {
+        soltarReproductor()
+        raiz.findViewWithTag<View>("video_filtro")?.let { raiz.removeView(it) }
+        if (filtro == Filtros.NORMAL) { simple.visibility = View.VISIBLE; simple.start(); return }
+        simple.pause(); simple.visibility = View.INVISIBLE
+        val ex = androidx.media3.exoplayer.ExoPlayer.Builder(this).build()
+        ex.setVideoEffects(listOf<androidx.media3.common.Effect>(Filtros.Efecto(filtro)))
+        ex.volume = 0f
+        val pv = androidx.media3.ui.PlayerView(this).apply {
+            tag = "video_filtro"; useController = false; setShutterBackgroundColor(Color.BLACK)
+            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT; player = ex
+        }
+        raiz.addView(pv, 1, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        ex.setMediaItem(androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(f)))
+        ex.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL
+        ex.prepare(); ex.play()
+        reproductorFiltro = ex
+    }
+
     private var videoPendiente: java.io.File? = null
     private fun previsualizarVideo(f: java.io.File) {
+        filtro = Filtros.NORMAL
         videoPendiente = f; raiz.tag = "video_previo"
         raiz.removeAllViews()
         raiz.setBackgroundColor(Color.BLACK)
@@ -379,25 +426,33 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         video.setVideoURI(android.net.Uri.fromFile(f))
         video.setOnPreparedListener { p -> p.isLooping = true; p.setVolume(0f, 0f); video.start() }
         raiz.addView(barraArriba("Vista previa del vídeo", "Máximo 6 segundos").apply {
-            ((this as? android.view.ViewGroup)?.getChildAt(0))?.setOnClickListener { video.stopPlayback(); f.delete(); fin() }
+            ((this as? android.view.ViewGroup)?.getChildAt(0))?.setOnClickListener { soltarReproductor(); video.stopPlayback(); f.delete(); fin() }
         }, FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
+        raiz.addView(tiraFiltros { videoConFiltro(f, video) }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = d(140) })
         raiz.addView(Ui.texto(this,"Enviar vídeo",16f,Color.WHITE,true).apply {
             gravity = Gravity.CENTER; background = Ui.fondo(0xFF6254D9.toInt(),d(24).toFloat())
             setPadding(d(20),d(12),d(20),d(12))
             setOnClickListener {
                 isEnabled = false
-                enFondo({
-                    val meta = android.media.MediaMetadataRetriever()
-                    val duracion = try { meta.setDataSource(f.absolutePath); meta.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L } finally { meta.release() }
-                    if (duracion !in 1L..6000L) throw Api.Error(0,"El vídeo debe durar máximo 6 segundos")
-                    val id = Api.subir("video",{ f.inputStream() },f.length(),"inst.mp4","video/mp4") {}
-                    Api.post("/api/instantaneas","video_subida" to id,"duracion" to duracion,"audiencia" to audiencia)
-                }) { video.stopPlayback(); f.delete(); Ui.aviso(this@InstantaneasActivity,"Instantánea enviada"); cargar() }
+                val boton = this
+                fun subir(u: android.net.Uri) = enFondo({
+                    try {
+                        val meta = android.media.MediaMetadataRetriever()
+                        val duracion = try { meta.setDataSource(f.absolutePath); meta.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L } finally { meta.release() }
+                        if (duracion !in 1L..6000L) throw Api.Error(0,"El vídeo debe durar máximo 6 segundos")
+                        val tam = contentResolver.openAssetFileDescriptor(u, "r")?.use { it.length } ?: f.length()
+                        val id = Api.subir("video",{ contentResolver.openInputStream(u)!! },tam,"inst.mp4","video/mp4") {}
+                        Api.post("/api/instantaneas","video_subida" to id,"duracion" to duracion,"audiencia" to audiencia)
+                    } finally { runOnUiThread { boton.isEnabled = true } }
+                }) { soltarReproductor(); video.stopPlayback(); f.delete(); Ui.aviso(this@InstantaneasActivity,"Instantánea enviada"); cargar() }
+                // ✨ Con filtro: primero se le aplica al video y luego se envía
+                if (filtro != Filtros.NORMAL) Convertidor.convertir(this@InstantaneasActivity, android.net.Uri.fromFile(f), 0, { u -> subir(u) }, filtro = filtro)
+                else subir(android.net.Uri.fromFile(f))
             }
         },FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = d(76) })
         raiz.addView(Ui.texto(this,"Volver a grabar",16f,Color.WHITE,true).apply {
             gravity = Gravity.CENTER; setPadding(d(16),d(16),d(16),d(24))
-            setOnClickListener { video.stopPlayback(); f.delete(); fin() }
+            setOnClickListener { soltarReproductor(); video.stopPlayback(); f.delete(); fin() }
         },FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
     }
 
@@ -585,7 +640,14 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
     private fun enviarVista(uri: android.net.Uri) {
         raiz.removeAllViews(); raiz.tag = "foto_previa"
         raiz.setBackgroundColor(Color.BLACK)
-        raiz.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageURI(uri)
+        filtro = Filtros.NORMAL
+        var base: android.graphics.Bitmap? = null        // la foto sin filtro
+        var conFiltro: android.graphics.Bitmap? = null   // la foto con el filtro elegido (lo que se envía)
+        val vista = ImageView(this)
+        enFondo({ Ui.fotoEnBase64(this, uri, 1440)?.let { val b = android.util.Base64.decode(it, android.util.Base64.DEFAULT); android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size) } }) { b ->
+            if (b != null) { base = b; if (filtro == Filtros.NORMAL) vista.setImageBitmap(b) }
+        }
+        raiz.addView(vista.apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageURI(uri)
             outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, ol: android.graphics.Outline) { ol.setRoundRect(0, 0, v.width, v.height, Ui.dp(context, 22).toFloat()) } }
             clipToOutline = true },
             FrameLayout.LayoutParams(-1, -1).apply { setMargins(Ui.dp(this@InstantaneasActivity, 8), Ui.dp(this@InstantaneasActivity, 30), Ui.dp(this@InstantaneasActivity, 8), Ui.dp(this@InstantaneasActivity, 86)) })
@@ -601,16 +663,27 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         val fila = Ui.fila(this).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 30), Ui.dp(context, 14), Ui.dp(context, 28))
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xAA000000.toInt(), 0)) }
         val campo = escrito
+        raiz.addView(tiraFiltros { i ->
+            val b = base ?: run { Ui.aviso(this, "Un momento, cargando la foto…"); return@tiraFiltros }
+            if (i == Filtros.NORMAL) { conFiltro = null; vista.setImageBitmap(b); return@tiraFiltros }
+            Ui.aviso(this, "✨ ${Filtros.NOMBRES[i]}…")
+            enFondo({ Filtros.aplicar(b, i) }) { if (filtro == i) { conFiltro = it; vista.setImageBitmap(it) } }
+        }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = d(100) })
         fila.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         val enviar = Ui.fila(this).apply { gravity = Gravity.CENTER; background = Ui.fondo(Color.WHITE, Ui.dp(context, 24).toFloat()); setPadding(Ui.dp(context, 16), 0, Ui.dp(context, 14), 0)
             addView(Ui.texto(context, "Enviar", 15f, Ui.NEGRO, true))
             addView(Ui.icono(context, R.drawable.ic_enviar, Ui.NEGRO, 18), LinearLayout.LayoutParams(Ui.dp(context, 18), Ui.dp(context, 18)).apply { leftMargin = Ui.dp(context, 6) }) }
         enviar.setOnClickListener {
+            if (filtro != Filtros.NORMAL && conFiltro == null) { Ui.aviso(this, "Espera a que se aplique el filtro ✨"); return@setOnClickListener }
             enviar.isEnabled = false; enviar.alpha = 0.6f
+            val listo = if (filtro != Filtros.NORMAL) conFiltro else null
             enFondo({
                 val f = java.io.File(cacheDir, "inst_${System.currentTimeMillis()}.jpg")
-                val b64 = Ui.fotoEnBase64(this, uri, 1440) ?: throw Api.Error(0, "No pude leer la foto")
-                f.writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+                if (listo != null) f.outputStream().use { listo.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+                else {
+                    val b64 = Ui.fotoEnBase64(this, uri, 1440) ?: throw Api.Error(0, "No pude leer la foto")
+                    f.writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+                }
                 val id = Api.subir("foto", { f.inputStream() }, f.length(), "inst.jpg", "image/jpeg") { }
                 f.delete()
                 Api.post("/api/instantaneas", "foto_subida" to id, "texto" to campo.text.toString().trim(), "audiencia" to audiencia)
@@ -627,7 +700,7 @@ class InstantaneasActivity : androidx.activity.ComponentActivity() {
         when (raiz.tag) {
             "detalle_mia" -> mias()
             "galeria", "foto_previa" -> fin()
-            "video_previo" -> { videoPendiente?.delete(); videoPendiente = null; fin() }
+            "video_previo" -> { soltarReproductor(); videoPendiente?.delete(); videoPendiente = null; fin() }
             "camara" -> { grabacion?.stop(); apagarCamara(); finish() }
             else -> super.onBackPressed()
         }

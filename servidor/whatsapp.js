@@ -1092,6 +1092,13 @@ function leido(chat) {
     if (sinLeer.length && estado === 'conectado') sock.readMessages(sinLeer.map(x => JSON.parse(x.clave))).catch(() => {});
 }
 
+/** 👁 El dueño vio en AsunaChat un estado que llegó de WhatsApp: allá también queda visto. */
+function estadoVisto(estadoId) {
+    const fila = q("SELECT clave FROM wa_ids WHERE jid = 'status@broadcast' AND mensaje_id = ? AND clave IS NOT NULL").get(estadoId);
+    if (!fila || estado !== 'conectado' || !sock) return;
+    try { sock.readMessages([JSON.parse(fila.clave)]).catch(() => {}); } catch { }
+}
+
 /** 😀 Reacción puesta o quitada desde AsunaChat. */
 function reaccion(msj, emoji) {
     const chat = q(`SELECT wa_jid FROM chats WHERE id = ? AND ${SU}`).get(msj.chat_id);
@@ -1225,7 +1232,7 @@ async function apagar() {
 }
 
 return {
-    D, iniciar, rutas, apagar, subirEstado, estadoEnvio, audioLlamada, videoLlamada, antesDeEnviar, reenviar, leido, reaccion, borrado, editado,
+    D, iniciar, rutas, apagar, subirEstado, estadoEnvio, estadoVisto, audioLlamada, videoLlamada, antesDeEnviar, reenviar, leido, reaccion, borrado, editado,
     presenciaOwner, suscribir, escribiendo, nombrarMenciones, nombreLegible, mencionesSalientes,
     estado: () => estado, numero: () => numeroPropio || numeroPedido,
     _reset: () => { baileys = null; },
@@ -1358,6 +1365,13 @@ module.exports = {
     reenviar: conSesion('reenviar'), leido: conSesion('leido'), suscribir: conSesion('suscribir'), escribiendo: conSesion('escribiendo'),
     reaccion: conSesionMsj('reaccion'), borrado: conSesionMsj('borrado'), editado: conSesionMsj('editado'),
     esDeWhatsApp: (uid) => !!duenoDe(uid),
+    /** 👁 Estado de WhatsApp visto en AsunaChat: lo marca visto en la sesión de WhatsApp de su dueño. */
+    estadoVisto: (e) => {
+        const u = q0('SELECT wa_jid, wa_dueno FROM usuarios WHERE id = ?').get(e.usuario_id);
+        if (!u?.wa_jid) return;
+        const s = u.wa_dueno ? invitadas.get(u.wa_dueno) : owner;
+        s?.estadoVisto(e.id);
+    },
     tieneWhatsApp: (uid) => invitadas.has(uid),
     _pruebas: {
         cambiarCarga: (f) => { cargar = f; for (const s of [owner, ...invitadas.values()]) s._reset(); },

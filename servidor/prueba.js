@@ -292,6 +292,12 @@ servidor.listen(0, async () => {
         await api('POST', `/api/estados/${eb[0].estados[0].id}/visto`, {}, b.token);
         const ea = (await api('GET', '/api/estados', null, a.token)).estados;
         revisar(ea[0].mio && ea[0].estados[0].vistas?.[0] === 'Beto', 'Ana ve que Beto vio su estado');
+        // 🏷️ Marcar a alguien en el estado: le llega un aviso al chat y se ve quién está marcado
+        await api('POST', '/api/estados', { foto: png.toString('base64'), marcados: [b.yo.id, 999999] }, a.token);
+        const conMarca = (await api('GET', '/api/estados', null, b.token)).estados[0].estados.at(-1);
+        revisar(conMarca.marcados?.length === 1 && conMarca.marcados[0].id === b.yo.id, 'Beto sale marcado en el estado (los desconocidos no)');
+        const avisoMarca = (await api('GET', `/api/chats/${p.chat.id}/mensajes`, null, b.token)).mensajes.at(-1);
+        revisar(avisoMarca?.texto?.startsWith('🏷️ Te marcó en su estado'), 'a Beto le llega el aviso de que lo marcaron');
         // 📸 Instantáneas tipo Instagram
         const ins = await api('POST', '/api/instantaneas', { foto: png.toString('base64'), texto: 'mira' }, a.token);
         revisar(ins.instantanea?.id, 'Ana manda una instantánea');
