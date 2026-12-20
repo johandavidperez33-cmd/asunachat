@@ -30,7 +30,7 @@ object Api {
         presenciaExecutor.execute { try { if (token == sesion) post("/api/presencia", "activa" to valor) } catch (e: Exception) { android.util.Log.w("AsunaPresencia", "No se pudo actualizar presencia", e) } }
     }
     private val latidoPresencia = object : Runnable {
-        override fun run() { if (activa) { anunciarPresencia(true); presenciaHandler.postDelayed(this, 10000) } }
+        override fun run() { if (activa) { anunciarPresencia(true); presenciaHandler.postDelayed(this, 15000) } }   // 🔋 cada 15 s (el servidor la guarda 35 s)
     }
     private val salirPresencia = Runnable {
         if (visibles.isEmpty() && activa) { activa = false; presenciaHandler.removeCallbacks(latidoPresencia); anunciarPresencia(false) }
@@ -82,7 +82,13 @@ object Api {
     var yo: JSONObject
         get() = JSONObject(prefs.getString("yo", "{}")!!)
         set(v) = prefs.edit().putString("yo", v.toString()).apply()
-    val miId get() = yo.optInt("id", 0)
+    // ⚡ Mi id se usa al pintar cada mensaje: se guarda ya leído (antes se armaba el JSON completo de "yo" en cada consulta)
+    @Volatile private var miIdGuardado: Pair<String, Int>? = null
+    val miId: Int get() {
+        val texto = prefs.getString("yo", "{}")!!
+        miIdGuardado?.let { if (it.first == texto) return it.second }
+        return JSONObject(texto).optInt("id", 0).also { miIdGuardado = texto to it }
+    }
     fun hayCuenta() = token.isNotEmpty()
 
     /** Hace una petición en un hilo aparte sin necesitar una pantalla (llamadas). */
