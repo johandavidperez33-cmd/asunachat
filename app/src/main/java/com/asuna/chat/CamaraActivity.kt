@@ -68,6 +68,57 @@ class CamaraActivity : ComponentActivity() {
     private var retrato = false          // 🌸 Modo retrato (fondo borroso)
     private var bokehNativo = false      // true = lo hace la cámara del celular; false = lo hace AsunaChat al tomar la foto
     private val reloj = android.os.Handler(android.os.Looper.getMainLooper())
+    // ✨ Filtros de efecto (Espiral, Desplazamiento, Vintage, Ojo de pez): se ven en vivo y quedan en la foto o el video
+    private var filtroCam = Filtros.NORMAL
+    private lateinit var vistaFiltro: android.widget.ImageView
+    @Volatile private var procesando = false
+    private val hiloFiltro by lazy { android.os.HandlerThread("filtro").apply { start() } }
+    private val manoFiltro by lazy { android.os.Handler(hiloFiltro.looper) }
+    private val inicioFiltro = System.currentTimeMillis()
+    private val relojFiltro = android.os.Handler(android.os.Looper.getMainLooper())
+    private var hiloUsado = false
+    private val cuadroFiltro = object : Runnable {
+        override fun run() {
+            if (filtroCam == Filtros.NORMAL || isFinishing) return
+            val tipo = filtroCam
+            if (!procesando) visor.bitmap?.let { b ->
+                procesando = true; hiloUsado = true
+                manoFiltro.post {
+                    try {
+                        val esc = 360f / maxOf(1, b.width)
+                        val chico = android.graphics.Bitmap.createScaledBitmap(b, 360, maxOf(1, (b.height * esc).toInt()), true)
+                        val listo = Filtros.aplicar(chico, tipo, (System.currentTimeMillis() - inicioFiltro) / 1000.0)
+                        runOnUiThread { if (filtroCam == tipo) { vistaFiltro.setImageBitmap(listo); vistaFiltro.visibility = View.VISIBLE } }
+                    } catch (_: Exception) { } finally { procesando = false }
+                }
+            }
+            relojFiltro.postDelayed(this, 50)
+        }
+    }
+
+    private fun elegirFiltroCam(i: Int) {
+        filtroCam = i
+        relojFiltro.removeCallbacks(cuadroFiltro)
+        if (i == Filtros.NORMAL) { vistaFiltro.visibility = View.GONE; vistaFiltro.setImageDrawable(null) }
+        else relojFiltro.post(cuadroFiltro)
+    }
+
+    /** Tira de filtros de la cámara (chips con emoji). */
+    private fun tiraFiltrosCam(): View {
+        val fila = Ui.fila(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), Ui.dp(context, 6)) }
+        val chips = mutableListOf<TextView>()
+        fun pintar() = chips.forEachIndexed { j, c -> c.background = Ui.fondo(if (j == filtroCam) 0xE6FFFFFF.toInt() else 0x59000000, Ui.dp(this, 16).toFloat()); c.setTextColor(if (j == filtroCam) Ui.NEGRO else Color.WHITE) }
+        Filtros.NOMBRES.forEachIndexed { i, n ->
+            val chip = Ui.texto(this, "${Filtros.EMOJIS[i]} $n", 12f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; setPadding(Ui.dp(context, 12), Ui.dp(context, 6), Ui.dp(context, 12), Ui.dp(context, 6))
+                setOnClickListener { if (grabacion == null && filtroCam != i) { elegirFiltroCam(i); pintar() } }
+            }
+            chips += chip
+            fila.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = Ui.dp(this@CamaraActivity, 6) })
+        }
+        pintar()
+        return android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(fila) }
+    }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) { inicioX = e.rawX; inicioY = e.rawY }
@@ -153,6 +204,8 @@ class CamaraActivity : ComponentActivity() {
         val raiz = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         visor = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE }
         raiz.addView(visor, FrameLayout.LayoutParams(-1, -1))
+        vistaFiltro = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.FIT_XY; visibility = View.GONE }
+        raiz.addView(vistaFiltro, FrameLayout.LayoutParams(-1, -1))
         rejilla = Rejilla(this).apply { visibility = View.GONE }
         raiz.addView(rejilla, FrameLayout.LayoutParams(-1, -1))
         cuenta = Ui.texto(this, "", 96f, Color.WHITE, true).apply { gravity = Gravity.CENTER; visibility = View.GONE; setShadowLayer(12f, 0f, 0f, Color.BLACK) }
@@ -272,6 +325,7 @@ class CamaraActivity : ComponentActivity() {
         etiquetaFoto = Ui.texto(this, "FOTO", 13f, Color.WHITE, true).apply { background = Ui.fondo(0x59000000, Ui.dp(context, 14).toFloat()); setPadding(Ui.dp(context, 14), Ui.dp(context, 5), Ui.dp(context, 14), Ui.dp(context, 5)); setOnClickListener { cambiarModo(false) } }
         etiquetaRetrato = Ui.texto(this, "RETRATO", 13f, 0xB3FFFFFF.toInt(), true).apply { setPadding(Ui.dp(context, 14), Ui.dp(context, 5), Ui.dp(context, 14), Ui.dp(context, 5)); setOnClickListener { cambiarModo(false, true) } }
         modos.addView(etiquetaVideo); modos.addView(etiquetaFoto); modos.addView(etiquetaRetrato)
+        abajo.addView(tiraFiltrosCam(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@CamaraActivity, 8) })
         abajo.addView(modos)
         pildora = Ui.texto(this, "● 00:00", 15f, Color.WHITE, true).apply {
             gravity = Gravity.CENTER; visibility = View.GONE; background = Ui.fondo(0xFFE53935.toInt(), Ui.dp(context, 16).toFloat())
@@ -405,11 +459,20 @@ class CamaraActivity : ComponentActivity() {
         // Cámara frontal: la foto sale igual a como se ve en la pantalla (como espejo, a pedido del dueño)
         c.takePicture(ImageCapture.OutputFileOptions.Builder(f).setMetadata(ImageCapture.Metadata().apply { isReversedHorizontal = !trasera }).build(), ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(o: ImageCapture.OutputFileResults) {
+                val tipo = filtroCam
                 if (retrato && !bokehNativo) {
                     Ui.aviso(this@CamaraActivity, "🌸 Aplicando retrato…")
                     Thread { try { Retrato.aplicar(f) } catch (_: Exception) { }
+                        try { Filtros.aplicarArchivo(f, tipo) } catch (_: Throwable) { }
                         runOnUiThread { val uri = FileProvider.getUriForFile(this@CamaraActivity, "$packageName.archivos", f)
                             setResult(RESULT_OK, Intent().setData(uri).putExtra("4k", true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish() } }.start()
+                    return
+                }
+                if (tipo != Filtros.NORMAL) {
+                    Ui.aviso(this@CamaraActivity, "✨ Aplicando ${Filtros.NOMBRES[tipo]}…")
+                    Thread { try { Filtros.aplicarArchivo(f, tipo) } catch (_: Throwable) { }
+                        runOnUiThread { val uri = FileProvider.getUriForFile(this@CamaraActivity, "$packageName.archivos", f)
+                            setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish() } }.start()
                     return
                 }
                 val uri = FileProvider.getUriForFile(this@CamaraActivity, "$packageName.archivos", f)
@@ -454,7 +517,8 @@ class CamaraActivity : ComponentActivity() {
                         grabacion = null; mostrarGrabando(false)
                         if (ev.hasError() && ev.error != VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED || f.length() == 0L) { Ui.aviso(this, "No pude grabar el video"); return@start }
                         val uri = FileProvider.getUriForFile(this, "$packageName.archivos", f)
-                        setResult(RESULT_OK, Intent().setData(uri).putExtra("video", true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish()
+                        val fin = { u: android.net.Uri -> setResult(RESULT_OK, Intent().setData(u).putExtra("video", true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); finish() }
+                        if (filtroCam != Filtros.NORMAL) Convertidor.convertir(this, uri, 0, fin, filtro = filtroCam) else fin(uri)
                     }
                 }
             } catch (_: Exception) { Ui.aviso(this, "No pude grabar el video") }
@@ -477,4 +541,5 @@ class CamaraActivity : ComponentActivity() {
     }
 
     override fun onPause() { super.onPause(); pararGrabacion() }
+    override fun onDestroy() { relojFiltro.removeCallbacksAndMessages(null); if (hiloUsado) hiloFiltro.quitSafely(); super.onDestroy() }
 }

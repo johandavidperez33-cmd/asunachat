@@ -315,6 +315,13 @@ class MainActivity : Activity() {
 
     override fun onPause() { listaActiva = false; pausaRecarga.removeCallbacks(recargaChats); recargaProgramada = false; if (::musica.isInitialized) musica.pausarWeb(); super.onPause(); reintento.removeCallbacks(reintentar) }
     override fun onResume() { super.onResume(); if(Acceso.bloqueada(this)) return; if (::musica.isInitialized) musica.regresarWeb(); listaActiva = true; if (agregandoContacto) { agregandoContacto = false; contactosCelular() }; if (Api.hayCuenta()) {
+        // 👁 Volviste de ver estados: pasan a «Vistos» de una vez, sin esperar al servidor
+        if (EstadoActivity.vistosNuevos && ultimasHistorias.length() > 0) {
+            EstadoActivity.vistosNuevos = false
+            EstadoActivity.aplicarVistos(ultimasHistorias)
+            cache.edit().putString("estados", ultimasHistorias.toString()).apply()
+            pintarHistorias(ultimasHistorias); if (pestana == 1) pintarLista()
+        }
         if (cambioSinPintar && ultimosChats.length() > 0) { cambioSinPintar = false; if (pestana == 0 || pestana == 3) pintarLista() }   // ⚡ lo que llegó mientras estabas en el chat
         if (ultimosChats.length() == 0) try {
             cache.getString("chats", null)?.let { ultimosChats = JSONArray(it) }
@@ -477,6 +484,7 @@ class MainActivity : Activity() {
     private fun cargarHistorias(): Unit = enFondo({ Api.get("/api/estados").getJSONArray("estados") }, ::servidorCaido) {
         if (!listaActiva || isFinishing || isDestroyed) return@enFondo
         servidorVolvio()
+        EstadoActivity.aplicarVistos(it)   // 👁 lo que viste hace un momento no vuelve a «Recientes» si el servidor aún no lo registró
         val datos = it.toString()
         if (datos != ultimasHistorias.toString()) {
             cache.edit().putString("estados", datos).apply()
@@ -647,7 +655,7 @@ class MainActivity : Activity() {
             for (g in grupo) {
                 val u = g.getJSONObject("usuario"); val est = g.getJSONArray("estados")
                 lista.addView(filaEstado(u.optString("nombre"), u.optString("foto").ifEmpty { null }, u.optString("nombre"),
-                    Ui.haceCuanto(est.getJSONObject(est.length() - 1).optLong("creado")), est.length(), vistos(g)) { abrirHistoria(g) }.apply {
+                    Ui.haceCuanto(est.getJSONObject(est.length() - 1).optLong("creado")), est.length(), vistos(g)) { abrirHistoria(g, grupo) }.apply {
                     if (titulo == "SILENCIADOS") alpha = 0.5f
                     setOnLongClickListener {
                         val callado = Silenciados.esta(this@MainActivity, u.optInt("id"))
@@ -1200,7 +1208,11 @@ class MainActivity : Activity() {
         return col
     }
 
-    private fun abrirHistoria(g: JSONObject) { EstadoActivity.grupo = g; startActivity(Intent(this, EstadoActivity::class.java)) }
+    /** cola = personas de la misma sección; al terminar una se pasa sola a la siguiente. */
+    private fun abrirHistoria(g: JSONObject, cola: List<JSONObject> = listOf(g)) {
+        EstadoActivity.grupo = g; EstadoActivity.cola = cola
+        startActivity(Intent(this, EstadoActivity::class.java))
+    }
 
     private fun circulo(nombre: String, foto: String?, etiqueta: String, anillo: Int, conMas: Boolean = false, alMas: (() -> Unit)? = null, accion: () -> Unit): View {
         val col = LinearLayout(this).apply {
