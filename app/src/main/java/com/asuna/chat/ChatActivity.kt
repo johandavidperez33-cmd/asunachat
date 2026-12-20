@@ -567,6 +567,15 @@ open class ChatActivity : Activity() {
         pintarChecks()
     }
 
+    /** Perfil de alguien del grupo, con los datos completos de la lista de miembros si ya llegaron (info, en línea…). */
+    private fun verPerfil(de: JSONObject) {
+        val id = de.optInt("id")
+        val completo = (0 until participantes.length()).map { participantes.getJSONObject(it) }.firstOrNull { it.optInt("id") == id }
+        val persona = JSONObject(de.toString())
+        completo?.keys()?.forEach { k -> if (!persona.has(k) || persona.isNull(k) || persona.optString(k).isEmpty()) persona.put(k, completo.get(k)) }
+        PerfilMiembro.abrir(this, persona, chatId)
+    }
+
     private fun presencia(o: JSONObject?): String = when {
         o == null -> ""
         o.optBoolean("enLinea") -> "en línea"
@@ -911,7 +920,9 @@ open class ChatActivity : Activity() {
             gravity = Gravity.TOP
             // Como WhatsApp: la foto solo en el primer mensaje de la racha; los demás dejan el mismo espacio
             val lp = LinearLayout.LayoutParams(Ui.dp(context, 30), Ui.dp(context, 30)).apply { rightMargin = Ui.dp(context, 6) }
-            addView(if (conCola) Ui.avatar(context, 30, de.optString("nombre"), de.optString("foto").ifEmpty { null }).apply { layoutParams = lp }
+            addView(if (conCola) Ui.avatar(context, 30, de.optString("nombre"), de.optString("foto").ifEmpty { null }).apply { layoutParams = lp
+                        // 👤 Tocar la foto en un grupo = ver su perfil y escribirle por privado
+                        if (chat.optString("tipo") == "grupo") { contentDescription = "Perfil de " + de.optString("nombre"); setOnClickListener { verPerfil(de) } } }
                     else View(context).apply { layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 30), 1).apply { rightMargin = Ui.dp(context, 6) } })
             addView(cuerpo)
         }) else envoltura.addView(cuerpo)
