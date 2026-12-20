@@ -226,6 +226,12 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     assert.deepEqual(nombres, ['Ana', 'Pedro']);
     const ana = lista.find(x => x.usuario.nombre === 'Ana').estados[0];
     assert.equal(ana.texto, 'feliz día'); assert.equal(ana.color, '#7e57c2');
+    // 👁 Ver un estado de WhatsApp lo deja en «Vistos» (antes daba 404 por no tener chat con esa persona) y allá también queda visto
+    const antesLeidos = leidos.length;
+    await pedir('POST', `estados/${ana.id}/visto`, owner);
+    const anaVisto = ((await pedir('GET', 'estados', owner)).estados || []).find(x => x.usuario.nombre === 'Ana').estados[0];
+    assert.equal(anaVisto.visto, true, 'el estado de WhatsApp queda visto');
+    assert.ok(leidos.slice(antesLeidos).some(k => k.remoteJid === 'status@broadcast' && k.id === 'E2'), 'en WhatsApp también queda visto');
     // 📢 Alguien menciona el grupo en su estado, y un estado publicado en el grupo: se ven como en WhatsApp
     falso.ev.emit('messages.upsert', { type: 'notify', messages: [
         { key: { remoteJid: '1203@g.us', participant: '573005550000@s.whatsapp.net', id: 'GM1', fromMe: false }, pushName: 'Ana',

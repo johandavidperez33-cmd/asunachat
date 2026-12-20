@@ -61,16 +61,42 @@ class EstadoActivity : Activity() {
         var grupo: JSONObject? = null; var inicio = -1
         /** ▶️ Personas que siguen al terminar (reproducción continua, como WhatsApp). */
         var cola: List<JSONObject> = emptyList()
-        /** 👁 Estados vistos en esta sesión: la lista los pasa a «Vistos» aunque el servidor aún no responda. */
-        val vistosLocales: MutableSet<Int> = java.util.Collections.synchronizedSet(mutableSetOf())
+        /** 👁 Estados vistos en este celular: la lista los pasa a «Vistos» aunque el servidor aún no responda.
+         *  Se guardan en el celular, así al cerrar y abrir la app no vuelven a «Recientes». */
+        val vistosLocales: MutableSet<Int> = java.util.Collections.synchronizedSet(LinkedHashSet())
         @Volatile var vistosNuevos = false
+        private var vistosCargados = false
+        private val reenviados = java.util.Collections.synchronizedSet(mutableSetOf<Int>())
 
-        /** Marca como vistos (en los datos) los estados que ya se abrieron en este celular. */
+        private fun cargarVistos() {
+            if (vistosCargados) return
+            vistosCargados = true
+            try { Api.prefs.getString("estados_vistos", null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.let { vistosLocales.addAll(it) } } catch (_: Exception) { }
+        }
+        fun marcarVisto(id: Int) {
+            cargarVistos()
+            if (id <= 0 || !vistosLocales.add(id)) return
+            vistosNuevos = true
+            // Solo los últimos 400 (los estados duran 24 h)
+            val lista = synchronized(vistosLocales) { vistosLocales.toList() }.takeLast(400)
+            try { Api.prefs.edit().putString("estados_vistos", lista.joinToString(",")).apply() } catch (_: Exception) { }
+        }
+
+        /** Marca como vistos (en los datos) los estados que ya se abrieron en este celular.
+         *  Si el servidor todavía no lo tiene como visto, se le vuelve a avisar. */
         fun aplicarVistos(grupos: org.json.JSONArray) {
+            cargarVistos()
             if (vistosLocales.isEmpty()) return
             for (i in 0 until grupos.length()) {
-                val est = grupos.optJSONObject(i)?.optJSONArray("estados") ?: continue
-                for (k in 0 until est.length()) est.optJSONObject(k)?.let { if (it.optInt("id") in vistosLocales) it.put("visto", true) }
+                val g = grupos.optJSONObject(i) ?: continue
+                if (g.optBoolean("mio")) continue
+                val est = g.optJSONArray("estados") ?: continue
+                for (k in 0 until est.length()) est.optJSONObject(k)?.let { e ->
+                    val id = e.optInt("id")
+                    if (id !in vistosLocales) return@let
+                    if (!e.optBoolean("visto") && reenviados.add(id)) Thread { try { Api.post("/api/estados/$id/visto") } catch (_: Exception) { } }.start()
+                    e.put("visto", true)
+                }
             }
         }
     }
@@ -82,6 +108,7 @@ class EstadoActivity : Activity() {
     private lateinit var foto: ImageView
     private lateinit var texto: android.widget.TextView
     private lateinit var pie: android.widget.TextView
+    private lateinit var marcas: android.widget.TextView   // 🏷️ personas marcadas en el estado
     private lateinit var fondo: FrameLayout
     private var clip:android.widget.VideoView?=null
     private var activo=false
@@ -113,7 +140,7 @@ class EstadoActivity : Activity() {
         Api.iniciar(this)
         if (grupo == null) { finish(); return }
         fondo = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        foto = ImageView(this).apply { scaleType = if (mio) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP }
+        foto = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }   // ⬛ la foto entera sobre negro (sin recortar ni agrandar)
         foto.background = Ui.fondo(Color.BLACK, Ui.dp(this, if (mio) 48 else 18).toFloat())
         foto.clipToOutline = true
         fondo.addView(foto, FrameLayout.LayoutParams(-1, -1).apply { if (!mio) { topMargin = Ui.dp(this@EstadoActivity, 72); bottomMargin = Ui.dp(this@EstadoActivity, 108); leftMargin = Ui.dp(this@EstadoActivity, 0); rightMargin = Ui.dp(this@EstadoActivity, 0) } })
@@ -145,6 +172,11 @@ class EstadoActivity : Activity() {
         quien.addView(nombres, LinearLayout.LayoutParams(0, -2, 1f))
         if (mio) quien.addView(Ui.texto(this, "🗑️", 20f).apply { setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), 0); setOnClickListener { borrar() } })
         arriba.addView(quien)
+        marcas = Ui.texto(this, "", 13f, Color.WHITE, true).apply {
+            background = Ui.fondo(0x66000000, Ui.dp(context, 14).toFloat()); setPadding(Ui.dp(context, 12), Ui.dp(context, 6), Ui.dp(context, 12), Ui.dp(context, 6))
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = View.GONE
+        }
+        arriba.addView(marcas, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dp(this@EstadoActivity, 8); leftMargin = Ui.dp(this@EstadoActivity, 6) })
         if (!mio) {
             quien.setOnLongClickListener { ancla ->
                 val menu = android.widget.PopupMenu(this@EstadoActivity, ancla)
@@ -363,6 +395,10 @@ class EstadoActivity : Activity() {
         }
         val vistas = e.optJSONArray("vistas")
         pie.text = Ui.haceCuanto(e.optLong("creado"))
+        val conMarca = e.optJSONArray("marcados")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let { p ->
+            if (p.optInt("id") == Api.yo.optInt("id")) "Tú" else p.optString("nombre") } } }.orEmpty()
+        marcas.text = "🏷️ Con " + conMarca.joinToString(", ")
+        marcas.visibility = if (conMarca.isEmpty()) View.GONE else View.VISIBLE
         ojo?.text = (vistas?.length() ?: 0).let { n -> "👁  " + if (n == 1) "1 vista" else "$n vistas" }
         val ruta=e.optString("video")
         if(ruta.startsWith("/archivos/")) {
@@ -402,7 +438,7 @@ class EstadoActivity : Activity() {
     }
 
     private fun empezar(e: JSONObject) {
-        if (!mio) { vistosLocales.add(e.optInt("id")); vistosNuevos = true }
+        if (!mio) marcarVisto(e.optInt("id"))
         if (!mio && !e.optBoolean("visto")) { e.put("visto", true); Thread { try { Api.post("/api/estados/${e.optInt("id")}/visto") } catch (_: Exception) {} }.start() }
         reloj.removeCallbacks(paso)
         // 🎵 Con canción: el estado espera a que la música esté descargada y sonando (no avanza antes)
@@ -576,6 +612,43 @@ class NuevoEstadoActivity : Activity() {
     private var filtro = Filtros.NORMAL
     private var fotoBase: android.graphics.Bitmap? = null    // la foto sin filtro, para poder cambiarlo
     private var tiraFiltros: View? = null
+    private val marcados = linkedMapOf<Int, String>()        // 🏷️ id → nombre de las personas marcadas
+    private var vistaMarcados: android.widget.TextView? = null
+
+    /** 🏷️ Marcar personas en la historia (como en Instagram): les llega un aviso por chat. */
+    private fun elegirMarcados() {
+        enFondo({ Api.get("/api/chats").getJSONArray("chats") }) { chats ->
+            val gente = (0 until chats.length()).mapNotNull { i -> chats.getJSONObject(i).takeIf { it.optString("tipo") == "privado" }?.optJSONObject("otro") }
+                .filter { it.optInt("id") > 0 && !it.optBoolean("bloqueado") }.distinctBy { it.optInt("id") }
+            if (gente.isEmpty()) { Ui.aviso(this, "No tienes chats con nadie todavía"); return@enFondo }
+            val elegidos = BooleanArray(gente.size) { gente[it].optInt("id") in marcados }
+            AlertDialog.Builder(this).setTitle("🏷️ Marcar personas")
+                .setMultiChoiceItems(gente.map { it.optString("nombre") }.toTypedArray(), elegidos) { _, i, si -> elegidos[i] = si }
+                .setPositiveButton("Listo") { _, _ ->
+                    marcados.clear()
+                    gente.forEachIndexed { i, p -> if (elegidos[i] && marcados.size < 20) marcados[p.optInt("id")] = p.optString("nombre") }
+                    vistaMarcados?.let {
+                        it.text = "🏷️ Con " + marcados.values.joinToString(", ")
+                        it.visibility = if (marcados.isEmpty()) View.GONE else View.VISIBLE
+                    }
+                }.setNegativeButton("Cancelar", null).show()
+        }
+    }
+
+    /** ⬛ Fondo de la foto: negro (por defecto), la misma foto oscurecida, un color o otra foto. */
+    private fun elegirFondo() {
+        if (fotoBase == null) { Ui.aviso(this, "Primero elige una foto"); return }
+        val opciones = listOf("⬛ Negro" to Color.BLACK, "🌫️ La misma foto (oscura)" to 0, "⬜ Blanco" to Color.WHITE,
+            "🩷 Rosa" to 0xFFE91E63.toInt(), "💜 Morado" to 0xFF6254D9.toInt(), "💙 Azul" to 0xFF1E88E5.toInt(), "🖼️ Otra foto de la galería…" to 0)
+        AlertDialog.Builder(this).setTitle("Fondo de la foto").setItems(opciones.map { it.first }.toTypedArray()) { _, i ->
+            when (i) {
+                1 -> vistaFoto.ponerFondo(FotoAjustable.FONDO_FOTO)
+                opciones.size - 1 -> try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*"), 10) }
+                    catch (_: Exception) { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 10) }
+                else -> vistaFoto.ponerFondo(if (i == 0) FotoAjustable.FONDO_NEGRO else FotoAjustable.FONDO_COLOR, opciones[i].second)
+            }
+        }.show()
+    }
     private fun soltarPrevia() {
         previa?.let { it.stopPlayback(); lienzo.removeView(it) }
         previa=null
@@ -717,6 +790,13 @@ class NuevoEstadoActivity : Activity() {
             LinearLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42)))
         arriba.addView(Ui.texto(this, "Nueva historia", 18f, Color.WHITE, true).apply { setPadding(Ui.dp(context, 14), 0, 0, 0) })
         raiz.addView(arriba, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        vistaMarcados = Ui.texto(this, "", 13f, Color.WHITE, true).apply {
+            background = Ui.fondo(0x66000000, Ui.dp(context, 14).toFloat()); setPadding(Ui.dp(context, 12), Ui.dp(context, 6), Ui.dp(context, 12), Ui.dp(context, 6))
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; visibility = View.GONE
+            setOnClickListener { elegirMarcados() }
+        }
+        raiz.addView(vistaMarcados, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+            topMargin = Ui.dp(this@NuevoEstadoActivity, 96); leftMargin = Ui.dp(this@NuevoEstadoActivity, 16); rightMargin = Ui.dp(this@NuevoEstadoActivity, 16) })
 
         // Abajo: botones redondos de vidrio + Publicar
         fun redondo(ic: Int, t: String, hacer: () -> Unit) = LinearLayout(this).apply {
@@ -732,8 +812,10 @@ class NuevoEstadoActivity : Activity() {
             quitarVideo(); color = (color + 1) % colores.size; fotoB64 = null; fotoBase = null; vistaFoto.visibility = View.GONE; lienzo.setBackgroundColor(Color.parseColor(colores[color]))
             tiraFiltros?.let { raiz.removeView(it); tiraFiltros = null } })
         abajo.addView(redondo(R.drawable.ic_filtro, "Filtros") { alternarFiltros(raiz) })
+        abajo.addView(redondo(R.drawable.ic_img, "Fondo") { elegirFondo() })
         abajo.addView(redondo(R.drawable.ic_cam, "Cámara") { camara() })
         abajo.addView(redondo(R.drawable.ic_musica, "Música") { Musica.elegir(this) { m -> ponerMusica(m) } })
+        abajo.addView(redondo(R.drawable.ic_grupo, "Marcar") { elegirMarcados() })
         abajo.addView(redondo(R.drawable.ic_img, "Galería") {
             try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("image/*","video/*")),8) }
             catch (_: Exception) { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 8) } })
@@ -774,7 +856,8 @@ class NuevoEstadoActivity : Activity() {
                         require(tam in 1L..100L*1024*1024) { "Elige un vídeo local de hasta 100 MB" }
                         Api.subir("archivo",{ contentResolver.openInputStream(u)!! },tam,"estado.mp4",contentResolver.getType(u).orEmpty())
                     }
-                    Api.post("/api/estados","video_subida" to subida, "texto" to t, "color" to colores[color], "foto" to f, "musica" to musica)
+                    Api.post("/api/estados","video_subida" to subida, "texto" to t, "color" to colores[color], "foto" to f, "musica" to musica,
+                        "marcados" to org.json.JSONArray(marcados.keys.toList()))
                     } finally { runOnUiThread { publicar.isEnabled=true; publicar.alpha=1f } } }) { Ui.aviso(this@NuevoEstadoActivity, "Publicado ✨"); finish() }
     }
 
@@ -798,6 +881,13 @@ class NuevoEstadoActivity : Activity() {
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
         if (res != RESULT_OK) return
+        // 🖼️ Otra foto como fondo
+        if (req == 10) { val u = data?.data ?: return
+            enFondo({ Ui.fotoEnBase64(this, u) ?: throw Api.Error(0, "No pude leer esa foto") }) {
+                val d = android.util.Base64.decode(it, android.util.Base64.DEFAULT)
+                vistaFoto.ponerFondo(FotoAjustable.FONDO_IMAGEN, imagen = android.graphics.BitmapFactory.decodeByteArray(d, 0, d.size))
+            }
+            return }
         val uri = data?.data ?: (if (req == 9) fotoCamara else null) ?: return
         if (req != 8 && req != 9) return
         quitarVideo()
@@ -882,6 +972,17 @@ class FotoAjustable(c: android.content.Context) : ImageView(c) {
 
     init { scaleType = ScaleType.MATRIX }
 
+    companion object { const val FONDO_NEGRO = 0; const val FONDO_FOTO = 1; const val FONDO_COLOR = 2; const val FONDO_IMAGEN = 3 }
+    private var fondoModo = FONDO_NEGRO
+    private var fondoColor = Color.BLACK
+    private var fondoImagen: android.graphics.Bitmap? = null
+    /** ⬛ Lo que se ve detrás de la foto cuando no llena la pantalla: negro por defecto (como WhatsApp). */
+    fun ponerFondo(modo: Int, color: Int = Color.BLACK, imagen: android.graphics.Bitmap? = null) {
+        fondoModo = modo; fondoColor = color
+        if (modo == FONDO_IMAGEN) fondoImagen = imagen
+        invalidate()
+    }
+
     fun poner(b: android.graphics.Bitmap?) { foto = b; setImageBitmap(b); post { inicial() } }
 
     private fun escala(): Float { val v = FloatArray(9); m.getValues(v); return v[android.graphics.Matrix.MSCALE_X] }
@@ -936,12 +1037,21 @@ class FotoAjustable(c: android.content.Context) : ImageView(c) {
         return true
     }
 
-    private fun pintarFondo(cv: android.graphics.Canvas, b: android.graphics.Bitmap) {
-        // Fondo: la misma foto llenando todo y oscurecida, para que los bordes no queden vacíos
+    private fun pintarFondo(cv: android.graphics.Canvas, foto: android.graphics.Bitmap) {
+        when (fondoModo) {
+            FONDO_COLOR -> { cv.drawColor(fondoColor); return }
+            FONDO_IMAGEN -> fondoImagen?.let { llenar(cv, it, false); return }
+            FONDO_FOTO -> { llenar(cv, foto, true); return }
+        }
+        cv.drawColor(Color.BLACK)
+    }
+
+    /** Pinta [b] llenando todo (centrada); oscura = con velo negro encima. */
+    private fun llenar(cv: android.graphics.Canvas, b: android.graphics.Bitmap, oscura: Boolean) {
         val llena = maxOf(width / b.width.toFloat(), height / b.height.toFloat())
         val fondo = android.graphics.Matrix().apply { postScale(llena, llena); postTranslate((width - b.width * llena) / 2f, (height - b.height * llena) / 2f) }
         cv.drawBitmap(b, fondo, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = android.graphics.PorterDuffColorFilter(0x99000000.toInt(), android.graphics.PorterDuff.Mode.SRC_ATOP) })
+            if (oscura) colorFilter = android.graphics.PorterDuffColorFilter(0x99000000.toInt(), android.graphics.PorterDuff.Mode.SRC_ATOP) })
     }
 
     /** Lo que se ve en pantalla, en buena calidad (1080 de ancho). */

@@ -99,6 +99,8 @@ for (const [tabla, col] of [['usuarios', 'foto TEXT'], ['usuarios', 'ultima_vez 
     ['estados', 'musica TEXT'], ['usuarios', 'nota_musica TEXT'],
     // 🔒 Estado oculto: solo lo ve su dueño (se puede volver a mostrar)
     ['estados', 'oculto INTEGER NOT NULL DEFAULT 0'],
+    // 🏷️ Personas marcadas en el estado (lista de ids en JSON)
+    ['estados', 'marcados TEXT'],
     // 🔑 Recuperar la cuenta: correo (opcional) y código de recuperación (guardado cifrado, como la contraseña)
     ['usuarios', 'correo TEXT'], ['usuarios', 'codigo_rec TEXT']]) {
     try { db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${col}`); } catch { /* ya existía */ }
@@ -1866,9 +1868,19 @@ ruta('POST', '/api/estados', ({ yo, cuerpo }) => {
     const color = /^#[0-9a-fA-F]{6}$/.test(cuerpo.color || '') ? cuerpo.color : '#1A1A1A';
     const foto = cuerpo.foto ? guardarFoto(cuerpo.foto) : null;
     const video=cuerpo.video_subida ? tomarSubida(cuerpo.video_subida,yo,'archivo').url : null;
-    const r = q('INSERT INTO estados (usuario_id, foto, texto, color, creado, musica, video) VALUES (?,?,?,?,?,?,?)').run(yo.id, foto, t, color, ahora(), musica,video);
+    // 🏷️ Marcar personas (como en Instagram): solo gente con la que tengo chat y que puede ver mis estados
+    const misContactos = contactosDe(yo.id);
+    const marcados = [...new Set((Array.isArray(cuerpo.marcados) ? cuerpo.marcados : []).map(n => parseInt(n, 10)))]
+        .filter(n => n && n !== yo.id && misContactos.includes(n) && puedeVerEstados(yo.id, n)).slice(0, 20);
+    const r = q('INSERT INTO estados (usuario_id, foto, texto, color, creado, musica, video, marcados) VALUES (?,?,?,?,?,?,?,?)')
+        .run(yo.id, foto, t, color, ahora(), musica, video, marcados.length ? JSON.stringify(marcados) : null);
     programarLimpieza();
-    for (const uid of contactosDe(yo.id)) avisar(uid, { tipo: 'estado', usuario: yo.id });
+    for (const uid of misContactos) avisar(uid, { tipo: 'estado', usuario: yo.id });
+    // 📢 A cada persona marcada le llega un aviso en el chat privado
+    for (const uid of marcados) try {
+        const chat = privadoEntre(yo.id, uid);
+        guardarMensaje(chat.id, yo.id, `🏷️ Te marcó en su estado ${resumenEstado({ texto: t, foto })}`.trim(), null);
+    } catch { }
     // 📱 Si el owner lo pidió en "Mi WhatsApp", sale también como estado de WhatsApp
     if (yo.id === idDueno()) whatsapp.subirEstado({ foto, video, texto: t, color }).catch(() => {});
     return { id: Number(r.lastInsertRowid) };
@@ -1891,6 +1903,7 @@ ruta('GET', '/api/estados', ({ yo }) => {
             vistos: uid === yo.id ? q('SELECT u.id, u.nombre, u.foto, v.creado, v.reaccion FROM vistas v JOIN usuarios u ON u.id = v.usuario_id WHERE v.estado_id = ? ORDER BY v.creado DESC').all(e.id)
                 .map(v => ({ id: v.id, nombre: v.nombre, foto: v.foto || null, hora: v.creado, reaccion: v.reaccion || null })) : undefined,
             miReaccion: uid !== yo.id ? (q('SELECT reaccion FROM vistas WHERE estado_id = ? AND usuario_id = ?').get(e.id, yo.id)?.reaccion || null) : undefined,
+            marcados: leerMarcados(e.marcados),
         })) });
     }
     // Primero los míos, luego los que tienen algo sin ver, luego el resto (lo más nuevo arriba)
@@ -1898,10 +1911,20 @@ ruta('GET', '/api/estados', ({ yo }) => {
         || (b.estados.at(-1).creado - a.estados.at(-1).creado));
     return { estados: lista };
 });
+// 🏷️ Marcados de un estado: [{ id, nombre }] (los que ya no existen se saltan)
+function leerMarcados(json) {
+    let ids = []; try { ids = JSON.parse(json || '[]'); } catch { }
+    return Array.isArray(ids) ? ids.map(n => q('SELECT id, nombre, usuario FROM usuarios WHERE id = ?').get(n)).filter(Boolean) : [];
+}
 ruta('POST', '/api/estados/(\\d+)/visto', ({ yo, params }) => {
     const e = q('SELECT * FROM estados WHERE id = ?').get(parseInt(params[1], 10) || 0);
-    if (!e || (e.usuario_id !== yo.id && !contactosDe(yo.id).includes(e.usuario_id))) falla(404, 'Ese estado ya no existe');
-    if (e.usuario_id !== yo.id) q('INSERT OR IGNORE INTO vistas (estado_id, usuario_id, creado) VALUES (?,?,?)').run(e.id, yo.id, ahora());
+    // 👁 Antes solo valía con gente con chat en común: los estados de WhatsApp (sin chat) nunca quedaban vistos
+    if (!e || (e.usuario_id !== yo.id && !puedeVerEstados(e.usuario_id, yo.id))) falla(404, 'Ese estado ya no existe');
+    if (e.usuario_id !== yo.id) {
+        const r = q('INSERT OR IGNORE INTO vistas (estado_id, usuario_id, creado) VALUES (?,?,?)').run(e.id, yo.id, ahora());
+        // 📱 Estado de WhatsApp: en WhatsApp también queda visto (como WhatsApp Web)
+        if (r.changes) try { whatsapp.estadoVisto(e); } catch { }
+    }
     return { ok: true };
 });
 function estadoAjeno(params, yo) {
