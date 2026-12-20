@@ -1521,10 +1521,16 @@ class MainActivity : Activity() {
         }
         val res = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val agregar = Ui.texto(this, "➕ Agregar contacto", 16f, Color.WHITE, true).apply { setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 12)) }
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(agregar); addView(res) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(agregar)
+            addView(Ui.texto(context, "📇 Tus contactos", 14f, Ui.GRIS, true).apply { setPadding(0, 0, 0, Ui.dp(context, 4)) }); addView(res) }
         res.addView(Ui.texto(this, "Buscando tus contactos…", 14f, Ui.GRIS))
-        val d = Ui.dialogo(this, "✉️ Nuevo mensaje", android.widget.ScrollView(this).apply { addView(col) }, "Invitar amigos", "Cerrar",
-            alPrimario = { invitar() }, subtitulo = "Tus contactos que usan Asuna Chat", alto = 380)
+        val scroll = android.widget.ScrollView(this).apply { addView(col) }
+        val d = Ui.dialogo(this, "✉️ Nuevo mensaje", scroll, "Invitar amigos", "Cerrar",
+            alPrimario = { invitar() }, subtitulo = "Tus contactos y toda la gente de Asuna Chat", alto = 380)
+        // 👥 Debajo de la agenda: todas las personas con cuenta, con buscador y "Ver más"
+        val idsAgenda = HashSet<Int>()
+        col.addView(Ui.texto(this, "👥 Todas las personas en AsunaChat", 14f, Ui.GRIS, true).apply { setPadding(0, Ui.dp(context, 18), 0, Ui.dp(context, 6)) })
+        todasLasPersonas(col, idsAgenda) { d.dismiss() }
         // Al volver de guardar el contacto se abre de nuevo la lista (ya con la persona nueva)
         agregar.setOnClickListener { d.dismiss(); agregandoContacto = true
             try { startActivity(Intent(Intent.ACTION_INSERT, android.provider.ContactsContract.Contacts.CONTENT_URI)) } catch (_: Exception) { agregandoContacto = false; Ui.aviso(this, "No se pudo abrir Contactos") } }
@@ -1568,23 +1574,90 @@ class MainActivity : Activity() {
             if (us.length() == 0) res.addView(Ui.texto(this, "Ninguno de tus contactos tiene AsunaChat todavía. ¡Invítalos!", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
             for (i in 0 until us.length()) {
                 val u = us.getJSONObject(i)
-                val nombre = nombres[u.optString("huella")]?.ifBlank { null } ?: u.optString("nombre")
-                val f = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 4)) }
-                f.background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, Ui.fondo(Color.WHITE, Ui.dp(this, 14).toFloat()))
-                f.addView((if (u.optBoolean("contacto")) Ui.avatar(this, 44, nombre, u.optString("foto").ifEmpty { null }) else Ui.avatarProtegido(this, 44, nombre, u.optString("avatar_protegido"))), LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply { rightMargin = Ui.dp(this@MainActivity, 12) })
-                f.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL
-                    addView(Ui.texto(this@MainActivity, nombre, 16f, Color.WHITE, true))
-                    addView(Ui.texto(this@MainActivity, "@" + u.optString("usuario"), 13f, Ui.GRIS)) })
-                f.setOnClickListener {
-                    d.dismiss()
-                    if (!u.optBoolean("contacto")) { solicitarMensaje(u); return@setOnClickListener }
-                    enFondo({ Api.post("/api/privado", "usuario" to u.optString("usuario")) }) { r ->
-                        startActivity(Intent(this@MainActivity, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
-                    }
-                }
-                res.addView(f)
+                idsAgenda.add(u.optInt("id"))
+                res.addView(filaPersona(u, nombres[u.optString("huella")]?.ifBlank { null } ?: u.optString("nombre")) { d.dismiss() })
             }
         }
+    }
+
+    /** 👥 Lista de toda la gente de AsunaChat (por páginas de 30) con buscador. Se agrega dentro de [col].
+     *  Quien ya salió en tu agenda ([idsAgenda]) no se repite. */
+    private fun todasLasPersonas(col: LinearLayout, idsAgenda: Set<Int>, cerrar: () -> Unit) {
+        val buscar = Ui.campo(this, "Buscar nombre o usuario")
+        val lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val masBtn = Ui.boton(this, "Ver más", false) {}.apply { visibility = View.GONE }
+        col.addView(buscar); col.addView(lista); col.addView(masBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 8) })
+        var consulta = ""; var offset = 0; var cargando = false
+        fun cargar(t: String, reiniciar: Boolean) {
+            if (reiniciar) { consulta = t; offset = 0; lista.removeAllViews(); lista.addView(Ui.texto(this, "Cargando…", 14f, Ui.GRIS)); masBtn.visibility = View.GONE }
+            else if (cargando) return
+            cargando = true
+            val desde = offset
+            enFondo({ try { Api.get("/api/descubrir?limite=30&offset=$desde&q=" + java.net.URLEncoder.encode(t, "UTF-8")) } catch (e: Exception) { if (e is Api.Error && e.codigo == 401) throw e; null } }) { r ->
+                cargando = false
+                if (consulta != t || offset != desde) return@enFondo   // llegó tarde: ya se buscó otra cosa
+                if (r == null) { if (desde == 0) { lista.removeAllViews(); lista.addView(Ui.texto(this, "No se pudo cargar la lista. Toca «Ver más» para reintentar.", 14f, Ui.GRIS)) }
+                    masBtn.visibility = View.VISIBLE; return@enFondo }
+                if (desde == 0) lista.removeAllViews()
+                val us = r.getJSONArray("usuarios")
+                offset = desde + us.length()
+                for (i in 0 until us.length()) {
+                    val u = us.getJSONObject(i)
+                    if (u.optInt("id") in idsAgenda) continue
+                    lista.addView(filaPersona(u, u.optString("nombre"), cerrar))
+                }
+                if (lista.childCount == 0 && !r.optBoolean("mas")) lista.addView(Ui.texto(this, if (t.isEmpty()) "Todavía no hay más personas en AsunaChat" else "Nadie con ese nombre o usuario", 14f, Ui.GRIS).apply { setPadding(0, Ui.dp(context, 12), 0, 0) })
+                masBtn.visibility = if (r.optBoolean("mas")) View.VISIBLE else View.GONE
+            }
+        }
+        masBtn.setOnClickListener { cargar(consulta, false) }
+        val espera = android.os.Handler(android.os.Looper.getMainLooper())
+        var pendiente: Runnable? = null
+        buscar.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) {
+                val t = s.toString().trim()
+                if (t.length == 1) return   // 1 letra = espera a la segunda
+                pendiente?.let { espera.removeCallbacks(it) }
+                pendiente = Runnable { if (t != consulta) cargar(t, true) }.also { espera.postDelayed(it, 300) }
+            }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        cargar("", true)
+    }
+
+    /** Fila de una persona con su botón: «Escribir» si ya es contacto, «Enviar solicitud», «Solicitud enviada» o «Responder». */
+    private fun filaPersona(u: org.json.JSONObject, nombre: String, cerrar: () -> Unit): View {
+        val f = Ui.fila(this).apply { setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 4)) }
+        f.background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, Ui.fondo(Color.WHITE, Ui.dp(this, 14).toFloat()))
+        f.addView((if (u.optBoolean("contacto")) Ui.avatar(this, 44, nombre, u.optString("foto").ifEmpty { null }) else Ui.avatarProtegido(this, 44, nombre, u.optString("avatar_protegido"))), LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)).apply { rightMargin = Ui.dp(this@MainActivity, 12) })
+        f.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL
+            addView(Ui.texto(this@MainActivity, nombre, 16f, Color.WHITE, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            addView(Ui.texto(this@MainActivity, "@" + u.optString("usuario"), 13f, Ui.GRIS).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }) },
+            LinearLayout.LayoutParams(0, -2, 1f))
+        val boton = Ui.texto(this, "", 13f, Color.WHITE, true).apply {
+            gravity = android.view.Gravity.CENTER; minimumHeight = Ui.dp(context, 34)
+            setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), 0)
+        }
+        fun pintar(texto: String, color: Int) { boton.text = texto
+            boton.background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x44FFFFFF), Ui.fondo(color, Ui.dp(this, 17).toFloat()), null) }
+        val accion: () -> Unit = when {
+            u.optBoolean("contacto") -> { pintar("Escribir", 0xFF8654DF.toInt()); {
+                cerrar()
+                enFondo({ Api.post("/api/privado", "usuario" to u.optString("usuario")) }) { r ->
+                    startActivity(Intent(this@MainActivity, ChatActivity::class.java).putExtra("chat", r.getJSONObject("chat").optInt("id")))
+                } } }
+            u.optString("solicitud") == "enviada" -> { pintar("✓ Solicitud enviada", 0xFF3A3450.toInt()); { Ui.aviso(this, "Ya le enviaste una solicitud. Espera a que la acepte.") } }
+            u.optString("solicitud") == "recibida" -> { pintar("Responder", 0xFF2E7D5B.toInt()); { cerrar(); solicitudesMensajes() } }
+            else -> { pintar("Enviar solicitud", 0xFF8654DF.toInt()); {
+                solicitarMensaje(u) { u.put("solicitud", "enviada"); pintar("✓ Solicitud enviada", 0xFF3A3450.toInt())
+                    boton.setOnClickListener { Ui.aviso(this, "Ya le enviaste una solicitud. Espera a que la acepte.") }
+                    f.setOnClickListener { Ui.aviso(this, "Ya le enviaste una solicitud. Espera a que la acepte.") } } } }
+        }
+        boton.setOnClickListener { accion() }
+        f.setOnClickListener { accion() }
+        f.addView(boton, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = Ui.dp(this@MainActivity, 8) })
+        return f
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -1644,7 +1717,7 @@ class MainActivity : Activity() {
         vigia.afterTextChanged(buscar.text)
     }
 
-    private fun solicitarMensaje(u: org.json.JSONObject) {
+    private fun solicitarMensaje(u: org.json.JSONObject, alEnviar: () -> Unit = {}) {
         val campo = Ui.campo(this, "Escribe tu mensaje")
         val col = Ui.columna(this, 0)
         col.addView(campo)
@@ -1780,7 +1853,7 @@ class MainActivity : Activity() {
             if (mensaje.isBlank() && nota == null) { Ui.aviso(this, "Escribe un mensaje o graba una nota"); return@setOnClickListener }
             dialogo?.dismiss()
             enFondo({ Api.post("/api/solicitudes-mensaje", "para" to u.optInt("id"), "texto" to mensaje, "audio" to nota) }) {
-                Ui.aviso(this, "Solicitud enviada")
+                Ui.aviso(this, "Solicitud enviada"); alEnviar()
             }
         }
         dialogo = Ui.dialogo(this, "Solicitud para " + u.optString("nombre"), col, null, "Cancelar")
