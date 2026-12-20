@@ -30,6 +30,23 @@ servidor.listen(0, async () => {
         revisar((await api('GET', '/api/contactos', null, c.token)).contactos?.some(x => x.usuario === 'beto'), 'agenda: queda como contacto (le escribe directo, sin solicitud)');
         await api('POST', '/api/contactos/' + ag.usuarios?.[0]?.id + '/borrar', {}, c.token);   // se deja como estaba para las demás pruebas
         revisar((await api('POST', '/api/agenda', { huellas: 'basura' }, c.token)).usuarios?.length === 0, 'agenda: datos malos no explotan');
+        // 👥 «Nuevo mensaje»: toda la gente, por páginas, con estado de solicitud; sin bloqueos
+        {
+            const todos = await api('GET', '/api/descubrir', null, b.token);
+            revisar(todos.usuarios?.some(u => u.usuario === 'caro') && !todos.usuarios.some(u => u.usuario === 'beto'), 'descubrir: lista a todos menos a uno mismo');
+            const pag1 = await api('GET', '/api/descubrir?limite=1', null, b.token), pag2 = await api('GET', '/api/descubrir?limite=1&offset=1', null, b.token);
+            revisar(pag1.usuarios?.length === 1 && pag1.mas === true && pag2.usuarios?.[0]?.id !== pag1.usuarios[0]?.id, 'descubrir: paginación con "mas"');
+            revisar((await api('GET', '/api/descubrir?q=%25', null, b.token)).usuarios?.length === 0, 'descubrir: % no es comodín');
+            const sol = await api('POST', '/api/solicitudes-mensaje', { para: c.yo.id, texto: 'Hola' }, b.token);
+            const est = (tok, quien) => api('GET', '/api/descubrir?q=' + quien, null, tok).then(r => r.usuarios?.find(u => u.usuario === quien));
+            revisar((await est(b.token, 'caro'))?.solicitud === 'enviada', 'descubrir: marca solicitud enviada');
+            revisar((await est(c.token, 'beto'))?.solicitud === 'recibida', 'descubrir: marca solicitud recibida');
+            await api('POST', '/api/bloquear', { usuario_id: b.yo.id }, c.token);
+            revisar(!(await est(b.token, 'caro')) && !(await est(c.token, 'beto')), 'descubrir: el bloqueo oculta a ambos');
+            await api('POST', '/api/bloquear', { usuario_id: b.yo.id, bloquear: false }, c.token);   // se deja como estaba
+            await api('POST', '/api/solicitudes-mensaje/' + sol.id + '/resolver', { aceptar: false }, c.token);
+            revisar((await est(c.token, 'beto'))?.solicitud === null, 'descubrir: solicitud rechazada ya no sale como recibida');
+        }
         revisar((await api('POST', '/api/registro', { usuario: 'ANA', clave: 'otra123', telefono: '573009999999' })).codigo === 409, 'usuario repetido se rechaza');
         revisar((await api('POST', '/api/registro', { usuario: 'x', clave: '1' })).codigo === 400, 'usuario/clave cortos se rechazan');
         revisar((await api('POST', '/api/entrar', { usuario: 'ana', clave: 'mala' })).codigo === 401, 'contraseña mala se rechaza');

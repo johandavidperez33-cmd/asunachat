@@ -689,10 +689,23 @@ function contactoAutorizado(a,b) {
 function sinBloqueo(a,b) {
     return !q('SELECT 1 FROM bloqueos WHERE (usuario_id=? AND bloqueado_id=?) OR (usuario_id=? AND bloqueado_id=?)').get(a,b,b,a);
 }
+// 👥 Gente de AsunaChat para «Nuevo mensaje»: búsqueda por nombre o usuario, por páginas (limite/offset).
+// No salen cuentas suspendidas, de WhatsApp, ni quien te bloqueó o bloqueaste (filtrado en SQL para que la paginación cuadre).
+// "solicitud": 'enviada' si ya le mandaste una, 'recibida' si te mandó una pendiente.
 ruta('GET','/api/descubrir',({yo,url})=>{
-    const t=String(url.searchParams.get('q')||'').trim().slice(0,60);
+    const t=String(url.searchParams.get('q')||'').trim().slice(0,60).replace(/[\\%_]/g,c=>'\\'+c);
     const offset=Math.max(0,Math.min(100000,parseInt(url.searchParams.get('offset'),10)||0));
-    return {usuarios:q("SELECT id,nombre,usuario,foto FROM usuarios WHERE id!=? AND wa_jid IS NULL AND (nombre LIKE ? OR usuario LIKE ?) ORDER BY id LIMIT 50 OFFSET ?").all(yo.id,'%'+t+'%','%'+t+'%',offset).filter(u=>sinBloqueo(yo.id,u.id)).map(u=>{const contacto=contactoAutorizado(yo.id,u.id);return {id:u.id,nombre:u.nombre,usuario:u.usuario,contacto,foto:contacto?u.foto:null,avatar_protegido:!contacto&&u.foto?'/api/avatar-protegido/'+u.id:null};})};
+    const limite=Math.max(1,Math.min(50,parseInt(url.searchParams.get('limite'),10)||50));
+    const filas=q(`SELECT u.id,u.nombre,u.usuario,u.foto,
+        (SELECT CASE WHEN s.de=? THEN 'enviada' ELSE 'recibida' END FROM solicitudes_mensaje s
+          WHERE (s.de=? AND s.para=u.id) OR (s.de=u.id AND s.para=? AND s.estado='pendiente') ORDER BY s.de=? DESC LIMIT 1) solicitud
+        FROM usuarios u WHERE u.id!=? AND u.wa_jid IS NULL AND COALESCE(u.suspendido,0)=0
+        AND (u.nombre LIKE ? ESCAPE '\\' OR u.usuario LIKE ? ESCAPE '\\')
+        AND NOT EXISTS (SELECT 1 FROM bloqueos b WHERE (b.usuario_id=? AND b.bloqueado_id=u.id) OR (b.usuario_id=u.id AND b.bloqueado_id=?))
+        ORDER BY u.nombre COLLATE NOCASE, u.id LIMIT ? OFFSET ?`)
+        .all(yo.id,yo.id,yo.id,yo.id,yo.id,'%'+t+'%','%'+t+'%',yo.id,yo.id,limite+1,offset);
+    const mas=filas.length>limite;
+    return {mas,usuarios:filas.slice(0,limite).map(u=>{const contacto=contactoAutorizado(yo.id,u.id);return {id:u.id,nombre:u.nombre,usuario:u.usuario,contacto,solicitud:contacto?null:(u.solicitud||null),foto:contacto?u.foto:null,avatar_protegido:!contacto&&u.foto?'/api/avatar-protegido/'+u.id:null};})};
 });
 // 📇 Agenda del celular: la app manda el SHA-256 de los últimos 10 dígitos de cada número guardado
 // (nunca los números) y aquí se responde quiénes de esos tienen cuenta. Límite de consultas para que no se abuse.
