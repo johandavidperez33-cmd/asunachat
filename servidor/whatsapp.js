@@ -218,6 +218,23 @@ async function conectar(numeroParaCodigo = null) {
             sigue.then(() => { if (filas.get(k) === sigue) filas.delete(k); });
         }
     });
+    // 1️⃣ "Ver/oír una vez": WhatsApp NO le manda el contenido a los dispositivos vinculados (solo un
+    //    <unavailable type="view_once"/>), y Baileys lo confirma y lo descarta sin avisar por messages.upsert.
+    //    Por eso esas notas de voz y fotos llegaban al celular pero en AsunaChat no salía nada.
+    //    Se lee el aviso crudo y queda "1️⃣ … de una vez (ábrelo en tu celular)" en el chat.
+    try {
+        s.ws.on('CB:message', (n) => {
+            if (mia !== generacion) return;
+            try {
+                const m = mensajeDeUnaVez(n, s);
+                if (!m) return;
+                const k = m.key.remoteJid || '';
+                const sigue = (filas.get(k) || Promise.resolve()).then(() => alLlegar(m)).catch(e => console.log('[WhatsApp] Mensaje no guardado:', e.message));
+                filas.set(k, sigue);
+                sigue.then(() => { if (filas.get(k) === sigue) filas.delete(k); });
+            } catch { }
+        });
+    } catch { }
     return codigo;
 }
 
@@ -400,6 +417,24 @@ function refrescarFoto(jid, u) {
 }
 
 // ---------- 📥 Lo que llega de WhatsApp (o lo que el Owner manda desde su celular) ----------
+/** 1️⃣ Mensaje "de una vez" que WhatsApp no entrega al vinculado: nodo crudo → mensaje vacío de una vez (o null). */
+function mensajeDeUnaVez(n, s) {
+    const no = n?.attrs?.type ? [].concat(n.content || []) : [];
+    const aviso = no.find(x => x?.tag === 'unavailable');
+    if (!aviso || !/^view_once/.test(aviso.attrs?.type || '') || no.some(x => x?.tag === 'enc' || x?.tag === 'plaintext')) return null;
+    const yoId = s?.user?.id || s?.authState?.creds?.me?.id || '', yoLid = s?.user?.lid || s?.authState?.creds?.me?.lid || '';
+    let info = null;
+    try { if (baileys?.decodeMessageNode) info = baileys.decodeMessageNode(n, yoId, yoLid)?.fullMessage; } catch { }
+    if (!info?.key?.remoteJid) {   // (sin Baileys a mano: se arma la clave con lo básico)
+        const a = n.attrs, de = a.participant || a.from;
+        const propio = [yoId, yoLid].filter(Boolean).map(normal).includes(normal(de));
+        info = { key: { remoteJid: propio && a.recipient ? a.recipient : a.from, fromMe: propio, id: a.id, participant: a.participant,
+                        remoteJidAlt: a.sender_pn || a.peer_recipient_pn, participantAlt: a.participant_pn }, messageTimestamp: Number(a.t) || 0, pushName: a.notify };
+    }
+    if (!info.key.id) return null;
+    // "media" = foto, video o nota de voz (no dice cuál); "text" = texto
+    return { ...info, message: { viewOnceMessage: {} } };
+}
 function desenvolver(msg) {
     if (baileys?.normalizeMessageContent) return baileys.normalizeMessageContent(msg) || {};
     let m = msg || {};
@@ -1041,7 +1076,7 @@ function reintentar(mid) {
 async function enviarAWhatsApp(chat, m, repetido = false) {
     const jid = chat.wa_jid, salida = mencionesSalientes(m.texto || ''), texto = salida.texto;
     let contenido;
-    const unaVez = m.unaVez ? true : undefined;   // 1️⃣ foto/video "ver una vez" sale igual en WhatsApp
+    const unaVez = m.unaVez ? true : undefined;   // 1️⃣ foto/video/audio "ver una vez" sale igual en WhatsApp
     if (m.foto && m.archivo?.tipo !== 'video') {   // (un video trae su miniatura en foto: se manda el video, no la miniatura)
         const datos = fs.readFileSync(path.join(ctx.FOTOS, m.foto));
         contenido = m.sticker ? { sticker: datos } : { image: datos, caption: texto || undefined, viewOnce: unaVez };
@@ -1051,8 +1086,8 @@ async function enviarAWhatsApp(chat, m, repetido = false) {
         if (m.archivo.tipo === 'voz') {
             // 🎤 WhatsApp quiere las notas de voz en OGG/Opus
             const ogg = await convertir(datos, ['-c:a', 'libopus', '-b:a', '32k', '-f', 'ogg'], 'ogg');
-            contenido = ogg ? { audio: ogg, ptt: true, mimetype: 'audio/ogg; codecs=opus' } : { audio: datos, ptt: true, mimetype: mime };
-        } else if (m.archivo.tipo === 'audio') contenido = { audio: datos, mimetype: mime };
+            contenido = ogg ? { audio: ogg, ptt: true, mimetype: 'audio/ogg; codecs=opus', viewOnce: unaVez } : { audio: datos, ptt: true, mimetype: mime, viewOnce: unaVez };
+        } else if (m.archivo.tipo === 'audio') contenido = { audio: datos, mimetype: mime, viewOnce: unaVez };
         else if (m.archivo.tipo === 'video') contenido = { video: datos, caption: texto || undefined, mimetype: mime, viewOnce: unaVez };
         else contenido = { document: datos, fileName: m.archivo.nombre, mimetype: mime, caption: texto || undefined };
     } else contenido = { text: texto };
