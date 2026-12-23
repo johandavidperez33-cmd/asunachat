@@ -51,7 +51,7 @@ class MainActivity : Activity() {
     private val oyente: (JSONObject) -> Unit = { e ->
         when (e.optString("tipo")) {
             "mensaje" -> { ponerUltimo(e.optJSONObject("mensaje")); cargarChats() }   // ⚡ la fila sube al instante
-            "leido", "entregado", "fuera", "editado", "borrado", "presencia", "hola", "aprobado" -> cargarChats()
+            "leido", "entregado", "fuera", "editado", "borrado", "presencia", "hola", "aprobado", "chats_borrados" -> cargarChats()
             "solicitud_mensaje" -> runOnUiThread {
                 Ui.aviso(this, "Tienes una nueva solicitud de mensaje")
                 actualizarSolicitudes()

@@ -458,6 +458,27 @@ test('WhatsApp vinculado: los chats de WhatsApp son chats normales de AsunaChat'
     for (let i = 0; i < 2; i++) { await pedir('POST', 'owner/whatsapp/vincular', owner, { numero: '573009998877' }); await pedir('POST', 'owner/whatsapp/desvincular', owner, {}); }
     await pedir('POST', 'owner/whatsapp/vincular', owner, { numero: '573009998877' }, 429);
 
+    // 🧹 Borrar los chats de WhatsApp que quedaron: solo esos, con sus fotos; los de AsunaChat siguen
+    const propio = (await pedir('POST', 'grupos', owner, { nombre: 'Mío' })).chat;
+    await pedir('POST', `chats/${propio.id}/mensajes`, owner, { texto: 'me quedo' });
+    const { DatabaseSync } = require('node:sqlite');
+    const base = new DatabaseSync(path.join(process.env.DATOS, fs.readdirSync(process.env.DATOS).find(f => f.endsWith('.db'))));
+    t.after(() => base.close());
+    const uno = (sql, ...p) => base.prepare(sql).get(...p);
+    const fotoWa = uno('SELECT m.foto FROM mensajes m JOIN chats c ON c.id = m.chat_id WHERE c.wa_jid IS NOT NULL AND m.foto IS NOT NULL AND COALESCE(m.sticker, 0) = 0').foto;
+    const hayFoto = () => fs.existsSync(path.join(process.env.DATOS, 'fotos', fotoWa));
+    assert.ok(hayFoto());
+    const topeMensaje = uno('SELECT MAX(id) n FROM mensajes').n;
+    await pedir('POST', 'owner/whatsapp/borrar-chats', otro, {}, 403);
+    assert.equal((await pedir('POST', 'owner/whatsapp/borrar-chats', owner, {})).borrados, 4);
+    assert.deepEqual((await pedir('GET', 'chats', owner)).chats.map(c => c.id), [propio.id]);
+    assert.equal((await pedir('GET', 'owner/whatsapp', owner)).chats, 0);
+    assert.equal(uno('SELECT COUNT(*) n FROM mensajes m LEFT JOIN chats c ON c.id = m.chat_id WHERE c.id IS NULL OR c.wa_jid IS NOT NULL').n, 0);
+    assert.equal(uno("SELECT COUNT(*) n FROM wa_ids WHERE jid != 'status@broadcast'").n, 0);
+    await pausa(100);
+    assert.ok(!hayFoto(), 'la foto se borró del disco');
+    assert.ok((await pedir('POST', `chats/${propio.id}/mensajes`, owner, { texto: 'sigo' })).mensaje.id > topeMensaje, 'los números de mensaje no se repiten');
+
     // 💬 Los chats propios de AsunaChat siguen igual (y no pasan por WhatsApp)
     const antes = enviados.length;
     const g = await pedir('POST', 'grupos', otro, { nombre: 'Amigos' });

@@ -8,6 +8,11 @@ import java.util.concurrent.Executors
 object CacheMensajes {
     private val cola = Executors.newSingleThreadExecutor()
 
+    /** El chat ya no existe: se borran sus copias (chat_<id>_….json). */
+    fun borrarChat(carpeta: File, chat: Int) {
+        cola.execute { carpeta.listFiles { f -> f.name.startsWith("chat_${chat}_") && f.name.endsWith(".json") }?.forEach { it.delete() } }
+    }
+
     fun corregir(archivo: File, id: Int, nuevo: JSONObject?) {
         val copia = nuevo?.toString()
         cola.execute {

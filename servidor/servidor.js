@@ -1413,7 +1413,7 @@ ruta('POST', '/api/reportar', ({ yo, cuerpo }) => {
 function soloOwner(yo) { if (!esCreador(yo.id)) falla(403, 'Solo el owner de AsunaChat puede hacer eso'); }
 // 📱 WhatsApp vinculado del Owner (como WhatsApp Web): ver servidor/whatsapp.js
 const whatsapp = require('./whatsapp');
-whatsapp.iniciar({ guardarBorrado, db, avisar, avisarChat, idDueno, cambiarPresencia, enLinea, DATOS, FOTOS, ARCHIVOS, falla, cifrarClave, guardarFoto, portadaVideo, guardarMensaje, mensajeParaApp, reaccionesDe, avisoSistema });
+whatsapp.iniciar({ guardarBorrado, borrarChats, db, avisar, avisarChat, idDueno, cambiarPresencia, enLinea, DATOS, FOTOS, ARCHIVOS, falla, cifrarClave, guardarFoto, portadaVideo, guardarMensaje, mensajeParaApp, reaccionesDe, avisoSistema });
 whatsapp.rutas(ruta, soloOwner);
 /** Pruebas de un reporte: SOLO lo que la persona que reportó ya podía ver (mensajes de chats donde está). */
 function pruebas(r) {
@@ -1530,6 +1530,46 @@ function limpiarBorrados() {
         if (b.archivo) fs.rm(path.join(ARCHIVOS, b.archivo), { force: true }, () => {});
         q('DELETE FROM borrados WHERE mensaje_id = ?').run(b.mensaje_id);
     }
+}
+/**
+ * 🧹 Borra chats completos (mensajes, reacciones, miembros…) y sus fotos y archivos, si nada más los usa.
+ * Los números de chat y de mensaje no se vuelven a usar: los celulares guardan copias con ese número, y un chat
+ * nuevo podría mostrar mensajes del borrado. Por eso queda una fila vacía (sin miembros) con el número más alto.
+ */
+function borrarChats(ids) {
+    if (!ids.length) return;
+    const fotos = new Set(), archivos = new Set();
+    const topeChat = q('SELECT MAX(id) n FROM chats').get().n, topeMensaje = q('SELECT MAX(id) n FROM mensajes').get().n;
+    db.exec('BEGIN');
+    try {
+        for (const id of ids) {
+            fotos.add(q('SELECT foto FROM chats WHERE id = ?').get(id)?.foto);
+            // (los stickers no: alguien pudo guardarlos o reaccionar con ellos)
+            for (const tabla of ['mensajes WHERE COALESCE(sticker, 0) = 0 AND chat_id = ?', 'borrados WHERE mensaje_id IN (SELECT id FROM mensajes WHERE chat_id = ?)'])
+                for (const m of q(`SELECT foto, archivo FROM ${tabla}`).all(id)) { fotos.add(m.foto); archivos.add(m.archivo); }
+            q('DELETE FROM borrados WHERE mensaje_id IN (SELECT id FROM mensajes WHERE chat_id = ?)').run(id);
+            q('DELETE FROM chats WHERE id = ?').run(id);
+        }
+        const faltaMensaje = topeMensaje && q('SELECT IFNULL(MAX(id), 0) n FROM mensajes').get().n < topeMensaje;
+        if (faltaMensaje || q('SELECT IFNULL(MAX(id), 0) n FROM chats').get().n < topeChat) {
+            const libre = q('SELECT 1 FROM chats WHERE id = ?').get(topeChat) ? topeChat + 1 : topeChat;
+            q("INSERT INTO chats (id, tipo, creado) VALUES (?, 'borrado', ?)").run(libre, ahora());
+            if (faltaMensaje) q("INSERT INTO mensajes (id, chat_id, texto, sistema, borrado, creado) VALUES (?, ?, '', 1, 1, ?)").run(topeMensaje, libre, ahora());
+        }
+        db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    // Lo que todavía usa otro chat, un perfil, un estado o un canal se queda
+    const usa = (sql) => { try { for (const { n } of q(sql).iterate()) { fotos.delete(n); archivos.delete(n); } } catch { /* esa tabla no existe */ } };
+    for (const t of ['mensajes', 'borrados']) for (const c of ['foto', 'archivo']) usa(`SELECT ${c} n FROM ${t} WHERE ${c} IS NOT NULL`);
+    for (const t of ['estados', 'instantaneas']) for (const c of ['foto', 'video']) usa(`SELECT ${c} n FROM ${t} WHERE ${c} IS NOT NULL`);
+    for (const c of ['foto', 'instantanea']) usa(`SELECT ${c} n FROM usuarios WHERE ${c} IS NOT NULL`);
+    usa('SELECT foto n FROM chats WHERE foto IS NOT NULL');
+    usa('SELECT foto n FROM espacios');
+    usa('SELECT url n FROM publicaciones WHERE url IS NOT NULL');
+    (async () => {
+        for (const [dir, nombres] of [[FOTOS, fotos], [ARCHIVOS, archivos]])
+            for (const n of nombres) if (n) await fs.promises.rm(path.join(dir, n), { force: true }).catch(() => {});
+    })();
 }
 setInterval(() => { try { limpiarBorrados(); } catch (e) { console.error('Borrados:', e.message); } }, 3600000).unref();
 
