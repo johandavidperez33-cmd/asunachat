@@ -72,6 +72,7 @@ object Eventos {
                     val primera = anterior == null; val igual = red == anterior; anterior = red
                     if (primera || igual || !activo) return   // la primera vez es la red actual: no hace falta reconectar
                     try { con?.disconnect() } catch (_: Exception) { }   // suelta la conexión vieja (de la red anterior)
+                    try { Api.conEventos?.disconnect() } catch (_: Exception) { }   // …y la que se estuviera abriendo por ella
                     hilo?.interrupt()                                    // y no espera: reconecta ya
                 }
             })

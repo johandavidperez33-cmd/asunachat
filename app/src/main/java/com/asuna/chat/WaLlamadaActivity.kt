@@ -89,11 +89,13 @@ class WaLlamadaActivity : Activity() {
         val i = info ?: return
         if (i.findViewWithTag<android.view.View>("nombre") != null) return
         i.gravity = Gravity.START
-        i.layoutParams = (i.layoutParams as FrameLayout.LayoutParams).apply { topMargin = Ui.dp(this@WaLlamadaActivity, 46); leftMargin = Ui.dp(this@WaLlamadaActivity, 20) }
+        i.layoutParams = (i.layoutParams as FrameLayout.LayoutParams).apply { topMargin = Ui.dp(this@WaLlamadaActivity, 46); leftMargin = Ui.dp(this@WaLlamadaActivity, 64) }
         i.addView(Ui.texto(this, intent.getStringExtra("nombre") ?: "", 19f, Color.WHITE, true).apply { tag = "nombre" }, 0)
         estado.gravity = Gravity.START; tiempo.gravity = Gravity.START
     }
     private lateinit var cara: LinearLayout
+    private lateinit var bajar: android.view.View
+    private fun minimizar() { if (sonando) ServicioLlamada.minimizar(this) else finish() }
     private var marcoMia: android.view.View? = null
 
     override fun onCreate(s: Bundle?) {
@@ -134,6 +136,9 @@ class WaLlamadaActivity : Activity() {
         chips = LinearLayout(this).apply { visibility = android.view.View.GONE }
         r.addView(chips, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { topMargin = Ui.dp(this@WaLlamadaActivity, 46); rightMargin = Ui.dp(this@WaLlamadaActivity, 14) })
         this.info = info
+        // 🔽 Minimizar: vuelve a la app y la llamada sigue
+        bajar = ServicioLlamada.botonMinimizar(this) { minimizar() }.apply { visibility = android.view.View.GONE }
+        r.addView(bajar, ServicioLlamada.lugarMinimizar(this))
         setContentView(r)
     }
 
@@ -305,6 +310,7 @@ class WaLlamadaActivity : Activity() {
     private fun empezarAudio() {
         if (sonando || id.isEmpty()) return
         sonando = true
+        bajar.visibility = android.view.View.VISIBLE
         audio.mode = AudioManager.MODE_IN_COMMUNICATION
         if (video) { empezarVideo(); altavoz = true; @Suppress("DEPRECATION") audio.isSpeakerphoneOn = true }
         // 🎤 Que el micrófono (y la cámara) sigan aunque salgas de la app; notificación arriba para volver
@@ -395,7 +401,7 @@ class WaLlamadaActivity : Activity() {
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { if (!sonando) super.onBackPressed() else moveTaskToBack(true) }
+    override fun onBackPressed() { if (!sonando) super.onBackPressed() else minimizar() }
 
     override fun onDestroy() {
         if (sonando && id.isNotEmpty()) { val este = id; Api.enFondoSimple { Api.post("/api/owner/whatsapp/llamada/colgar", "id" to este) } }
@@ -409,5 +415,7 @@ class WaLlamadaActivity : Activity() {
 }
 
 /** Abre la pantalla para llamar por WhatsApp a un chat. */
-fun llamarPorWhatsApp(c: Context, chat: Int, nombre: String, video: Boolean = false, foto: String? = null) =
+fun llamarPorWhatsApp(c: Context, chat: Int, nombre: String, video: Boolean = false, foto: String? = null) {
+    if (ServicioLlamada.ocupada(c)) return
     c.startActivity(Intent(c, WaLlamadaActivity::class.java).putExtra("llamar", true).putExtra("chat", chat).putExtra("nombre", nombre).putExtra("video", video).putExtra("foto", foto))
+}

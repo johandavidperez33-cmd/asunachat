@@ -64,7 +64,7 @@ class GrupoLlamadaActivity : Activity() {
         root.addView(people, android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.CENTER))
         root.addView(View(this).apply { background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(0xAA000000.toInt(),0)) },
             android.widget.FrameLayout.LayoutParams(-1,Ui.dp(this,140),Gravity.TOP))
-        val cabeza = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(Ui.dp(context,20),Ui.dp(context,44),Ui.dp(context,20),0) }
+        val cabeza = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(Ui.dp(context,64),Ui.dp(context,44),Ui.dp(context,20),0) }
         cabeza.addView(TextView(this).apply { text=intent.getStringExtra("nombre") ?: (if(video) "Videollamada grupal" else "Llamada grupal"); textSize=19f; setTextColor(-1); setTypeface(null,android.graphics.Typeface.BOLD) })
         status = TextView(this).apply { text = "Conectando al grupo…"; textSize = 13f; setTextColor(0xDDFFFFFF.toInt()) }
         cabeza.addView(status)
@@ -96,6 +96,8 @@ class GrupoLlamadaActivity : Activity() {
         }
         button("Colgar",R.drawable.ic_llamada,0xFFFF3B5C.toInt(),52) { finish() }
         root.addView(controls, android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin=Ui.dp(this@GrupoLlamadaActivity,22) })
+        // 🔽 Minimizar: vuelve a la app y la llamada sigue
+        root.addView(ServicioLlamada.botonMinimizar(this) { minimizar() }, ServicioLlamada.lugarMinimizar(this))
         setContentView(root)
         Eventos.escuchar(listener)
         val permissions = (if(video) listOf(Manifest.permission.RECORD_AUDIO,Manifest.permission.CAMERA) else listOf(Manifest.permission.RECORD_AUDIO)).filter { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }
@@ -105,6 +107,9 @@ class GrupoLlamadaActivity : Activity() {
         super.onRequestPermissionsResult(r,p,g)
         if(r==91) { if(g.isNotEmpty() && g.all { it==PackageManager.PERMISSION_GRANTED }) join() else finish() }
     }
+    private fun minimizar() { if(sala.isEmpty() || closed) finish() else ServicioLlamada.minimizar(this) }
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() { minimizar() }
     private fun join() {
         Api.enFondoSimple({ Api.post("/api/grupollamada/unir","chat" to chat,"video" to video,"confirmar" to true) },error={ m -> h.post { status.text=if(m.contains("No existe",true)) "Llamadas grupales aún no disponibles en el servidor" else m } }) { r -> h.post {
             if(closed) { Api.enFondoSimple { Api.post("/api/grupollamada/salir","chat" to chat,"id" to r.optString("id")) }; return@post }

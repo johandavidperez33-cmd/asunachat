@@ -7,6 +7,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const crypto = require('crypto');
 const { DatabaseSync } = require('node:sqlite');
 
@@ -2094,8 +2095,17 @@ setInterval(limpiarVencidos, 60 * 1000).unref();
 
 // ---------- 🌐 Servidor HTTP ----------
 function responder(res, codigo, datos) {
-    res.writeHead(codigo, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify(datos));
+    const cabeza = { 'Content-Type': 'application/json; charset=utf-8' };
+    const texto = JSON.stringify(datos);
+    // 🗜️ Las respuestas grandes (lista de chats, mensajes…) van comprimidas: con datos móviles llegan mucho antes.
+    // La app ya las sabe abrir (Android pide gzip solo). Se comprime fuera del hilo principal.
+    if (texto.length < 1024 || !/\bgzip\b/.test(res.req.headers['accept-encoding'] || '')) { res.writeHead(codigo, cabeza); return void res.end(texto); }
+    zlib.gzip(texto, { level: 4 }, (e, z) => {
+        if (res.destroyed) return;
+        if (e) { res.writeHead(codigo, cabeza); return res.end(texto); }
+        res.writeHead(codigo, { ...cabeza, 'Content-Encoding': 'gzip', 'Content-Length': z.length, Vary: 'Accept-Encoding' });
+        res.end(z);
+    });
 }
 // 📤 Subidas directas: el archivo llega tal cual (sin base64) y se va guardando en el disco mientras llega
 const subidas = new Map();   // id → { uid, tipo, url, nombre, mime, tam, creado }
@@ -2310,6 +2320,9 @@ const servidor = http.createServer(async (req, res) => {
 
 if (require.main === module) {
     servidor.requestTimeout = 30 * 60 * 1000;   // subidas grandes (videos 4K) con internet lento
+    // 🔁 Conexiones con Caddy abiertas más tiempo que las de Caddy (evita errores 502 sueltos al reutilizarlas)
+    servidor.keepAliveTimeout = 125 * 1000;
+    servidor.headersTimeout = 130 * 1000;
     servidor.listen(PUERTO, () => console.log(`💬 AsunaChat escuchando en el puerto ${PUERTO} (datos en ${DATOS})`));
     const apagar = () => { servidor.close(); try { db.close(); } catch {} process.exit(0); };
     process.on('SIGTERM', apagar); process.on('SIGINT', apagar);

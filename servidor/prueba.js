@@ -603,6 +603,15 @@ servidor.listen(0, async () => {
             revisar((await api('GET', '/api/yo', null, dd.token)).codigo === 401, 'la cuenta eliminada queda fuera');
             revisar((await api('POST', '/api/entrar', { usuario: 'caro', clave: 'secreta3' })).codigo >= 400, 'la cuenta eliminada no puede entrar');
         }
+        // 🗜️ Respuestas grandes comprimidas solo si el cliente lo pide, y con el mismo contenido
+        {
+            const crudo = (gzip) => new Promise((si, no) => require('http').get({ host: '127.0.0.1', port: servidor.address().port, path: '/api/chats',
+                headers: { Authorization: 'Bearer ' + a.token, ...(gzip ? { 'Accept-Encoding': 'gzip' } : {}) } }, r => {
+                const p = []; r.on('data', c => p.push(c)); r.on('end', () => si({ tipo: r.headers['content-encoding'], cuerpo: Buffer.concat(p) })); }).on('error', no));
+            const normal = await crudo(false), chico = await crudo(true);
+            revisar(!normal.tipo && normal.cuerpo.length > 1024, 'sin gzip llega tal cual');
+            revisar(chico.tipo === 'gzip' && chico.cuerpo.length < normal.cuerpo.length / 2 && require('zlib').gunzipSync(chico.cuerpo).equals(normal.cuerpo), 'con gzip llega comprimido e igual');
+        }
         ctl.abort();
     } catch (e) { fallos++; console.log('❌ La prueba explotó:', e); }
     console.log(fallos ? `🔴 ${fallos} fallo(s), ${ok} bien` : `🟢 Todo bien (${ok} revisiones)`);

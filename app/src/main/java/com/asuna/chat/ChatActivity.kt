@@ -154,8 +154,8 @@ open class ChatActivity : Activity() {
         fun iconoBarra(ic: Int, hacer: (View) -> Unit) = barra.addView(Ui.icono(this, ic, Ui.TEXTO, 22).apply {
             setPadding(Ui.dp(context, 9), Ui.dp(context, 8), Ui.dp(context, 9), Ui.dp(context, 8)); setOnClickListener { hacer(it) }
         })
-        iconoBarra(R.drawable.ic_video) { if (chat.optBoolean("whatsapp")) { if (chat.optString("tipo") == "grupo") Ui.aviso(this, "Las videollamadas de grupo de WhatsApp todavía no están aquí") else llamarPorWhatsApp(this, chatId, chat.optString("nombre"), true, chat.optString("foto")) } else if (chat.optString("tipo") == "grupo") startActivity(android.content.Intent(this, GrupoLlamadaActivity::class.java).putExtra("chat", chatId).putExtra("video", true).putExtra("nombre", chat.optString("nombre"))) else Llamadas.llamar(this, chat.optJSONObject("otro"), true) }
-        iconoBarra(R.drawable.ic_llamada) { if (chat.optBoolean("whatsapp")) { if (chat.optString("tipo") == "grupo") Ui.aviso(this, "Las llamadas de grupo de WhatsApp todavía no están aquí") else llamarPorWhatsApp(this, chatId, chat.optString("nombre"), false, chat.optString("foto")) } else if (chat.optString("tipo") == "grupo") startActivity(android.content.Intent(this, GrupoLlamadaActivity::class.java).putExtra("chat", chatId).putExtra("video", false).putExtra("nombre", chat.optString("nombre"))) else Llamadas.llamar(this, chat.optJSONObject("otro"), false) }
+        iconoBarra(R.drawable.ic_video) { if (chat.optBoolean("whatsapp")) { if (chat.optString("tipo") == "grupo") Ui.aviso(this, "Las videollamadas de grupo de WhatsApp todavía no están aquí") else llamarPorWhatsApp(this, chatId, chat.optString("nombre"), true, chat.optString("foto")) } else if (chat.optString("tipo") == "grupo") llamarGrupo(true) else Llamadas.llamar(this, chat.optJSONObject("otro"), true) }
+        iconoBarra(R.drawable.ic_llamada) { if (chat.optBoolean("whatsapp")) { if (chat.optString("tipo") == "grupo") Ui.aviso(this, "Las llamadas de grupo de WhatsApp todavía no están aquí") else llamarPorWhatsApp(this, chatId, chat.optString("nombre"), false, chat.optString("foto")) } else if (chat.optString("tipo") == "grupo") llamarGrupo(false) else Llamadas.llamar(this, chat.optJSONObject("otro"), false) }
         iconoBarra(R.drawable.ic_puntos) { menuChat(it) }
         barra.setOnClickListener { startActivity(Intent(this, InfoChatActivity::class.java).putExtra("chat", chatId)) }
         col.addView(barra)
@@ -543,6 +543,10 @@ open class ChatActivity : Activity() {
     private var avisado = false
     private fun avisoSinInternet() { /* Navegación offline sin avisos intrusivos. */ }
 
+    private fun llamarGrupo(video: Boolean) {
+        if (ServicioLlamada.ocupada(this)) return
+        startActivity(android.content.Intent(this, GrupoLlamadaActivity::class.java).putExtra("chat", chatId).putExtra("video", video).putExtra("nombre", chat.optString("nombre")))
+    }
     private fun cargarInfo(): Unit = enFondo({ conGuardado("info", { Api.get("/api/chats/$chatId") }) { JSONObject(it) } }) { r ->
         chat = r.getJSONObject("chat")
         participantes = r.optJSONArray("miembros") ?: org.json.JSONArray()

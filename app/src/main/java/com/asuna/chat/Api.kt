@@ -93,9 +93,9 @@ object Api {
 
     class Error(val codigo: Int, mensaje: String) : Exception(mensaje)
 
-    private fun abrir(ruta: String, metodo: String): HttpURLConnection =
+    private fun abrir(ruta: String, metodo: String, conectar: Int = 10000, leer: Int = 30000): HttpURLConnection =
         (URL(servidor + ruta).openConnection() as HttpURLConnection).apply {
-            requestMethod = metodo; connectTimeout = 10000; readTimeout = 30000
+            requestMethod = metodo; connectTimeout = conectar; readTimeout = leer
             if (token.isNotEmpty()) setRequestProperty("Authorization", "Bearer $token")
         }
 
@@ -112,15 +112,16 @@ object Api {
     fun pedir(metodo: String, ruta: String, cuerpo: JSONObject? = null): JSONObject {
         if (!esLocal && !hayRed()) throw Error(0, if (metodo == "GET") "Sin internet" else "📴 Sin internet: no se envió. Intenta cuando vuelva la conexión")
         if (metodo != "GET" || esLocal) return pedirUnaVez(metodo, ruta, cuerpo)
-        // 🔁 Si el servidor se está reiniciando, reintenta solo (1 s, 2 s) antes de rendirse
-        var espera = 1000L
-        repeat(2) { try { return pedirUnaVez(metodo, ruta, cuerpo) } catch (e: Error) { if (!esCaida(e)) throw e; Thread.sleep(espera); espera *= 2 } }
+        // 🔁 Reintenta solo antes de rendirse. Los primeros intentos esperan poco: con datos móviles la operadora corta
+        // conexiones guardadas sin avisar y antes se esperaban 30 s a una conexión muerta; ahora se abre otra enseguida.
+        for ((leer, pausa) in listOf(8000 to 300L, 15000 to 1500L))
+            try { return pedirUnaVez(metodo, ruta, cuerpo, 6000, leer) } catch (e: Error) { if (!esCaida(e)) throw e; Thread.sleep(pausa) }
         return pedirUnaVez(metodo, ruta, cuerpo)
     }
 
-    private fun pedirUnaVez(metodo: String, ruta: String, cuerpo: JSONObject? = null): JSONObject {
+    private fun pedirUnaVez(metodo: String, ruta: String, cuerpo: JSONObject? = null, conectar: Int = 10000, leer: Int = 30000): JSONObject {
         if (esLocal) return try { ServidorLocal.pedir(metodo, ruta, cuerpo) } catch (e: Error) { throw e } catch (e: Exception) { throw Error(0, e.message ?: "Error") }
-        val con = abrir(ruta, metodo)
+        val con = abrir(ruta, metodo, conectar, leer)
         try {
             if (cuerpo != null) {
                 con.doOutput = true; con.setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -208,8 +209,11 @@ object Api {
     }
 
     /** Lector de eventos en tiempo real (devuelve líneas "data: …"). */
+    /** Conexión de eventos que se está abriendo o ya está abierta (para soltarla al cambiar de red). */
+    @Volatile var conEventos: HttpURLConnection? = null; private set
     fun eventos(): Pair<HttpURLConnection, BufferedReader> {
         val con = abrir("/eventos", "GET").apply { readTimeout = 25000 }   // el servidor manda latido cada 10 s; si calla, se reconecta
+        conEventos = con
         if (con.responseCode == 401) { con.disconnect(); throw Error(401, "Sesión vencida") }
         return con to BufferedReader(InputStreamReader(con.inputStream))
     }
