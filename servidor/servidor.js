@@ -2320,9 +2320,9 @@ const servidor = http.createServer(async (req, res) => {
 
 if (require.main === module) {
     servidor.requestTimeout = 30 * 60 * 1000;   // subidas grandes (videos 4K) con internet lento
-    // 🔌 Caddy guarda sus conexiones con este servidor hasta 2 min. Con los 5 s de Node a veces reusaba una recién cerrada
-    // y la app recibía un error 502 al enviar ("El servidor se está reiniciando") aunque el servidor estuviera bien.
-    servidor.keepAliveTimeout = 130 * 1000; servidor.headersTimeout = 135 * 1000;
+    // 🔁 Conexiones con Caddy abiertas más tiempo que las de Caddy (evita errores 502 sueltos al reutilizarlas)
+    servidor.keepAliveTimeout = 125 * 1000;
+    servidor.headersTimeout = 130 * 1000;
     servidor.listen(PUERTO, () => console.log(`💬 AsunaChat escuchando en el puerto ${PUERTO} (datos en ${DATOS})`));
     const apagar = () => { servidor.close(); try { db.close(); } catch {} process.exit(0); };
     process.on('SIGTERM', apagar); process.on('SIGINT', apagar);
