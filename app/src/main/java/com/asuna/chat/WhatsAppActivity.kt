@@ -81,14 +81,15 @@ class WhatsAppActivity : Activity() {
                 addView(Ui.texto(context, "⚠️ Falta instalar WhatsApp en el servidor", 17f, Color.WHITE, true))
                 addView(nota("En el servidor, vuelve a correr instalar.sh (instala el paquete de WhatsApp) y entra otra vez aquí."))
             })
-            estado == "sin_vincular" -> pantallaVincular()
+            estado == "sin_vincular" -> pantallaVincular(st.optInt("chats"))
             esperandoCodigo && st.optString("codigo").isNotEmpty() -> pantallaCodigo(st.optString("codigo"))
-            esperandoCodigo -> pantallaVincular()
+            esperandoCodigo -> pantallaVincular(st.optInt("chats"))
             else -> pantallaConectado(st)
         }
     }
 
-    private fun pantallaVincular() {
+    /** [quedan]: chats de WhatsApp que siguen en AsunaChat de una vinculación anterior. */
+    private fun pantallaVincular(quedan: Int = 0) {
         val c = Ui.columna(this, 20)
         c.addView(Ui.texto(this, "Vincula tu WhatsApp", 21f, Color.WHITE, true))
         c.addView(nota("Tus chats de WhatsApp saldrán en tu lista de chats de AsunaChat, junto a los de siempre, y los respondes desde ahí. No se trae el historial."))
@@ -109,6 +110,11 @@ class WhatsAppActivity : Activity() {
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 12) })
         c.addView(nota("⚠️ WhatsApp no permite oficialmente estas conexiones. Se conecta como un WhatsApp Web y con cuidado (sin envíos masivos), pero el riesgo de bloqueo no es cero.", 12f),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 16) })
+        // 🧹 Ya se desvinculó, pero sus chats siguen en la lista
+        if (quedan > 0) c.addView(Ui.boton(this, "🗑️ Borrar chats de WhatsApp ($quedan)", false) {
+            Ui.confirmar(this, "Borrar chats de WhatsApp", "Se borran de AsunaChat todos los chats de WhatsApp que quedaron, con sus fotos y archivos. En tu WhatsApp no se borra nada. No se puede deshacer.", "Borrar") {
+                enFondo({ Api.post(base() + "/borrar-chats") }) { Ui.aviso(this, "🗑️ Chats de WhatsApp borrados"); mostrar() } }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 16) })
         poner(ScrollView(this).apply { addView(c) })
     }
 
@@ -180,8 +186,8 @@ class WhatsAppActivity : Activity() {
         c.addView(Ui.boton(this, "Ir a mis chats") { startActivity(android.content.Intent(this, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)); finish() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 16) })
         c.addView(Ui.boton(this, "Desvincular WhatsApp", false) {
-            Ui.confirmar(this, "Desvincular WhatsApp", "AsunaChat deja de recibir y mandar tus mensajes de WhatsApp. Los chats que ya llegaron se quedan como historial.", "Desvincular") {
-                enFondo({ Api.post(base() + "/desvincular") }) { mostrar() } }
+            Ui.confirmar(this, "Desvincular WhatsApp", "AsunaChat deja de recibir y mandar tus mensajes de WhatsApp. Sus chats también se borran de AsunaChat, con sus fotos y archivos. En tu WhatsApp no se borra nada. No se puede deshacer.", "Desvincular y borrar") {
+                enFondo({ Api.post(base() + "/desvincular", "borrar" to true) }) { mostrar() } }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 10) })
         c.addView(nota("⚠️ WhatsApp no permite oficialmente estas conexiones. Se conecta como un WhatsApp Web y con cuidado, pero el riesgo de bloqueo no es cero.", 12f),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@WhatsAppActivity, 16) })

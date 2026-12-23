@@ -137,6 +137,10 @@ object Eventos {
         // 🛡️ Si una pantalla falla con un evento, las demás siguen y la app no se cierra
         oyentes.toList().forEach { try { it(e) } catch (_: Throwable) { } }
         if (e.optString("tipo").let { it.startsWith("llamada") || it == "senal" }) Llamadas.evento(app, e)
+        // 🧹 Se borraron chats completos (al desvincular WhatsApp): fuera sus copias y sus notificaciones
+        if (e.optString("tipo") == "chats_borrados") e.optJSONArray("chats")?.let { l ->
+            for (i in 0 until l.length()) { CacheMensajes.borrarChat(app.filesDir, l.optInt(i)); Notificaciones.limpiar(app, l.optInt(i)) }
+        }
         if (e.optString("tipo") in listOf("editado", "borrado")) {
             val chat = e.optInt("chat")
             val m = e.optJSONObject("mensaje")

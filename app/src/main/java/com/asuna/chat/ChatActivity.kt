@@ -2306,6 +2306,7 @@ open class ChatActivity : Activity() {
             }
             "presencia" -> if (chat.optJSONObject("otro")?.optInt("id") == e.optInt("usuario")) cargarInfo()
             "fuera" -> if (e.optInt("chat") == chatId) { Ui.aviso(this, "Ya no estás en este grupo"); finish() }
+            "chats_borrados" -> if (e.optJSONArray("chats").let { l -> l != null && (0 until l.length()).any { l.optInt(it) == chatId } }) finish()
         }
     }
 }

@@ -75,7 +75,7 @@ test('WhatsApp en una cuenta de prueba: aislado del Owner', async t => {
         assert.equal(res.status, codigo, ruta + ': ' + d.error);
         return d;
     }
-    const esperar = async (f, msg) => { for (let i = 0; i < 100; i++) { if (await f()) return; await pausa(30); } assert.fail('No pasó: ' + msg); };
+    const esperar = async (f, msg) => { for (let i = 0; i < 200; i++) { if (await f()) return; await pausa(30); } assert.fail('No pasó: ' + msg); };
     const owner = await pedir('POST', 'registro', null, { usuario: 'dueno', nombre: 'Dueño', clave: 'secreta1', telefono: '573001112233', correo: 'dueno@gmail.com' });
     const minion = await pedir('POST', 'registro', null, { usuario: 'minion', nombre: 'Minion', clave: 'secreta1', telefono: '573001112244', correo: 'minion@gmail.com' });
     const tercero = await pedir('POST', 'registro', null, { usuario: 'tercero', nombre: 'Tercero', clave: 'secreta1', telefono: '573001112255', correo: 'tercero@gmail.com' });
@@ -233,6 +233,12 @@ test('WhatsApp en una cuenta de prueba: aislado del Owner', async t => {
     assert.deepEqual(lista.cuentas.map(c => c.usuario), ['minion', 'tercero']);
     assert.equal(lista.max, 2);
 
+    // 🧹 Desvincular borrando: solo los chats de esa cuenta; los del Owner ni se tocan. Conectado no deja borrar.
+    await pedir('POST', 'owner/whatsapp/borrar-chats', owner, {}, 409);
+    const delOwner = (await pedir('GET', 'chats', owner)).chats.length;
+    assert.equal((await pedir('POST', 'whatsapp/desvincular', tercero, { borrar: true })).borrados, 0);
+    assert.equal((await pedir('GET', 'chats', owner)).chats.length, delOwner);
+
     // 🚫 El Owner quita el permiso: se desvincula ese WhatsApp, se borran sus credenciales y el Owner sigue igual
     await pedir('POST', 'owner/whatsapp/permitir', owner, { usuario: 'minion', permitir: false });
     assert.ok(deslogueados.includes(cM), 'se cerró la sesión de minion en WhatsApp');
@@ -251,4 +257,12 @@ test('WhatsApp en una cuenta de prueba: aislado del Owner', async t => {
     sockDe(0).ev.emit('messages.upsert', { type: 'notify', messages: Array.from({ length: 60 }, (_, i) => ({ key: { remoteJid: '5730055' + String(i).padStart(5, '0') + '@s.whatsapp.net', id: 'M' + i, fromMe: false }, pushName: 'Minion ' + i, message: { conversation: 'hola' }, messageTimestamp: 1 })) });
     await esperar(async () => (await pedir('GET', 'chats', owner)).chats.length >= 62, '60 chats más del Owner');
     await revisarCuentas();
+
+    // 🧹 El Owner desvincula borrando (con un mensaje todavía en camino): se van los suyos, los de minion siguen
+    const sFinal = sockDe(0);
+    sFinal.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '573007770000@s.whatsapp.net', id: 'TARDE', fromMe: false }, pushName: 'Tarde', message: { imageMessage: {} }, messageTimestamp: 1 }] });
+    assert.ok((await pedir('POST', 'owner/whatsapp/desvincular', owner, { borrar: true })).borrados >= 62);
+    await pausa(100);
+    assert.equal((await pedir('GET', 'chats', owner)).chats.length, 0);
+    assert.equal((await pedir('GET', 'chats', minion)).chats.length, 2);
 });

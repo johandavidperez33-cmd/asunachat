@@ -61,6 +61,7 @@ let venceCodigo = 0;
 let esperaReconexion = 2000;
 let versionWA = null, versionHasta = 0;   // versión de WhatsApp Web guardada 6 h (así reconectar no espera a preguntarla)
 let vigia = null;   // 🐕 si se queda "conectando" mucho rato, se vuelve a intentar
+let limpiezas = 0;           // 🧹 cuántas veces se borraron los chats: lo que venía en camino de antes ya no se guarda
 const pedidosCodigo = [];   // 🛡️ horas de los últimos códigos pedidos (máx. 3 por hora)
 let temporizador = null;
 const envios = [];           // horas de los últimos envíos (freno de 20 por minuto)
@@ -212,8 +213,8 @@ async function conectar(numeroParaCodigo = null) {
     s.ev.on('messages.upsert', ({ messages }) => {
         if (mia !== generacion) return;
         for (const m of messages || []) {
-            const k = m.key?.remoteJid || '';
-            const sigue = (filas.get(k) || Promise.resolve()).then(() => alLlegar(m)).catch(e => console.log('[WhatsApp] Mensaje no guardado:', e.message));
+            const k = m.key?.remoteJid || '', antes = limpiezas;
+            const sigue = (filas.get(k) || Promise.resolve()).then(() => alLlegar(m, () => antes === limpiezas)).catch(e => console.log('[WhatsApp] Mensaje no guardado:', e.message));
             filas.set(k, sigue);
             sigue.then(() => { if (filas.get(k) === sigue) filas.delete(k); });
         }
@@ -411,7 +412,8 @@ function desenvolver(msg) {
     return m;
 }
 
-async function alLlegar(m) {
+async function alLlegar(m, vigente = () => true) {
+    if (!vigente()) return;
     const key = m.key || {};
     // 🔗 Una persona puede llegar con su "lid" (id oculto) o con su número: se une todo en el número, para que no salga dos veces
     for (const [j, alt] of [[key.remoteJid, key.remoteJidAlt], [key.participant, key.participantAlt]]) {
@@ -424,6 +426,7 @@ async function alLlegar(m) {
         if (!String(j).endsWith('@lid') || lidANumero.has(normal(j))) continue;
         const pn = await numeroDelLid(j); if (pn) aprenderLid(j, pn);
     }
+    if (!vigente()) return;
     if (key.remoteJid === 'status@broadcast') return estadoDeWhatsApp(m);
     const jid = conNumero(key.remoteJid, key.remoteJidAlt);
     if (!esPersona(jid) && !esGrupo(jid)) return;      // sin estados, canales ni listas de difusión
@@ -470,7 +473,7 @@ async function alLlegar(m) {
     }
 
     const contenido = mencionDeEstado(m, c, yo, grupo) || await contenidoDe(m, c);
-    if (!contenido) return;   // avisos internos, encuestas que no entendemos, etc.
+    if (!contenido || !vigente()) return;   // avisos internos, encuestas que no entendemos, etc.
     // 🟢 Estado del grupo (lo que se publica como estado dentro del grupo): se marca como en WhatsApp
     if (grupo && (m.isGroupStatus || m.message?.groupStatusMessageV2?.message || m.message?.groupStatusMessage?.message))
         contenido.texto = '🟢 Estado del grupo' + (contenido.texto ? '\n' + contenido.texto : '');
@@ -1212,12 +1215,31 @@ function rutas(ruta, soloOwner, base = '/api/owner/whatsapp') {
         return { chat: { id: chat.id } };
     });
 
-    // 🔌 Desvincular: se cierra la sesión. Los chats ya guardados se quedan en AsunaChat (como historial).
-    ruta('POST', base + '/desvincular', async ({ yo }) => {
+    // 🔌 Desvincular: se cierra la sesión. Con borrar = true también se borran sus chats de AsunaChat.
+    //    (las versiones viejas de la app no lo mandan: ellas prometen que los chats se quedan)
+    ruta('POST', base + '/desvincular', async ({ yo, cuerpo }) => {
         soloOwner(yo);
         await apagar();
-        return { ok: true };
+        return { ok: true, borrados: cuerpo?.borrar === true ? borrarMisChats() : 0 };
     });
+    // 🧹 Ya desvinculado: borrar los chats de WhatsApp que quedaron
+    ruta('POST', base + '/borrar-chats', ({ yo }) => {
+        soloOwner(yo);
+        if (estado !== 'sin_vincular' && estado !== 'esperando_codigo') ctx.falla(409, 'Primero desvincula tu WhatsApp');
+        return { ok: true, borrados: borrarMisChats() };
+    });
+}
+
+/** 🧹 Borra de AsunaChat los chats de WhatsApp de ESTA sesión (los normales y los de otras cuentas no). En WhatsApp no se borra nada. */
+function borrarMisChats() {
+    limpiezas++;
+    for (const id of [...enCurso.keys()]) terminarLlamada(id);
+    llamadas.clear(); ofertas.clear();
+    const ids = q(`SELECT id FROM chats WHERE wa_jid IS NOT NULL AND ${SU}`).all().map(c => c.id);
+    ctx.borrarChats(ids);
+    q("DELETE FROM wa_ids WHERE jid != 'status@broadcast'").run();
+    if (ids.length) avisarOwner({ tipo: 'chats_borrados', chats: ids });
+    return ids.length;
 }
 
 /** 🔌 Cierra la sesión de WhatsApp (sale de "Dispositivos vinculados") y borra sus credenciales. Los chats se quedan. */
