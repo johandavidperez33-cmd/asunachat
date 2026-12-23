@@ -613,9 +613,12 @@
             android:resizeableActivity="true" android:documentLaunchMode="always" android:label="AsunaChat" />
         <activity android:name=".InfoChatActivity" />
         <activity android:name=".PerfilActivity" />
-        <activity android:name=".GrupoLlamadaActivity" android:exported="false" android:theme="@style/TemaNegro" />
+        <!-- 📞 Las llamadas van en su propia ventana (tarea aparte): al minimizarlas se ve la app tal como estaba -->
+        <activity android:name=".GrupoLlamadaActivity" android:exported="false" android:theme="@style/TemaNegro"
+            android:launchMode="singleTask" android:taskAffinity="com.asuna.chat.llamada_grupo" android:excludeFromRecents="true" />
         <activity android:name=".LlamadaActivity" android:theme="@style/TemaNegro" android:screenOrientation="portrait"
-            android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTop"
+            android:showWhenLocked="true" android:turnScreenOn="true"
+            android:launchMode="singleTask" android:taskAffinity="com.asuna.chat.llamada" android:excludeFromRecents="true"
             android:supportsPictureInPicture="true" android:resizeableActivity="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
         <activity android:name=".BuscarActivity" android:windowSoftInputMode="adjustResize" />
@@ -629,7 +632,8 @@
         <receiver android:name=".AccionNotificacion" android:exported="false" />
         <activity android:name=".IconosActivity" />
         <activity android:name=".PanelOwnerActivity" android:theme="@style/TemaNegro" />
-        <activity android:name=".WaLlamadaActivity" android:exported="false" android:theme="@style/TemaNegro" android:screenOrientation="portrait" android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTop" />
+        <activity android:name=".WaLlamadaActivity" android:exported="false" android:theme="@style/TemaNegro" android:screenOrientation="portrait" android:showWhenLocked="true" android:turnScreenOn="true"
+            android:launchMode="singleTask" android:taskAffinity="com.asuna.chat.llamada_wa" android:excludeFromRecents="true" />
         <activity android:name=".WhatsAppActivity" android:theme="@style/TemaNegro" android:windowSoftInputMode="adjustResize" />
         <service android:name=".ServicioMusica" android:exported="false" android:foregroundServiceType="mediaPlayback">
             <intent-filter>

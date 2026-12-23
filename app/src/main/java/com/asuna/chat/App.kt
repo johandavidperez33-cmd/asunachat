@@ -107,7 +107,7 @@ object App {
             val barras = ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val teclado = ins.getInsets(WindowInsets.Type.ime())
             if (completa) v.setPadding(0, 0, 0, teclado.bottom)
-            else v.setPadding(barras.left, barras.top + AudioGlobal.extra(a), barras.right, maxOf(barras.bottom, teclado.bottom))   // + la barrita del audio
+            else v.setPadding(barras.left, barras.top + AudioGlobal.extra(a) + ServicioLlamada.extra(a), barras.right, maxOf(barras.bottom, teclado.bottom))   // + la barrita del audio y la de la llamada
             ins
         }
         contenido.requestApplyInsets()

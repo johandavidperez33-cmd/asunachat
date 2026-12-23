@@ -97,14 +97,19 @@ object AudioGlobal {
         barra?.visibility = if (ver) View.VISIBLE else View.GONE
         barra?.bringToFront()
         // Deja el espacio de la barrita arriba (empuja la pantalla hacia abajo, como WhatsApp)
-        if (!App.completa(a)) {
-            if (Build.VERSION.SDK_INT >= 35) contenido.requestApplyInsets()
-            else contenido.setPadding(contenido.paddingLeft, extra(a), contenido.paddingRight, contenido.paddingBottom)
-        }
+        ajustarEspacio(a)
         if (ver) { pintar(); principal.post(tic) }
     }
 
-    private fun altoBarraSistema(a: Activity): Int {
+    /** Espacio de arriba para la barrita del audio y la barra verde de la llamada. */
+    fun ajustarEspacio(a: Activity) {
+        if (App.completa(a)) return
+        val contenido = a.findViewById<FrameLayout>(android.R.id.content) ?: return
+        if (Build.VERSION.SDK_INT >= 35) contenido.requestApplyInsets()
+        else contenido.setPadding(contenido.paddingLeft, extra(a) + ServicioLlamada.extra(a), contenido.paddingRight, contenido.paddingBottom)
+    }
+
+    fun altoBarraSistema(a: Activity): Int {
         val id = a.resources.getIdentifier("status_bar_height", "dimen", "android")
         return if (id > 0) a.resources.getDimensionPixelSize(id) else Ui.dp(a, 24)
     }

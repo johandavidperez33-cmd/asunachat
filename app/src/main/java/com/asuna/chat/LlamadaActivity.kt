@@ -56,6 +56,7 @@ object Llamadas {
         if (otro == null) { Ui.aviso(a, "Las llamadas de grupo llegan pronto"); return }
         if (otro.optString("usuario") == "asunaia") { Ui.aviso(a, "Asuna IA todavía no contesta llamadas"); return }
         if (Api.esLocal) { Ui.aviso(a, "Las llamadas solo funcionan con el servidor de verdad"); return }
+        if (ServicioLlamada.ocupada(a)) return
         a.startActivity(Intent(a, LlamadaActivity::class.java).putExtra("video", video).putExtra("de", otro.toString()))
     }
 }
@@ -258,8 +259,14 @@ class LlamadaActivity : Activity() {
         tiraFiltros = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; visibility = View.GONE; clipToPadding = false
             setPadding(Ui.dp(context, 10), 0, Ui.dp(context, 10), 0) }
         raiz.addView(tiraFiltros, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(this@LlamadaActivity, 100) })
+        // 🔽 Minimizar: vuelve a la app y la llamada sigue
+        bajar = ServicioLlamada.botonMinimizar(this) { minimizar() }.apply { visibility = View.GONE }
+        raiz.addView(bajar, ServicioLlamada.lugarMinimizar(this))
         setContentView(raiz)
     }
+    private lateinit var bajar: View
+    /** Con video conectado queda en la ventanita flotante; si no (voz, o todavía timbrando), con la barra verde arriba. */
+    private fun minimizar() { if (terminada) cerrar() else if (!ventanita()) ServicioLlamada.minimizar(this) }
 
     private fun boton(icono: Int, texto: String, fondo: Int, tinta: Int = Color.WHITE, tam: Int = 48, hacer: (View) -> Unit): View {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(Ui.dp(context, 2), 0, Ui.dp(context, 2), 0) }
@@ -299,6 +306,7 @@ class LlamadaActivity : Activity() {
 
     private fun ponerBotonesEnLlamada() {
         botones.removeAllViews()
+        bajar.visibility = View.VISIBLE
         // 💊 Barra flotante y delgada con solo íconos (ocupa poco espacio)
         val fila = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -401,7 +409,10 @@ class LlamadaActivity : Activity() {
     }
 
     // ---------- 📡 Llamada ----------
-    private fun empezarSaliente() = tonoLlamando().let { Api.enFondoSimple({
+    private fun empezarSaliente() = tonoLlamando().also {
+        // 🎤 Desde que timbra: así se puede minimizar antes de que contesten sin que Android corte el micrófono
+        ServicioLlamada.empezar(this, otro.optString("nombre"), video, conectada = false) { colgar() }
+    }.let { Api.enFondoSimple({
         Api.post("/api/llamadas", "para" to otro.optInt("id"), "video" to video)
     }, error = { m -> runOnUiThread { pararTimbre(); estado.text = m; h.postDelayed({ cerrar() }, 1800) } }) { r ->
         runOnUiThread {
@@ -425,6 +436,9 @@ class LlamadaActivity : Activity() {
     private fun contestarDesdeAviso() { if (contestando || conectada || terminada) return; contestando = true; pararTimbre(); Llamadas.quitarAviso(this, llamada); pedirPermisos { contestar() } }
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
+        // La llamada anterior ya terminó y se estaba cerrando: se abre una pantalla nueva para esta
+        val nueva = i.hasExtra("de") && !(entrante && i.getIntExtra("llamada", 0) == llamada)
+        if (terminada && nueva) { finish(); startActivity(Intent(i).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return }
         if (entrante && i.getBooleanExtra("contestarYa", false) && i.getIntExtra("llamada", 0) == llamada) contestarDesdeAviso()
     }
     /** 🪟 Videollamada en ventanita: al salir a otra app (botón de inicio), la llamada sigue en un recuadro flotante. */
@@ -435,16 +449,16 @@ class LlamadaActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(puedeVentanita()).setSeamlessResizeEnabled(true)
         return b.build()
     }
-    private fun ventanita() {
-        if (!puedeVentanita()) return
-        try { enterPictureInPictureMode(paramsVentanita()) } catch (_: Exception) { }
+    private fun ventanita(): Boolean {
+        if (!puedeVentanita()) return false
+        return try { enterPictureInPictureMode(paramsVentanita()) } catch (_: Exception) { false }
     }
     override fun onUserLeaveHint() { super.onUserLeaveHint(); if (Build.VERSION.SDK_INT < 31) ventanita() }
     override fun onPictureInPictureModeChanged(enVentana: Boolean, cfg: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(enVentana, cfg)
         // En la ventanita solo se ve el video de la otra persona: sin botones ni textos
         val v = if (enVentana) View.GONE else View.VISIBLE
-        botones.visibility = v; estado.visibility = v; tiempo.visibility = v
+        botones.visibility = v; estado.visibility = v; tiempo.visibility = v; bajar.visibility = v
         if (!camaraApagada) cercaMarco?.visibility = v
         if (video) chips.visibility = v
     }
@@ -460,6 +474,7 @@ class LlamadaActivity : Activity() {
 
     private fun contestar() {
         ponerBotonesEnLlamada(); estado.text = "Conectando…"
+        ServicioLlamada.empezar(this, otro.optString("nombre"), video, conectada = false, espera = "Conectando…") { colgar() }
         Llamadas.quitarAviso(this, llamada)
         Api.enFondoSimple({ Api.post("/api/llamadas/$llamada/contestar") }, error = { m -> runOnUiThread { estado.text = m; h.postDelayed({ cerrar() }, 1800) } }) { r ->
             runOnUiThread {
@@ -528,7 +543,7 @@ class LlamadaActivity : Activity() {
                 (r.track() as? VideoTrack)?.let { t -> runOnUiThread { pistaRemota = t; ponerVistas(); lejos.visibility = View.VISIBLE; cara.visibility = View.GONE
                     // Con video: nombre y tiempo arriba a la izquierda, sobre el degradado
                     (estado.parent as? View)?.let { info -> (info as LinearLayout).gravity = Gravity.START
-                        info.layoutParams = (info.layoutParams as FrameLayout.LayoutParams).apply { topMargin = Ui.dp(this@LlamadaActivity, 46); leftMargin = Ui.dp(this@LlamadaActivity, 20) }
+                        info.layoutParams = (info.layoutParams as FrameLayout.LayoutParams).apply { topMargin = Ui.dp(this@LlamadaActivity, 46); leftMargin = Ui.dp(this@LlamadaActivity, 64) }
                         if (info.findViewWithTag<View>("nombre") == null) info.addView(Ui.texto(this@LlamadaActivity, otro.optString("nombre"), 19f, Color.WHITE, true).apply { tag = "nombre" }, 0) }
                     estado.gravity = Gravity.START; tiempo.gravity = Gravity.START } }
             }
@@ -573,7 +588,7 @@ class LlamadaActivity : Activity() {
     private fun alConectar() {
         conectada = true; pararTimbre(); activarVentanita(); inicio = System.currentTimeMillis()
         if (video) dejarDeVigilar = Calor.vigilar(this) { enfriar() }
-        ServicioLlamada.empezar(this, otro.optString("nombre"), video) { colgar() }   // 🎤 sigue aunque salgas de la app
+        ServicioLlamada.conectada(this)   // empieza el contador en la notificación y la barra verde
         estado.text = if (video) "" else "En llamada"
         h.post(object : Runnable { override fun run() {
             if (terminada) return
@@ -621,5 +636,5 @@ class LlamadaActivity : Activity() {
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { if (entrante && !conectada) colgar() else if (puedeVentanita()) ventanita() else moveTaskToBack(true) }
+    override fun onBackPressed() { if (entrante && bajar.visibility != View.VISIBLE) colgar() else minimizar() }
 }
